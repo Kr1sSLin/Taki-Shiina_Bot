@@ -40,11 +40,19 @@
 - 后端全量：**544 passed, 8 failed, 325 subtests passed**（基线 526 passed / 8 failed / 316 subtests；失败仍仅为 3 个 Windows 本机环境类用例：`test_legacy_migration` 1 项、`test_timeline_store` 进程并发 1 项、`test_unified_api` 子进程入口 6 个 subfail，与本次改动无关）。
 - 新增回归覆盖：post-acceptance 锁忙不再产生 bot.error；`PermissionDenied`/`VersionConflict`/`CHAT_RETRY` 语义保留；真实 `ReliableChatStore + ChatRuntime + WS` 链路下一次 `StorageBusy` 后正常完成且 outbox 投递；`FOUNDATION_BUSY_TIMEOUT` 生效/非法回退/显式参数优先。
 
-## 部署与回退（待执行）
+## 生产部署与验证（已执行）
 
-- 复用上一轮发布方式：新建 `/root/taki-releases/codex-sua-<commit>-<ts>/`，内含 `candidate/ backup/ manifest.json database-before.sqlite3 release.py`；runner 预检健康、等待 running 租约清空、stop `taki-http/taki-ws`、原子替换文件、写入 `96-tks-busy-timeout.conf` drop-in、start、健康检查；失败自动回滚（文件、drop-in、服务）。
-- 回退：`python3 <release-dir>/release.py --rollback`（或按 manifest 手工恢复 3 个文件并删除 drop-in 后重启）。
-- 部署后验证：3 服务 active；本机 `/healthz` 200；文件 sha256 与候选一致；进程环境含 `FOUNDATION_BUSY_TIMEOUT=3`；`quick_check=ok`；WS 握手 + ping/pong 正常；近期日志无新增 `Traceback/StorageBusy` 异常；真机发送不再出现早到 `SERVICE_UNAVAILABLE`。
+2026-11-03 13:50:30 CST 部署完成，Git 提交 `1381946a76fd06a5794d6949ff1f98adea78510f`（`main`）。
+
+- 发布目录：`/root/taki-releases/codex-sua-1381946-20261103134921/`（含 `candidate/`、`backup/`、`manifest.json`、`database-before.sqlite3`、`release.py`、`result.json`）。
+- 部署方式：复用上一轮 runner — 预演安装/恢复、候选文件 sha256 校验、线上文件与备份一致校验、等待 running 租约清空、stop `taki-http/taki-ws`、原子替换 3 个文件、写入 `96-tks-busy-timeout.conf` drop-in 并 daemon-reload、start、健康检查；`result.json = {"state": "deployed"}`，未触发回滚。
+- 部署后验证（服务器本机）：
+  - `taki-auth`、`taki-http`、`taki-ws` 均 active；`/healthz` 8000/8001/8080 均 200；
+  - 线上 3 文件 sha256 与候选一致：`ws_api.py b881c32f…`、`chat_runtime.py ba6d1c21…`、`foundation_store.py 6a7514c2…`；
+  - `taki-http`/`taki-ws` 进程环境均含 `FOUNDATION_BUSY_TIMEOUT=3`；
+  - `foundation.sqlite3` `quick_check=ok`，jobs/turns 统计与部署前一致（无数据变化）；
+  - WS `ws://127.0.0.1:8001/ws/chat` 握手成功、ping→pong；部署后 4 分钟日志无新增 `Traceback/StorageBusy/worker_failure`。
+- 回退：`/root/taki-releases/production-20261101.KtGNE3/.venv/bin/python <release-dir>/release.py --rollback`（恢复 3 个文件与 drop-in 前状态并重启、健康检查）；原始数据库快照在 `<release-dir>/database-before.sqlite3`，未用于覆盖线上数据。
 
 ## 未覆盖与后续
 
@@ -52,3 +60,4 @@
 - 持续锁忙时 `wait` 会等到 125 s 整体超时才结束，期间不发 bot.error（有意取舍：宁可不误报，由 outbox/历史同步收尾）。
 - 每条消息全量记忆扫描的模型成本问题不在本次范围（见上一轮 4293579 记录）。
 - `durable_worker` claim 轮询（每进程 2 worker × 50 ms）本身会产生持续写事务与 fsync 压力，可考虑后续做空闲退避/唤醒式调度，进一步降低锁竞争。
+- Android 客户端防御性修复已写入工作区（`ChatErrorPolicy` / `ChatViewModel` 对账 / `ChatRepository` 清 errorCode），JVM 单测 `:feature:chat` 31 passed、`:core:network` 4 passed；正式版 APK 需签名密钥后构建安装，真机验证待完成（后端修复上线后旧版 App 已不会再收到该误报帧）。客户端改动当前仍留在工作区未提交（该目录存在本会话之前的其它未提交修改，避免混入）。
