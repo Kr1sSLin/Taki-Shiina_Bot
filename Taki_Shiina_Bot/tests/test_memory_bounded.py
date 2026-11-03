@@ -147,6 +147,16 @@ class BoundedExtractionTests(unittest.IsolatedAsyncioTestCase):
         data = self.stored("用户住在上海")
         self.assertEqual((data["topics"], data["slot"]), (["居住"], "居住地"))
 
+    async def test_bounded_flag_alone_never_starts_the_slot_check(self):
+        self.runtime.start()
+        try:
+            self.assertIsNone(self.runtime._slot_check_task)
+            with patch.dict(os.environ, {"MEMORY_SLOT_CHECK_ENABLED": "1"}):
+                self.runtime.start()
+                self.assertIsNotNone(self.runtime._slot_check_task)
+        finally:
+            await self.runtime.stop()
+
     async def test_unknown_model_tags_are_dropped(self):
         text = "我喜欢绘画"
 

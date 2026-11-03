@@ -80,6 +80,15 @@ def bounded_enabled():
     return os.getenv("MEMORY_BOUNDED_RETRIEVAL", "0") == "1"
 
 
+def slot_check_enabled():
+    """Nightly single-valued slot check; separate from bounded retrieval.
+
+    Off by default: slot membership alone cannot tell "在上大学" from "是学生"
+    (same value), so it must not run until slot values are compared.
+    """
+    return os.getenv("MEMORY_SLOT_CHECK_ENABLED", "0") == "1"
+
+
 def clean_topics(value):
     """Keep only known topic keys; anything else from a model is dropped."""
     if not isinstance(value, (list, tuple, set)):

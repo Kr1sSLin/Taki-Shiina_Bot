@@ -16,7 +16,7 @@ from services.owner_fence import async_owner_fence, start_guarded_call
 from services.reply_check import ReplyRejected, reply_digest
 from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
 from services.memory_policy import memory_control
-from services.memory_retrieval import bounded_enabled
+from services.memory_retrieval import bounded_enabled, slot_check_enabled
 from services.input_budget import ModelBudgetExceeded
 from services.reliable_chat_store import ReliableChatStore
 from services.daily_generation import DailyGenerator
@@ -73,7 +73,7 @@ class ChatRuntime:
             self.daily_worker.start()
             if self._daily_schedule_task is None or self._daily_schedule_task.done():
                 self._daily_schedule_task = asyncio.create_task(self._schedule_daily(), name="daily-scheduler")
-        if bounded_enabled() and hasattr(self.store, "dispute_slot_conflicts"):
+        if slot_check_enabled() and hasattr(self.store, "dispute_slot_conflicts"):
             if self._slot_check_task is None or self._slot_check_task.done():
                 self._slot_check_task = asyncio.create_task(self._schedule_slot_check(), name="memory-slot-check")
         if proactive_enabled() and getattr(self.generator, "client", None) is not None:
@@ -116,7 +116,7 @@ class ChatRuntime:
     async def _schedule_slot_check(self):
         while True:
             try:
-                if bounded_enabled():
+                if slot_check_enabled():
                     await self.check_slots_once()
             except Exception as error:
                 logging.getLogger(__name__).warning("memory slot check unavailable (%s)", type(error).__name__)
