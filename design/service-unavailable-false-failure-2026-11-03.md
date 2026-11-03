@@ -60,4 +60,6 @@
 - 持续锁忙时 `wait` 会等到 125 s 整体超时才结束，期间不发 bot.error（有意取舍：宁可不误报，由 outbox/历史同步收尾）。
 - 每条消息全量记忆扫描的模型成本问题不在本次范围（见上一轮 4293579 记录）。
 - `durable_worker` claim 轮询（每进程 2 worker × 50 ms）本身会产生持续写事务与 fsync 压力，可考虑后续做空闲退避/唤醒式调度，进一步降低锁竞争。
-- Android 客户端防御性修复已写入工作区（`ChatErrorPolicy` / `ChatViewModel` 对账 / `ChatRepository` 清 errorCode），JVM 单测 `:feature:chat` 31 passed、`:core:network` 4 passed；正式版 APK 需签名密钥后构建安装，真机验证待完成（后端修复上线后旧版 App 已不会再收到该误报帧）。客户端改动当前仍留在工作区未提交（该目录存在本会话之前的其它未提交修改，避免混入）。
+- Android 正式版已构建并覆盖安装：版本 **1.2.2（versionCode 4，构建前按发布约定从 1.2.1/3 递增）**，包名 `com.krisslin.androidaiassistant`，签名证书 SHA-256 `99948259…`（与旧版一致，CN=SLin Krix，keystore `C:\Users\Kr1sSLin\Desktop\Key\1` alias key0），端点仅 `takishiinabot.top`；`adb install -r` 覆盖安装成功、应用数据保留，设备上版本已显示 1.2.2/4。
+- 产物归档：`C:\Users\Kr1sSLin\Desktop\Release\TKS-Android-1.2.2-4.apk`（sha256 `bebd9964e2b220c97d745696e03fff800c390835d84e2f722b4eeb511368ad36`）；旧版 APK 留档 `tmp/installed-production-current.apk`，回退可用 `adb install -r -d`。
+- Android JVM 测试 `:feature:chat` 31 passed、`:core:network` 4 passed。客户端改动仍留在工作区未提交（该目录存在本会话之前的其它未提交修改，避免混入）。
