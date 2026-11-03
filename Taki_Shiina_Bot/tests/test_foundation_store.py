@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+import os
 import pathlib
 import sqlite3
 import sys
@@ -204,3 +205,63 @@ class FoundationTests(unittest.TestCase):
             raw = file.read_bytes()
             for forbidden in (marker.encode(), b"31.234567", b"121.765432"):
                 self.assertNotIn(forbidden, raw)
+
+
+class BusyTimeoutConfigTests(unittest.TestCase):
+    """FOUNDATION_BUSY_TIMEOUT 让部署把 fsync 尖峰吸收进 SQL 等待，而非误报锁忙。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = str(pathlib.Path(self.temp.name) / "foundation.db")
+        self.cipher = DomainCipher(b"s" * 32)
+
+    def open_store(self, *, busy_timeout=None):
+        kwargs = {"busy_timeout": busy_timeout} if busy_timeout is not None else {}
+        return FoundationStore(self.path, self.cipher, **kwargs)
+
+    def test_environment_variable_sets_the_sql_lock_wait(self):
+        seen = []
+        original = sqlite3.connect
+
+        def capture(*args, **kwargs):
+            seen.append(kwargs.get("timeout"))
+            return original(*args, **kwargs)
+
+        with patch.dict(os.environ, {"FOUNDATION_BUSY_TIMEOUT": "3"}), \
+                patch("services.foundation_store.sqlite3.connect", side_effect=capture):
+            store = self.open_store()
+        self.assertEqual(store.busy_timeout, 3.0)
+        self.assertTrue(seen)
+        self.assertTrue(all(timeout == 3.0 for timeout in seen))
+
+    def test_invalid_environment_value_falls_back_to_default_with_warning(self):
+        for raw in ("not-a-number", "0", "6", "-1", "", "nan", "inf"):
+            with self.subTest(raw=raw):
+                with patch.dict(os.environ, {"FOUNDATION_BUSY_TIMEOUT": raw}), \
+                        self.assertLogs("services.foundation_store", level="WARNING"):
+                    store = self.open_store()
+                self.assertEqual(store.busy_timeout, 0.5)
+
+    def test_unset_environment_keeps_the_previous_default(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FOUNDATION_BUSY_TIMEOUT", None)
+            store = self.open_store()
+        self.assertEqual(store.busy_timeout, 0.5)
+
+    def test_explicit_argument_overrides_the_environment(self):
+        with patch.dict(os.environ, {"FOUNDATION_BUSY_TIMEOUT": "3"}):
+            store = self.open_store(busy_timeout=0.1)
+        self.assertEqual(store.busy_timeout, 0.1)
+
+    def test_explicit_out_of_range_argument_is_still_rejected(self):
+        with patch.dict(os.environ, {"FOUNDATION_BUSY_TIMEOUT": "3"}):
+            with self.assertRaises(ValueError):
+                FoundationStore(self.path, self.cipher, busy_timeout=0)
+
+    def test_reliable_store_production_assembly_inherits_the_environment_value(self):
+        from services.reliable_chat_store import ReliableChatStore
+
+        with patch.dict(os.environ, {"FOUNDATION_BUSY_TIMEOUT": "3"}):
+            store = ReliableChatStore(self.path, self.cipher)
+        self.assertEqual(store.busy_timeout, 3.0)

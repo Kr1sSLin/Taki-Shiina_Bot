@@ -1,37 +1,190 @@
-"""Storage lock timeouts must not be classified as AI timeouts."""
+"""Post-acceptance storage lock contention must never be reported as a chat failure."""
 
 import asyncio
 import json
 import os
 from pathlib import Path
+import tempfile
 import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from ws_api_import_fixture import ensure_ws_api_env
 
 ensure_ws_api_env()
 import ws_api
-from services.file_lock import FileLockTimeoutError
-from services.foundation_store import StorageBusy
 from services.async_storage import gamification_call
+from services.chat_runtime import ChatRuntime
+from services.contracts import ChatCommand
+from services.domain_cipher import DomainCipher
+from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
+from services.reliable_chat_store import ReliableChatStore
 from services.file_lock import acquire_file_lock, release_file_lock
 from gamification_fixture import TEST_USER, make_rig
 from fastapi import WebSocketDisconnect
 
 
 class WsLockErrorTest(unittest.IsolatedAsyncioTestCase):
-    async def test_lock_timeout_reports_service_unavailable(self):
-        user = "lock-timeout-test"
-        # Inject at an awaited boundary inside the real handler's try block.
-        runtime = SimpleNamespace(accept=AsyncMock(side_effect=StorageBusy("private path")))
-        with patch.object(ws_api, "get_reliable_runtime", return_value=runtime), patch.object(ws_api, "message_buffer", {user: [{"requestId": "req", "content": "hello"}]}), patch.object(ws_api, "send_error", AsyncMock()) as error:
-            await ws_api.process_buffered_messages(user)
-            self.assertEqual(error.await_args.args[1], "SERVICE_UNAVAILABLE")
-            self.assertNotIn("private path", error.await_args.args[2])
+    """防抖 worker 重放已持久化批次时的锁忙，不能变成 bot.error。"""
+
+    async def asyncSetUp(self):
+        self.user = "lock-timeout-test"
+        self.buffer = {self.user: [{"requestId": "req", "content": "hello"}]}
+        self.buffer_patch = patch.object(ws_api, "message_buffer", self.buffer)
+        self.buffer_patch.start()
+        self.addCleanup(self.buffer_patch.stop)
+        self.errors = AsyncMock()
+        self.error_patch = patch.object(ws_api, "send_error", self.errors)
+        self.error_patch.start()
+        self.addCleanup(self.error_patch.stop)
+
+    def use_runtime(self, runtime):
+        replacement = patch.object(ws_api, "get_reliable_runtime", return_value=runtime)
+        replacement.start()
+        self.addCleanup(replacement.stop)
+
+    async def test_accept_lock_busy_after_receipt_does_not_report_failure(self):
+        runtime = SimpleNamespace(
+            accept=AsyncMock(side_effect=StorageBusy("private path")),
+            ready=AsyncMock(),
+            wait=AsyncMock(),
+        )
+        self.use_runtime(runtime)
+        with self.assertLogs("ws_api", level="WARNING") as logs:
+            await ws_api.process_buffered_messages(self.user)
+        self.errors.assert_not_awaited()
+        self.assertNotIn("private path", "\n".join(logs.output))
+        self.assertNotIn(self.user, self.buffer)  # 批次已摘走，不会重复处理
+        runtime.ready.assert_not_awaited()
+        runtime.wait.assert_not_awaited()
+
+    async def test_ready_lock_busy_after_receipt_does_not_report_failure(self):
+        runtime = SimpleNamespace(
+            accept=AsyncMock(return_value=[{"turn_id": "turn-1"}]),
+            ready=AsyncMock(side_effect=StorageBusy("private path")),
+            wait=AsyncMock(),
+        )
+        self.use_runtime(runtime)
+        with self.assertLogs("ws_api", level="WARNING"):
+            await ws_api.process_buffered_messages(self.user)
+        self.errors.assert_not_awaited()
+        runtime.wait.assert_not_awaited()
+
+    async def test_wait_lock_busy_after_acceptance_does_not_report_failure(self):
+        runtime = SimpleNamespace(
+            accept=AsyncMock(return_value=[{"turn_id": "turn-1"}]),
+            ready=AsyncMock(),
+            wait=AsyncMock(side_effect=StorageBusy("private path")),
+        )
+        self.use_runtime(runtime)
+        with self.assertLogs("ws_api", level="WARNING"):
+            await ws_api.process_buffered_messages(self.user)
+        self.errors.assert_not_awaited()
+
+    async def test_permission_denied_still_reports_service_unavailable(self):
+        runtime = SimpleNamespace(
+            accept=AsyncMock(side_effect=PermissionDenied("restored permissions must be verified before business writes")),
+            ready=AsyncMock(),
+            wait=AsyncMock(),
+        )
+        self.use_runtime(runtime)
+        await ws_api.process_buffered_messages(self.user)
+        self.errors.assert_awaited_once()
+        args = self.errors.await_args.args
+        self.assertEqual(args[1], "SERVICE_UNAVAILABLE")
+        self.assertNotIn("restored permissions", args[2])
+
+    async def test_version_conflict_still_reports_request_conflict(self):
+        runtime = SimpleNamespace(
+            accept=AsyncMock(side_effect=VersionConflict("request identity reused for different input")),
+            ready=AsyncMock(),
+            wait=AsyncMock(),
+        )
+        self.use_runtime(runtime)
+        await ws_api.process_buffered_messages(self.user)
+        self.errors.assert_awaited_once()
+        self.assertEqual(self.errors.await_args.args[1], "REQUEST_CONFLICT")
+
+    async def test_wait_timeout_still_reports_chat_retry(self):
+        runtime = SimpleNamespace(
+            accept=AsyncMock(return_value=[{"turn_id": "turn-1"}]),
+            ready=AsyncMock(),
+            wait=AsyncMock(side_effect=TimeoutError("late")),
+            request=AsyncMock(return_value={"operation": {"status": "processing"}}),
+        )
+        self.use_runtime(runtime)
+        await ws_api.process_buffered_messages(self.user)
+        self.errors.assert_awaited_once()
+        args = self.errors.await_args.args
+        self.assertEqual(args[1], "CHAT_RETRY")
+        self.assertIn("仍在处理", args[2])
+
+
+class WsTransientLockRecoveryTest(unittest.IsolatedAsyncioTestCase):
+    """真实 SQL/worker 链路：wait 撞一次锁忙后应重试并正常完成。"""
+
+    async def asyncSetUp(self):
+        self.user = "transient-lock-user"
+        temp = tempfile.TemporaryDirectory(prefix="tks-ws-transient-lock-")
+        self.addCleanup(temp.cleanup)
+        self.store = ReliableChatStore(
+            os.path.join(temp.name, "foundation.sqlite3"),
+            DomainCipher(b"a" * 32),
+            busy_timeout=1,
+        )
+        self.delivered = asyncio.Event()
+        self.deliveries = []
+
+        async def generate(snapshot, _store):
+            return {"reply": "synthetic committed reply", "model": "synthetic", "usage": {"totalTokens": 1}}
+
+        async def extract(_text):
+            return []
+
+        async def deliver(item):
+            self.deliveries.append(item)
+            self.delivered.set()
+
+        self.runtime = ChatRuntime(self.store, generate, extract, deliver, poll_interval=0.005)
+        for worker in self.runtime.workers:
+            worker.retry_delay = 0.01
+        self.addAsyncCleanup(self.runtime.stop)
+        self.buffer = {self.user: [{"requestId": "req", "clientMessageId": "req", "deviceId": "ws", "content": "hello"}]}
+        self.errors = AsyncMock()
+        self.ws_state = SimpleNamespace(last_activity={}, last_bot_response_time={})
+        for name, value in (
+            ("get_reliable_runtime", lambda: self.runtime),
+            ("message_buffer", self.buffer),
+            ("send_error", self.errors),
+            ("state", self.ws_state),
+        ):
+            replacement = patch.object(ws_api, name, value)
+            replacement.start()
+            self.addCleanup(replacement.stop)
+
+    async def test_transient_wait_lock_busy_recovers_and_completes(self):
+        original = self.store.turn_result
+        failures = []
+
+        def flaky(owner, turn_id):
+            if not failures:
+                failures.append(turn_id)
+                raise StorageBusy("synthetic lock")
+            return original(owner, turn_id)
+
+        with patch.object(self.store, "turn_result", side_effect=flaky):
+            await asyncio.wait_for(ws_api.process_buffered_messages(self.user), 5)
+
+        self.assertEqual(len(failures), 1)  # wait 明确撞过一次锁忙并恢复
+        self.errors.assert_not_awaited()
+        self.assertIn(self.user, self.ws_state.last_activity)
+        self.assertEqual(self.store.request(self.user, "req")["operation"]["status"], "completed")
+        self.assertTrue(await asyncio.wait_for(self.delivered.wait(), 5))
+        self.assertTrue(self.deliveries)
+        self.assertEqual(self.deliveries[0]["result"]["requestIds"], ["req"])
 
 
 class SyntheticSocket:

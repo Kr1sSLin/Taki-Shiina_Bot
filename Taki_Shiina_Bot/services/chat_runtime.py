@@ -23,6 +23,12 @@ from services.daily_store import daily_enabled
 from services.proactive_generation import ProactiveGenerator
 from services.proactive_store import proactive_enabled
 
+# 短时 SQL 锁忙的重试预算。收帧时消息已持久化，accept/ready 的重放允许等
+# 2s；等待结果阶段单次轮询最多等 1s（整体预算仍由 wait(timeout) 控制）。
+ACCEPT_RETRY_SECONDS = 2.0
+READY_RETRY_SECONDS = 2.0
+WAIT_POLL_RETRY_SECONDS = 1.0
+
 
 class ChatFailed(RuntimeError):
     def __init__(self, message, *, category="generation"):
@@ -107,14 +113,40 @@ class ChatRuntime:
         return await ProactiveGenerator(self.generator.client)(job, self.store)
 
     async def accept(self, commands, *, delay=0, merge_pending=False):
-        receipts = await store_call(self.store.accept, commands, delay=delay, merge_pending=merge_pending, memory_first=True)
+        # 收帧阶段已把消息持久化；这里若撞上短时 SQL 锁忙，应重试而不是把
+        # 已保存的批次当成未保存失败（重试耗尽仍抛 StorageBusy，由调用方
+        # 判定“消息未保存”的场景自行报告）。
+        receipts = await retry_store_call(
+            self.store.accept,
+            commands,
+            delay=delay,
+            merge_pending=merge_pending,
+            memory_first=True,
+            retry_seconds=ACCEPT_RETRY_SECONDS,
+        )
         self.start()
         return receipts
 
     async def wait(self, owner, turn_id, *, timeout=125):
         deadline = time.monotonic() + timeout
+        busy_warned = False
         while time.monotonic() < deadline:
-            value = await store_call(self.store.turn_result, owner, turn_id)
+            remaining = deadline - time.monotonic()
+            try:
+                value = await retry_store_call(
+                    self.store.turn_result,
+                    owner,
+                    turn_id,
+                    retry_seconds=min(WAIT_POLL_RETRY_SECONDS, max(0.0, remaining)),
+                )
+            except StorageBusy:
+                # 状态暂时读不到（短时 SQLITE_BUSY）：turn 已持久化、outbox 会继续
+                # 投递回复，因此这里不把锁忙当成失败向上抛，只继续在整体预算内轮询；
+                # 预算耗尽仍会由下面的 TimeoutError 表达。
+                if not busy_warned:
+                    logging.getLogger(__name__).warning("chat wait hit transient storage busy; continuing to poll")
+                    busy_warned = True
+                continue
             if value["status"] == "completed":
                 return value["result"]
             if value["status"] in ("failed", "cancelled") or value["job_status"] in ("failed", "cancelled") or self.store.clock() >= value["deadline"]:
@@ -128,7 +160,8 @@ class ChatRuntime:
         return [await self.wait(commands[0].owner, identity, timeout=timeout) for identity in turns]
 
     async def ready(self, owner, turn_ids):
-        await store_call(self.store.ready, owner, turn_ids)
+        # 与 accept 同理：批次已经持久化，锁忙只应推迟排程，不应表现为失败。
+        await retry_store_call(self.store.ready, owner, turn_ids, retry_seconds=READY_RETRY_SECONDS)
         self.start()
 
     async def cancel(self, owner, turn_id):

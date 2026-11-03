@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import asdict
+import logging
 import os
 import sqlite3
 import tempfile
@@ -17,6 +18,31 @@ from secure_storage import DataCorruptionError
 from services.contracts import ChatCommand, Domain, FactRef, new_id
 from services.domain_cipher import DomainCipher
 from services.privacy import scrub_locations
+
+
+# SQL 超时默认 0.5s；生产可用 FOUNDATION_BUSY_TIMEOUT 调大以吸收 fsync 尖峰。
+DEFAULT_BUSY_TIMEOUT = 0.5
+BUSY_TIMEOUT_ENV = "FOUNDATION_BUSY_TIMEOUT"
+
+
+def _busy_timeout_from_environment() -> float:
+    """Resolve the deployment override, falling back safely on malformed values."""
+    raw = os.getenv(BUSY_TIMEOUT_ENV)
+    if raw is None:
+        return DEFAULT_BUSY_TIMEOUT
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = None
+    if value is None or not 0 < value <= 5:
+        logging.getLogger(__name__).warning(
+            "%s=%r is not a number in (0, 5]; falling back to %.1fs",
+            BUSY_TIMEOUT_ENV,
+            raw,
+            DEFAULT_BUSY_TIMEOUT,
+        )
+        return DEFAULT_BUSY_TIMEOUT
+    return value
 
 
 class VersionConflict(RuntimeError):
@@ -44,8 +70,11 @@ _SCHEMA = (
 
 
 class FoundationStore:
-    def __init__(self, path: str, cipher: DomainCipher, *, busy_timeout: float = 0.5, clock=time.time):
-        if not 0 < busy_timeout <= 5:
+    def __init__(self, path: str, cipher: DomainCipher, *, busy_timeout: float | None = None, clock=time.time):
+        # 显式参数优先；None 时读取部署环境变量（未设置/非法回退 0.5s）。
+        if busy_timeout is None:
+            busy_timeout = _busy_timeout_from_environment()
+        elif not 0 < busy_timeout <= 5:
             raise ValueError("SQL lock wait must be within (0, 5] seconds")
         self.path = os.path.abspath(path)
         if self.path.endswith(".partial"):
