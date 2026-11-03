@@ -53,6 +53,7 @@
   - `foundation.sqlite3` `quick_check=ok`，jobs/turns 统计与部署前一致（无数据变化）；
   - WS `ws://127.0.0.1:8001/ws/chat` 握手成功、ping→pong；部署后 4 分钟日志无新增 `Traceback/StorageBusy/worker_failure`。
 - 回退：`/root/taki-releases/production-20261101.KtGNE3/.venv/bin/python <release-dir>/release.py --rollback`（恢复 3 个文件与 drop-in 前状态并重启、健康检查）；原始数据库快照在 `<release-dir>/database-before.sqlite3`，未用于覆盖线上数据。
+- **真机闭环复测（2026-11-03 14:0x）**：升级正式版 1.2.2(4) 后用户发送消息，确认**不再出现 `SERVICE_UNAVAILABLE`**，bot 正常回复。服务端同窗口证据：requests 25→29、新 turn 22/23 均 `completed`、`StorageBusy` 新增 **0**、无 `ERROR/worker_failure`；仅 1 个 `extract`（记忆提取）任务失败一次，不影响聊天回复轮次（属已知的全量记忆扫描成本问题）。
 
 ## 未覆盖与后续
 
