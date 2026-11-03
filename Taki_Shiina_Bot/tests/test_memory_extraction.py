@@ -1,5 +1,6 @@
 """Live-evaluation regressions: trusted versions, day windows and fast extraction."""
 from copy import deepcopy
+import asyncio
 import json
 from pathlib import Path
 import tempfile
@@ -10,7 +11,9 @@ from unittest.mock import AsyncMock
 from services.contracts import ChatCommand, Domain
 from services.domain_cipher import DomainCipher
 from services.foundation_store import VersionConflict
-from services.memory_extraction import bind_extractions, relative_day_windows
+from services.memory_extraction import bind_extractions, relative_day_windows, candidate_pages, scan_matches, adjudicated_facts, ADJUDICATION_RULES
+from services.input_budget import CANDIDATE_BYTES, ModelBudgetExceeded, json_bytes
+from services.chat_runtime import ChatRuntime
 from services.memory_policy import timestamp
 from services.reliable_chat_store import ReliableChatStore
 from services.text_generation import TextGenerator
@@ -25,6 +28,72 @@ def temporary(expression="今天", **changes):
 
 
 class MemoryExtractionContractTests(unittest.TestCase):
+    def test_adjudication_can_discard_false_relation_without_consuming_new_fact(self):
+        text = "我喜欢茶"
+        old = [{"fact_id": "coffee", "revision": 1, "text": "用户喜欢咖啡", "temporal_type": "preference", "temporal_validity": {}}]
+        relations = [{"fact_id": "coffee", "operation": "dispute", "evidence": text}]
+        facts = [{"text": "用户喜欢茶", "evidence": text, "subject": "user", "assertion": "explicit", "temporal_type": "preference"}]
+        verdict = {"links": [{"fact_id": "coffee", "operation": "unrelated", "new_id": None}], "new": [{"new_id": 0, "action": "retain"}]}
+        self.assertEqual(adjudicated_facts(verdict, old, relations, facts, text, {}), facts)
+        verdict["links"][0]["new_id"] = 0
+        with self.assertRaises(ModelBudgetExceeded):
+            adjudicated_facts(verdict, old, relations, facts, text, {})
+        self.assertIn("json", ADJUDICATION_RULES.lower())
+
+    def test_global_pairing_preserves_revision_new_content_and_independent_fact(self):
+        text = "之前说喜欢咖啡不对，我不喜欢咖啡；另外我喜欢茶"
+        old = [{"fact_id": "coffee", "revision": 7, "text": "用户喜欢咖啡", "temporal_type": "preference", "temporal_validity": {}}]
+        facts = [{"text": "用户不喜欢咖啡", "evidence": "我不喜欢咖啡", "subject": "user", "assertion": "explicit", "temporal_type": "preference"},
+                 {"text": "用户喜欢茶", "evidence": "我喜欢茶", "subject": "user", "assertion": "explicit", "temporal_type": "preference"}]
+        for operation in ("correct", "change", "evidence"):
+            with self.subTest(operation=operation):
+                if operation == "evidence":
+                    old[0]["text"] = facts[0]["text"]
+                matches = [{"fact_id": "coffee", "operation": operation, "evidence": text.split("；")[0]}]
+                payload = {"links": [{"fact_id": "coffee", "operation": operation, "new_id": 0}], "new": [{"new_id": 1, "action": "retain"}]}
+                result = adjudicated_facts(payload, old, matches, facts, text, {})
+                self.assertEqual(result[0]["text"], facts[0]["text"])
+                self.assertEqual(result[0]["expected_revision"], 7)
+                self.assertEqual(result[1], facts[1])
+                for index in (True, 2, -1):
+                    payload["links"][0]["new_id"] = index
+                    with self.assertRaises(ModelBudgetExceeded):
+                        adjudicated_facts(payload, old, matches, facts, text, {})
+
+    def test_pages_cover_all_candidates_without_truncation(self):
+        candidates = [{"fact_id": str(index), "text": "合成记忆" * 20} for index in range(1212)]
+        pages = candidate_pages(candidates)
+        self.assertEqual([item for page in pages for item in page], candidates)
+        self.assertTrue(all(len(page) <= 64 and json_bytes(page) <= CANDIDATE_BYTES for page in pages))
+        for candidates in ([{"text": "x" * CANDIDATE_BYTES}], [{"text": "x" * 9000}] * 65):
+            with self.assertRaises(ModelBudgetExceeded):
+                candidate_pages(candidates)
+
+    def test_adjudication_accounts_for_conflict_and_independent_fact_separately(self):
+        text = "咖啡也就那样；另外我喜欢茶"
+        old = [{"fact_id": "coffee", "revision": 4, "text": "用户喜欢咖啡", "temporal_type": "preference", "temporal_validity": {}}]
+        matches = [{"fact_id": "coffee", "operation": "dispute", "evidence": "咖啡也就那样"}]
+        facts = [{"text": "用户喜欢茶", "evidence": "我喜欢茶", "subject": "user", "assertion": "explicit", "temporal_type": "preference"}]
+        payload = {"links": [{"fact_id": "coffee", "operation": "dispute", "new_id": None}], "new": [{"new_id": 0, "action": "retain"}]}
+        result = adjudicated_facts(payload, old, matches, facts, text, {})
+        self.assertEqual(result[0]["operation"], "dispute")
+        self.assertEqual(result[0]["expected_revision"], 4)
+        self.assertEqual(result[1], facts[0])
+        invalid = [
+            {**payload, "links": []}, {**payload, "new": []},
+            {**payload, "new": payload["new"] * 2},
+            {**payload, "links": [{"fact_id": "other", "operation": "dispute"}]},
+            {**payload, "links": [{"fact_id": "coffee", "operation": "correct", "new_id": 0}], "new": []},
+            {**payload, "links": [{"fact_id": "coffee", "operation": "defer"}]},
+        ]
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ModelBudgetExceeded):
+                adjudicated_facts(value, old, matches, facts, text, {})
+        for value in ({}, {"matches": [{**matches[0], "fact_id": "other"}]}, {"matches": matches * 2},
+                      {"matches": [{**matches[0], "evidence": "不是原话"}]}):
+            with self.subTest(value=value), self.assertRaises(ModelBudgetExceeded):
+                scan_matches(value, old, text)
+
     def test_day_windows_use_source_time_in_beijing_and_roll_over_the_year(self):
         windows = relative_day_windows("今天休息，明天出差", timestamp("2026-12-31T23:50:00+08:00"))
         self.assertEqual(windows["明天"]["from"], "2027-01-01T00:00:00+08:00")
@@ -86,6 +155,71 @@ class MemoryExtractionContractTests(unittest.TestCase):
 
 
 class MemoryExtractionModelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scanned_conflict_and_independent_fact_commit_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ReliableChatStore(str(Path(directory) / "scan.sqlite3"), DomainCipher(b"e" * 32))
+            for index in range(65):
+                store.put_fact("owner", f"old-{index:02}", Domain.USER_FACT,
+                    {"text": "用户喜欢咖啡" if index == 64 else f"用户喜欢合成物{index}", "enabled": True,
+                     "subject": "user", "weight": 6, "stage": "formal", "truth_status": "accepted"}, expected_revision=0, targets=())
+            text = "咖啡也就那样；另外我喜欢茶"
+            store.accept([ChatCommand("owner", "r", "c", "d", text)], memory_first=True)
+            job = store.claim(kinds={"extract"})
+            generator, create = self.generator({})
+            scanned, calls = [], []
+            async def model(**kwargs):
+                data = json.loads(kwargs["messages"][-1]["content"])
+                task = kwargs["messages"][0]["content"]
+                calls.append(task)
+                if "task=memory_relation_scan\n" in task:
+                    scanned.extend(item["fact_id"] for item in data["allowed_matches"])
+                    payload = {"matches": [{"fact_id": "old-64", "operation": "dispute", "evidence": "咖啡也就那样"}]
+                               if any(item["fact_id"] == "old-64" for item in data["allowed_matches"]) else []}
+                elif "task=fact_extraction\n" in task:
+                    self.assertEqual(data["allowed_matches"], [])
+                    payload = {"facts": [{"text": "用户喜欢茶", "evidence": "我喜欢茶", "subject": "user", "assertion": "explicit", "temporal_type": "preference"}]}
+                else:
+                    self.assertIn("task=memory_adjudication\n", task)
+                    self.assertEqual(len(scanned), 65)
+                    self.assertEqual([item["fact_id"] for item in data["allowed_matches"]], ["old-64"])
+                    payload = {"links": [{"fact_id": "old-64", "operation": "dispute", "new_id": None}], "new": [{"new_id": 0, "action": "retain"}]}
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+            create.side_effect = model
+            runtime = ChatRuntime(store, generator, generator.extract, AsyncMock())
+            page_count = len(candidate_pages(store.extraction_candidates(job, full_scan=True)))
+            await runtime._extract(job)
+            self.assertEqual(len(set(scanned)), 65)
+            self.assertEqual(len(calls), page_count + 2)
+            coffee = store.read_fact("owner", "old-64")["data"]
+            self.assertEqual(coffee["truth_status"], "disputed")
+            self.assertTrue(coffee["enabled"])
+            self.assertEqual(coffee["model_permission"], "allowed")
+            tea = [item for item in store.select_memories("owner", "茶") if item["text"] == "用户喜欢茶"]
+            self.assertEqual(len(tea), 1)
+            self.assertEqual(store.read_fact("owner", tea[0]["fact_id"])["data"]["weight"], 6)
+
+    async def test_scan_failure_cancels_other_pages_and_never_adjudicates(self):
+        generator, create = self.generator({})
+        cancelled = asyncio.Event()
+        started = asyncio.Event()
+        async def model(**kwargs):
+            task = kwargs["messages"][0]["content"]
+            if "task=fact_extraction\n" in task:
+                started.set()
+                try:
+                    await asyncio.sleep(30)
+                finally:
+                    cancelled.set()
+            await started.wait()
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"matches":null}'))])
+        create.side_effect = model
+        async def invoke(factory):
+            return await factory()
+        with self.assertRaises(ModelBudgetExceeded):
+            await generator.extract_scanned("我喜欢茶", [{"fact_id": "coffee"}], NOW, invoke=invoke)
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(create.await_count, 2)
+
     def generator(self, payload):
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
         create = AsyncMock(return_value=response)

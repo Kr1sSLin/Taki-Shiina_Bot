@@ -13,6 +13,7 @@ from services.foundation_store import VersionConflict
 from services.reliable_chat_store import ReliableChatStore
 from services.text_generation import TextGenerator
 from services.memory_policy import normalized, relevance, timestamp
+from services.legacy_migration import import_legacy_pending
 from controlled_model_fixture import checker_response
 
 
@@ -57,6 +58,15 @@ class MemoryGenerationTests(unittest.IsolatedAsyncioTestCase):
         self.store.commit_reply(job, snapshot, result)
         self.assertEqual(self.store.read_fact("owner", "formal")["data"]["weight"], 7)
         self.assertEqual(self.store.read_fact("owner", "candidate")["data"]["weight"], 5)
+
+    async def test_authorized_legacy_memory_reaches_model_as_unverified(self):
+        import_legacy_pending({"owner": ["[2026-08-01] 用户喜欢咖啡"]}, self.store, allow_unverified=True)
+        _, snapshot = self.begin("聊聊咖啡")
+        await self.generator(snapshot, self.store)
+        self.assertTrue(any((ref.get("source") or "").startswith("legacy/unverified/") for ref in snapshot["memory_refs"]))
+        messages = str(self.calls)
+        self.assertIn("[2026-08-01] 用户喜欢咖啡", messages)
+        self.assertIn("旧记忆未经逐条核验", messages)
 
     async def test_recall_layers_enforce_permission_subject_and_time(self):
         now = timestamp("2026-10-16T12:00:00+08:00")

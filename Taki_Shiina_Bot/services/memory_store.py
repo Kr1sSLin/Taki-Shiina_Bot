@@ -32,7 +32,7 @@ class MemoryStore(FoundationStore):
             conn.execute("CREATE TABLE IF NOT EXISTS lore_versions (owner TEXT NOT NULL,id TEXT NOT NULL,body BLOB NOT NULL, PRIMARY KEY(owner,id))")
             conn.execute("CREATE TABLE IF NOT EXISTS lore_heads (owner TEXT PRIMARY KEY,id TEXT NOT NULL)")
 
-    def _write_fact(self, conn, owner, fact_id, domain, revision, data):
+    def _write_fact(self, conn, owner, fact_id, domain, revision, data, *, identity_checked=False):
         data = dict(data)
         old = conn.execute("SELECT * FROM facts WHERE id=? AND owner=?", (fact_id, owner)).fetchone()
         if old:
@@ -47,7 +47,7 @@ class MemoryStore(FoundationStore):
                     raise PermissionDenied("content writes cannot restore permission")
             if any(previous.get(field) != data.get(field) for field in ("text", "subject", "temporal_type", "temporal_validity")):
                 data["revision_id"] = new_id()
-        elif domain in (Domain.USER_FACT, Domain.OFFICIAL_LORE) and data.get("enabled"):
+        elif domain in (Domain.USER_FACT, Domain.OFFICIAL_LORE) and data.get("enabled") and not identity_checked:
             # Without an adjudicated identity link, a new ID cannot prove it is
             # unrelated to a blocked fact. Preserve source, fail closed here.
             for existing in conn.execute("SELECT id FROM facts WHERE owner=? AND domain=?", (owner, domain.value)):
@@ -112,6 +112,14 @@ class MemoryStore(FoundationStore):
                 data.update(enabled=enabled, model_permission="allowed" if enabled else "blocked", permission_version=data.get("permission_version", 1)+1)
                 self._write_fact(conn, key, fact_id, Domain(row["domain"]), revision, data)
                 self._change(conn, key, fact_id, revision, "restored" if enabled else "disabled", targets)
+                if not enabled and data.get("legacy_use_approved") is True:
+                    token = self.cipher.index("memory-identity", key, normalized(data["text"]))
+                    for sibling in conn.execute("SELECT fact_id FROM memory_aliases WHERE owner=? AND identity=? AND fact_id<>?", (key, token, fact_id)).fetchall():
+                        other, value = self._fact(conn, key, sibling["fact_id"])
+                        if value.get("legacy_use_approved") is True and value.get("enabled") and value.get("text") == data["text"]:
+                            value.update(enabled=False, model_permission="blocked", permission_version=value.get("permission_version", 1)+1)
+                            self._write_fact(conn, key, other["id"], Domain(other["domain"]), other["revision"]+1, value)
+                            self._change(conn, key, other["id"], other["revision"]+1, "disabled", targets)
             if operation_id is not None:
                 conn.execute("INSERT INTO memory_permission_requests VALUES (?,?,?,?,?,?)",
                              (key, operation_id, fact_id, int(enabled), expected_revision, revision))
@@ -233,7 +241,10 @@ class MemoryStore(FoundationStore):
         return row["id"] if row else None
 
     def _model_eligible(self, conn, owner, row, data):
-        return eligible(data, self.clock(), domain=row["domain"], lore_version=self._lore_head(conn, owner))
+        return self._model_eligible_snapshot(row, data, self._lore_head(conn, owner))
+
+    def _model_eligible_snapshot(self, row, data, lore_version):
+        return eligible(data, self.clock(), domain=row["domain"], lore_version=lore_version)
 
     def read_fact(self, owner, fact_id, *, for_model=False):
         value = super().read_fact(owner, fact_id, for_model=False)
@@ -253,24 +264,31 @@ class MemoryStore(FoundationStore):
         key = self.cipher.index("owner", owner)
         with self._transaction(write=False) as conn:
             self._require_ready(conn)
-            def candidates():
-                for row in conn.execute("SELECT * FROM facts WHERE owner=?", (key,)):
-                    if domain is not None and row["domain"] != domain:
-                        continue
-                    data = self.cipher.decrypt(Domain(row["domain"]), key, f"{row['id']}:{row['revision']}", row["body"])
-                    if not self._model_eligible(conn, key, row, data):
-                        continue
-                    rank = relevance(query, data.get("text", ""))
-                    if rank:
-                        yield {"fact_id": row["id"], "revision": row["revision"], "revision_id": data["revision_id"], "permission_version": data["permission_version"], "domain": row["domain"], "subject": data.get("subject"), "text": data["text"], "temporal_type": data["temporal_type"], "temporal_validity": data["temporal_validity"], "rank": rank, "weight": data["weight"], "source": data.get("source"), "lore_version": data.get("lore_version"), "event_id": data.get("event_id"), "event_state": data.get("event_state")}
-            selected = heapq.nsmallest(limit, candidates(), key=lambda ref: (-ref["rank"], -ref["weight"], ref["fact_id"]))
-            result, size = [], 2
-            for ref in selected:
-                cost = json_bytes(ref) + 2
-                if byte_limit is None or size + cost <= byte_limit:
-                    result.append(ref)
-                    size += cost
-            return result
+            rows = conn.execute("SELECT * FROM facts WHERE owner=?", (key,)).fetchall()
+            lore_version = self._lore_head(conn, key)
+        def candidates():
+            for row in rows:
+                if domain is not None and row["domain"] != domain:
+                    continue
+                data = self.cipher.decrypt(Domain(row["domain"]), key, f"{row['id']}:{row['revision']}", row["body"])
+                if not self._model_eligible_snapshot(row, data, lore_version):
+                    continue
+                rank = relevance(query, data.get("text", ""))
+                if rank:
+                    yield {"fact_id": row["id"], "revision": row["revision"], "revision_id": data["revision_id"], "permission_version": data["permission_version"], "domain": row["domain"], "subject": data.get("subject"), "text": data["text"], "temporal_type": data["temporal_type"], "temporal_validity": data["temporal_validity"], "rank": rank, "weight": data["weight"], "source": data.get("source"), "lore_version": data.get("lore_version"), "event_id": data.get("event_id"), "event_state": data.get("event_state")}
+        selected = heapq.nsmallest(limit, candidates(), key=lambda ref: (-ref["rank"], -ref["weight"], ref["fact_id"]))
+        result, size = [], 2
+        for ref in selected:
+            cost = json_bytes(ref) + 2
+            if byte_limit is None or size + cost <= byte_limit:
+                result.append(ref)
+                size += cost
+        with self._transaction(write=False) as conn:
+            self._require_ready(conn)
+            if any(ref["domain"] == Domain.OFFICIAL_LORE for ref in result) and self._lore_head(conn, key) != lore_version:
+                raise VersionConflict("official source version changed during selection")
+            self._validate_memories(conn, key, result)
+        return result
 
     def search(self, owner, domain, query, *, limit=100):
         return [self.read_fact(owner, ref["fact_id"], for_model=True) for ref in self.select_memories(owner, query, limit=limit, domain=domain, byte_limit=None)]
@@ -320,34 +338,47 @@ class MemoryStore(FoundationStore):
             self._write_fact(conn, owner, row["id"], Domain.USER_FACT, row["revision"]+1, data)
             self._change(conn, owner, row["id"], row["revision"]+1, "reinforced", ("sync",))
 
-    def extraction_candidates(self, job):
+    def extraction_candidates(self, job, *, full_scan=False):
         source = self.source_for_job(job)
         query = (source.get("metadata") or {}).get("attachment", "") if source.get("intent") == "interaction" else source["text"]
         with self._transaction(write=False) as conn:
             self._require_ready(conn)
             lease = self._lease(conn, job)
-            count = 0
-            def candidates():
-                nonlocal count
-                for row in conn.execute("SELECT * FROM facts WHERE owner=? AND domain=? ORDER BY id", (lease["owner"], Domain.USER_FACT.value)):
-                    data = self.cipher.decrypt(Domain.USER_FACT, lease["owner"], f"{row['id']}:{row['revision']}", row["body"])
-                    retention = timestamp(data.get("retention_until"))
-                    if (data.get("enabled") and data.get("model_permission") == "allowed" and data.get("revision_status") == "active"
-                            and (retention is None or self.clock() < retention)):
-                        count += 1
-                        yield {"fact_id": row["id"], "revision": row["revision"], "text": data["text"], "subject": data.get("subject"),
-                               "truth_status": data.get("truth_status", "pending"), "temporal_type": data["temporal_type"], "temporal_validity": data["temporal_validity"]}
-            selected = heapq.nsmallest(CANDIDATE_COUNT, candidates(), key=lambda ref: (-relevance(query, ref["text"]), ref["fact_id"]))
-            result, size = ExtractionCandidates(), 2
-            for ref in selected:
-                cost = json_bytes(ref) + 2
-                if size + cost <= CANDIDATE_BYTES:
-                    result.append(ref)
-                    size += cost
-            result.complete = count == len(result)
-            return result
+            owner = lease["owner"]
+            rows = conn.execute("SELECT * FROM facts WHERE owner=? AND domain=? ORDER BY id", (owner, Domain.USER_FACT.value)).fetchall()
+            revision_head = self._extraction_revision_head(conn, owner)
+        count, expires, all_enabled = 0, None, True
+        def candidates():
+            nonlocal count, expires, all_enabled
+            for row in rows:
+                data = self.cipher.decrypt(Domain.USER_FACT, owner, f"{row['id']}:{row['revision']}", row["body"])
+                all_enabled = all_enabled and bool(data.get("enabled"))
+                retention = timestamp(data.get("retention_until"))
+                if (data.get("enabled") and data.get("model_permission") == "allowed" and data.get("revision_status") == "active"
+                        and (retention is None or self.clock() < retention)):
+                    count += 1
+                    if retention is not None and (expires is None or retention < expires):
+                        expires = retention
+                    yield {"fact_id": row["id"], "revision": row["revision"], "text": data["text"], "subject": data.get("subject"),
+                           "truth_status": data.get("truth_status", "pending"), "temporal_type": data["temporal_type"], "temporal_validity": data["temporal_validity"]}
+        selected = list(candidates()) if full_scan else heapq.nsmallest(CANDIDATE_COUNT, candidates(), key=lambda ref: (-relevance(query, ref["text"]), ref["fact_id"]))
+        result, size = ExtractionCandidates(), 2
+        for ref in selected:
+            cost = json_bytes(ref) + 2
+            if full_scan or size + cost <= CANDIDATE_BYTES:
+                result.append(ref)
+                size += cost
+        result.complete = count == len(result)
+        result.revision_head, result.owner, result.expires_at = revision_head, owner, expires
+        result.all_enabled = all_enabled
+        return result
 
-    def _apply_revision(self, conn, owner, source_id, turn_id, source_text, item):
+    @staticmethod
+    def _extraction_revision_head(conn, owner):
+        return conn.execute("SELECT COALESCE(MAX(rowid),0) FROM memory_revisions WHERE owner=? AND domain=?",
+                            (owner, Domain.USER_FACT.value)).fetchone()[0]
+
+    def _apply_revision(self, conn, owner, source_id, turn_id, source_text, item, permission_state=None):
         operation = item.get("operation")
         fragment = item.get("evidence", "")
         if not isinstance(fragment, str) or not fragment or fragment not in source_text or item.get("subject") != "user":
@@ -412,7 +443,7 @@ class MemoryStore(FoundationStore):
         self._change(conn, owner, target, row["revision"]+1, "updated", ("sync",))
         if operation == "change":
             new_item = {k: v for k, v in item.items() if k not in ("operation", "fact_id", "expected_revision", "target_text")}
-            return self._apply_evidence(conn, owner, source_id, turn_id, source_text, new_item)
+            return self._apply_evidence(conn, owner, source_id, turn_id, source_text, new_item, permission_state)
         return target
 
     def _request_memory_clarification(self, conn, turn_id):
@@ -420,14 +451,14 @@ class MemoryStore(FoundationStore):
         body.update(memory_clarification=True, memory_identity_unresolved=True)
         self._save_turn(conn, turn, body)
 
-    def _apply_evidence(self, conn, owner, source_id, turn_id, source_text, item):
+    def _apply_evidence(self, conn, owner, source_id, turn_id, source_text, item, permission_state=None):
         # String-only legacy extraction has no verifiable evidence span: pending.
         if isinstance(item, str):
             item = {"text": item, "evidence": "", "assertion": "inferred"}
         if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip():
             return None
         if item.get("operation") in ("correct", "dispute", "confirm", "change"):
-            return self._apply_revision(conn, owner, source_id, turn_id, source_text, item)
+            return self._apply_revision(conn, owner, source_id, turn_id, source_text, item, permission_state)
         if item.get("operation", "evidence") != "evidence":
             return None
         text = scrub_locations(item["text"].strip())
@@ -459,15 +490,15 @@ class MemoryStore(FoundationStore):
             return None
         else:
             target, row, previous = new_id(), None, None
-            for existing in conn.execute("SELECT id FROM facts WHERE owner=? AND domain=?", (owner, Domain.USER_FACT.value)):
-                _, policy = self._fact(conn, owner, existing["id"])
-                if not policy.get("enabled"):
-                    # Unknown relation to a disabled identity: keep only a
-                    # controlled source reference for review, never its body.
-                    token = self.cipher.index("pending-memory", owner, alias)
-                    pending = {"source_id": source_id, "reason": "permission_identity_unresolved"}
-                    conn.execute("INSERT OR IGNORE INTO memory_pending VALUES (?,?,?,?)", (owner, source_id, token, self.cipher.encrypt(Domain.EVIDENCE, owner, f"{source_id}:{token}", pending)))
-                    return None
+            if permission_state is None:
+                permission_state = {}
+            if "all_enabled" not in permission_state:
+                permission_state["all_enabled"] = all(self._fact(conn, owner, existing["id"])[1].get("enabled") for existing in conn.execute("SELECT id FROM facts WHERE owner=? AND domain=?", (owner, Domain.USER_FACT.value)))
+            if not permission_state["all_enabled"]:
+                token = self.cipher.index("pending-memory", owner, alias)
+                pending = {"source_id": source_id, "reason": "permission_identity_unresolved"}
+                conn.execute("INSERT OR IGNORE INTO memory_pending VALUES (?,?,?,?)", (owner, source_id, token, self.cipher.encrypt(Domain.EVIDENCE, owner, f"{source_id}:{token}", pending)))
+                return None
         if previous and (not previous["enabled"] or previous.get("revision_status") != "active" or previous.get("truth_status") in ("disputed", "rejected")):
             if not previous["enabled"]:
                 turn, body = self._turn(conn, turn_id)
@@ -500,7 +531,7 @@ class MemoryStore(FoundationStore):
         if previous and explicit and previous.get("truth_status") == "pending" and fresh and os.getenv("MEMORY_REINFORCEMENT_ENABLED", "0") == "1":
             weight = initial_weight(temporal, validity)
             data.update(weight=weight, stage="formal" if weight >= 6 else "candidate", truth_status="accepted")
-        self._write_fact(conn, owner, target, Domain.USER_FACT, revision+1, data)
+        self._write_fact(conn, owner, target, Domain.USER_FACT, revision+1, data, identity_checked=previous is None)
         self._change(conn, owner, target, revision+1, "created" if not previous else "evidence", ("sync",))
         return target
 

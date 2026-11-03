@@ -263,6 +263,92 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final_frames[0]["payload"]["delta"], "")
         self.assertEqual(final_frames[0]["payload"]["messageId"], self.body(response)["data"]["messageId"])
 
+    async def test_http_worker_leaves_delivery_for_live_ws_worker(self):
+        receipt = self.store.accept([ChatCommand("authenticated-owner", "dispatch", "dispatch", "device", "synthetic input")])[0]
+        extraction = self.store.claim(kinds={"extract"})
+        self.store.commit_extraction(extraction, [])
+        job = self.store.claim(kinds={"chat"})
+        result = self.store.commit_reply(job, self.store.begin_turn(job), {"reply": "synthetic reply"})
+        http_store = ReliableChatStore(self.path, self.cipher)
+        http_runtime = ChatRuntime(http_store, self.generate, self.extract, http_api._no_live_delivery)
+        self.assertNotIn("deliver", http_runtime.workers[0].handlers)
+        self.assertFalse(await http_runtime.workers[0].run_once())
+        delivered = []
+        async def send(item):
+            delivered.append(item)
+        send.available = lambda owner: True
+        send.claim_available = send.available
+        ws_store = ReliableChatStore(self.path, self.cipher)
+        ws_runtime = ChatRuntime(ws_store, self.generate, self.extract, send)
+        ChatRuntime(ws_store, self.generate, self.extract, http_api._no_live_delivery)
+        self.assertTrue(await ws_runtime.workers[0].run_once())
+        self.assertEqual(delivered[0]["result"]["messageId"], result["messageId"])
+        self.assertEqual(ws_store.turn_result("authenticated-owner", receipt["turn_id"])["status"], "completed")
+
+    async def test_two_messages_finish_without_overlapping_same_owner_extractions(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        calls = []
+        async def extract(text):
+            calls.append(text)
+            if len(calls) == 1:
+                started.set()
+                await release.wait()
+            return []
+        self.runtime.extractor = extract
+        commands = [ChatCommand("authenticated-owner", f"batch-{i}", f"batch-{i}", "device", f"synthetic-{i}") for i in range(2)]
+        with patch.dict("os.environ", {"MEMORY_COLLECTION_ENABLED": "1"}):
+            receipts = await self.runtime.accept(commands, merge_pending=True)
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                await asyncio.sleep(0.05)
+                self.assertEqual(len(calls), 1)
+            finally:
+                release.set()
+            result = await self.runtime.wait("authenticated-owner", receipts[0]["turn_id"], timeout=5)
+        self.assertEqual(calls, ["synthetic-0", "synthetic-1"])
+        self.assertEqual(set(result["requestIds"]), {"batch-0", "batch-1"})
+        self.assertEqual([self.store.request("authenticated-owner", command.request_id)["operation"]["status"] for command in commands], ["completed", "completed"])
+
+    async def test_saved_result_does_not_wait_for_slow_live_delivery(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        async def slow_delivery(item):
+            started.set()
+            await release.wait()
+        self.runtime.configure_delivery(slow_delivery)
+        command = ChatCommand("authenticated-owner", "slow-live", "slow-live", "device", "synthetic input")
+        task = asyncio.create_task(self.runtime.submit([command], timeout=2))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            result = await asyncio.wait_for(task, 0.5)
+            self.assertEqual(result[0]["requestIds"], ["slow-live"])
+        finally:
+            release.set()
+
+    async def test_disconnect_during_delivery_waits_without_spending_attempt(self):
+        self.store.accept([ChatCommand("authenticated-owner", "offline", "offline", "device", "synthetic input")])
+        extraction = self.store.claim(kinds={"extract"})
+        self.store.commit_extraction(extraction, [])
+        job = self.store.claim(kinds={"chat"})
+        result = self.store.commit_reply(job, self.store.begin_turn(job), {"reply": "synthetic reply"})
+        delivered, online = [], [True]
+        async def send(item):
+            if not delivered:
+                delivered.append(None)
+                online[0] = False
+                raise ConnectionError("synthetic disconnect")
+            delivered.append(item["result"]["messageId"])
+        send.available = lambda owner: online[0]
+        send.claim_available = send.available
+        runtime = ChatRuntime(self.store, self.generate, self.extract, send)
+        runtime.workers[0].retry_delay = 0
+        self.assertTrue(await runtime.workers[0].run_once())
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("SELECT status, attempts FROM jobs WHERE id=(SELECT job_id FROM outbox WHERE event_id=?)", (result["eventId"],)).fetchone(), ("pending", 0))
+        self.assertFalse(await runtime.workers[0].run_once())
+        online[0] = True
+        self.assertTrue(await runtime.workers[0].run_once())
+        self.assertEqual(delivered[-1], result["messageId"])
+
     @staticmethod
     def _job_rows(conn):
         conn.row_factory = sqlite3.Row

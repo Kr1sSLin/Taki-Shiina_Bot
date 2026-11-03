@@ -141,7 +141,7 @@ class ReliableInteractionTests(unittest.IsolatedAsyncioTestCase):
         for index, error in enumerate((InsufficientPointsError("竞争后余额不足"), InteractionLimitError("限次"), LedgerReconciliationError("核账"), ConfigUnavailableError("配置"))):
             with self.subTest(error=type(error).__name__):
                 text_id = f"unpaid-text-{index}"
-                receipt = self.store.accept([ChatCommand(TEST_USER, text_id, text_id, "device", "原文字", channel="ws")], delay=20, merge_pending=True)[0]
+                receipt = (await asyncio.to_thread(self.store.accept, [ChatCommand(TEST_USER, text_id, text_id, "device", "原文字", channel="ws")], delay=20, merge_pending=True))[0]
                 method = "interaction_snapshot" if isinstance(error, ConfigUnavailableError) else "deduct_for_item"
                 target = self.rig.gamification.config if method == "interaction_snapshot" else self.rig.points
                 with patch.object(target, method, side_effect=error):

@@ -2,9 +2,11 @@
 import hashlib
 import re
 import asyncio
+import logging
 
 from openai import APIConnectionError, APIStatusError
 from services.input_budget import MODEL_INPUT_BYTES, MODEL_OUTPUT_TOKENS, MODEL_OUTPUT_BYTES, ModelBudgetExceeded, json_bytes, validate_output
+from services.durable_worker import current_job
 
 PUBLIC_POLICY_VERSION = "08-v0.3"
 PERSONA_VERSION = "04-v0.3-persona-1"
@@ -63,7 +65,7 @@ def require_public_text(text):
         raise ValueError("model call has a missing or changed public contract")
 
 
-async def checked_completion(client, *, messages, **kwargs):
+async def checked_completion(client, *, messages, invoke=None, **kwargs):
     if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         raise ValueError("model call requires public constraints as its first system message")
     require_public_text(messages[0].get("content"))
@@ -75,9 +77,21 @@ async def checked_completion(client, *, messages, **kwargs):
     for attempt in range(3):
         try:
             async with asyncio.timeout(20):
-                response = await provider.chat.completions.create(messages=messages, **kwargs)
+                factory = lambda: provider.chat.completions.create(messages=messages, **kwargs)
+                response = await invoke(factory) if invoke else await factory()
                 if kwargs.get("stream"):
                     return await _bounded_stream(response)
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                task = re.search(r"^task=([^\r\n]+)$", messages[0]["content"], re.MULTILINE).group(1)
+                job, job_attempt = current_job.get() or (None, None)
+                task = task if task in {"chat", "chat_rewrite", "reply_check", "fact_extraction", "memory_relation_scan", "memory_adjudication", "daily_candidate", "daily_check", "proactive_chat", "proactive_check"} else "unknown"
+                model = kwargs.get("model")
+                model = model if isinstance(model, str) and model in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"} else "unknown"
+                tokens = [value if type(value) is int and 0 <= value <= 1000000000 else "unknown" for value in (getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None), getattr(usage, "prompt_cache_hit_tokens", None))]
+                job = job if isinstance(job, str) and re.fullmatch(r"[0-9a-f]{32}", job) else "unknown"
+                job_attempt = job_attempt if type(job_attempt) is int and 0 <= job_attempt <= 10 else 0
+                logging.getLogger(__name__).info("model_usage task=%s model=%s prompt=%s completion=%s cache_hit=%s job=%s attempt=%s", task, model, *tokens, job, job_attempt)
             for choice in response.choices:
                 if getattr(choice, "finish_reason", None) == "length":
                     raise ModelBudgetExceeded("模型输出未完整结束")

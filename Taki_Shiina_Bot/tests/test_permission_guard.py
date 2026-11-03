@@ -6,6 +6,7 @@ import logging
 import os
 import pathlib
 import runpy
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -206,6 +207,29 @@ class PermissionGuardTests(unittest.TestCase):
 
 
 class GlobalPrivacyLoggingTests(unittest.TestCase):
+    def test_http_startup_protects_uvicorn_handlers_installed_later(self):
+        script = """
+import asyncio, logging, os
+from unittest.mock import patch
+import dotenv
+dotenv.load_dotenv = lambda *a, **kw: False
+import http_api
+from uvicorn import Config
+from uvicorn.logging import AccessFormatter
+Config('unused:app')
+with patch.object(http_api, '_missing_required_tokens', return_value=[]), patch.dict(os.environ, {'FOUNDATION_ENABLED': '0'}):
+    asyncio.run(http_api.validate_security_config())
+logger = logging.getLogger('uvicorn.access')
+handler = logger.handlers[0]
+assert not isinstance(handler.formatter, AccessFormatter)
+record = logger.makeRecord(logger.name, logging.INFO, '', 1, '%s - \\"%s %s HTTP/%s\\" %d',
+                           ('synthetic-private', 'GET', '/synthetic-private', '1.1', 200), None)
+rendered = handler.format(handler.filters[0].filter(record))
+assert 'synthetic-private' not in rendered
+"""
+        process = subprocess.run([sys.executable, "-B", "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(process.returncode, 0, process.stderr)
+
     def test_uvicorn_access_formatter_is_replaced_without_restoring_sensitive_http_args(self):
         from uvicorn.logging import AccessFormatter
 

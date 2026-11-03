@@ -411,6 +411,7 @@ def _source_images(images: list[dict]) -> list[dict]:
 
 def get_reliable_runtime():
     deliver_reliable.available = lambda owner: bool(ACTIVE_CONNECTIONS.get(owner))
+    deliver_reliable.claim_available = deliver_reliable.available
     generator = TextGenerator(state, history_store, prompt_service, weather_service, client, parse_timer_instruction, interaction_retry_provider=lambda: gamification.config.get_points_rules().get("deepseek_retry", {}), vision_provider=describe_images)
     runtime = get_chat_runtime(_data_dir, generator, generator.extract, deliver_reliable)
     if runtime:

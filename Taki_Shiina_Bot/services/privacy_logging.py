@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,79}\Z")
 
@@ -11,8 +12,15 @@ def _token(value, fallback: str) -> str:
     return value if isinstance(value, str) and _TOKEN.fullmatch(value) else fallback
 
 
+def sqlite_error_code(error):
+    while error.__cause__ is not None:
+        error = error.__cause__
+    code = getattr(error, "sqlite_errorname", "unknown")
+    return code if isinstance(code, str) and code.startswith("SQLITE_") and isinstance(getattr(sqlite3, code, None), int) else "unknown"
+
+
 class _SanitisedLogRecord(logging.LogRecord):
-    __slots__ = ("_privacy_exception_type",)
+    __slots__ = ("_privacy_exception_type", "_privacy_details")
 
 
 class PrivacyLogFilter(logging.Filter):
@@ -36,23 +44,49 @@ class PrivacyLogFilter(logging.Filter):
         requested = getattr(record, "privacy_event", None)
         event = requested if isinstance(requested, str) and requested in self.allowed_events else category
         exception_type = "none"
+        details = ""
         if isinstance(record, _SanitisedLogRecord):
             exception_type = record._privacy_exception_type
+            details = record._privacy_details
         elif isinstance(record.exc_info, tuple) and record.exc_info and isinstance(record.exc_info[0], type):
             exception_type = _token(record.exc_info[0].__name__, "Exception")
+            code = sqlite_error_code(record.exc_info[1]) if isinstance(record.exc_info[1], BaseException) else "unknown"
+            details = f" sqlite={code}" if code != "unknown" else ""
         elif isinstance(record.args, tuple):
             exceptions = [arg for arg in record.args if isinstance(arg, BaseException)]
             if exceptions:
                 exception_type = _token(type(exceptions[0]).__name__, "Exception")
+                code = sqlite_error_code(exceptions[0])
+                details = f" sqlite={code}" if code != "unknown" else ""
         elif isinstance(record.msg, BaseException):
             exception_type = _token(type(record.msg).__name__, "Exception")
 
+        if category == "services.durable_worker" and record.msg == "worker_failure phase=%s exception=%s sqlite=%s kind=%s job=%s attempt=%s" and isinstance(record.args, tuple) and len(record.args) == 6:
+            phase, name, code, kind, job, attempt = record.args
+            phase = phase if isinstance(phase, str) and phase in {"claim", "unregistered kind", "renewal", "handler", "finish"} else "unknown"
+            name = _token(name, "Exception")
+            code = code if isinstance(code, str) and code.startswith("SQLITE_") and isinstance(getattr(sqlite3, code, None), int) else "unknown"
+            kind = kind if isinstance(kind, str) and kind in {"chat", "extract", "deliver", "daily", "proactive", "interaction_reconcile"} else "unknown"
+            job = job if isinstance(job, str) and re.fullmatch(r"[0-9a-f]{32}", job) else "unknown"
+            attempt = attempt if type(attempt) is int and 0 <= attempt <= 10 else 0
+            exception_type = name
+            details = f" phase={phase.replace(' ', '_')} sqlite={code} kind={kind} job={job} attempt={attempt}"
+        elif category == "services.public_policy" and record.msg == "model_usage task=%s model=%s prompt=%s completion=%s cache_hit=%s job=%s attempt=%s" and isinstance(record.args, tuple) and len(record.args) == 7:
+            task, model, prompt, completion, cache_hit, job, attempt = record.args
+            task = task if isinstance(task, str) and task in {"chat", "chat_rewrite", "reply_check", "fact_extraction", "memory_relation_scan", "memory_adjudication", "daily_candidate", "daily_check", "proactive_chat", "proactive_check"} else "unknown"
+            model = model if isinstance(model, str) and model in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"} else "unknown"
+            prompt, completion, cache_hit = (value if type(value) is int and 0 <= value <= 1000000000 else "unknown" for value in (prompt, completion, cache_hit))
+            job = job if isinstance(job, str) and re.fullmatch(r"[0-9a-f]{32}", job) else "unknown"
+            attempt = attempt if type(attempt) is int and 0 <= attempt <= 10 else 0
+            details = f" task={task} model={model} prompt={prompt} completion={completion} cache_hit={cache_hit} job={job} attempt={attempt}"
+
         safe = _SanitisedLogRecord(
             name=category, level=record.levelno, pathname="", lineno=record.lineno,
-            msg=f"event={event} exception={exception_type}", args=(), exc_info=None,
+            msg=f"event={event} exception={exception_type}{details}", args=(), exc_info=None,
             func=_token(record.funcName, "unknown"), sinfo=None,
         )
         safe._privacy_exception_type = exception_type
+        safe._privacy_details = details
         for field in ("created", "msecs", "relativeCreated"):
             value = getattr(record, field, None)
             if isinstance(value, (int, float)):

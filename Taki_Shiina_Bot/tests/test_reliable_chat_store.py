@@ -131,6 +131,53 @@ os._exit(78)
                 with self.assertRaises(VersionConflict):
                     self.reopen().accept([changed])
 
+    def test_extract_leases_are_serialized_across_processes_per_owner(self):
+        first = self.store.accept([self.command("extract-first")])[0]
+        self.now += 1
+        second = self.store.accept([self.command("extract-second")])[0]
+        self.now += 1
+        other = self.store.accept([self.command("extract-other", owner="other")])[0]
+        job = self.store.claim(kinds={"extract"})
+        self.assertEqual(job["payload"]["turn_id"], first["turn_id"])
+        script = """
+import sys
+sys.path.insert(0, sys.argv[2])
+from services.domain_cipher import DomainCipher
+from services.reliable_chat_store import ReliableChatStore
+store = ReliableChatStore(sys.argv[1], DomainCipher(b's' * 32), clock=lambda: 1002.0)
+job = store.claim(kinds={'extract'})
+print(job['payload']['turn_id'] if job else 'none')
+"""
+        process = subprocess.run([sys.executable, "-B", "-c", script, self.path, str(pathlib.Path(__file__).resolve().parents[1])], capture_output=True, text=True, timeout=15)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout.strip(), other["turn_id"])
+        self.assertIsNone(self.store.claim(kinds={"extract"}))
+        self.store.finish(job["job_id"], job["lease_token"], succeeded=False, retry_delay=5)
+        self.assertIsNone(self.store.claim(kinds={"extract"}))
+        self.now += 5
+        retried = self.store.claim(kinds={"extract"})
+        self.assertEqual((retried["payload"]["turn_id"], retried["attempt"]), (first["turn_id"], 2))
+        self.store.finish(retried["job_id"], retried["lease_token"], succeeded=True)
+        following = self.store.claim(kinds={"extract"})
+        self.assertEqual((following["payload"]["turn_id"], following["attempt"]), (second["turn_id"], 1))
+
+    def test_offline_delivery_waits_without_spending_attempts_and_keeps_id(self):
+        _, result = self.complete("offline")
+        can_deliver = lambda conn, row, payload: self.store.can_claim_delivery(conn, row, lambda owner: False)
+        self.assertIsNone(self.store.claim(kinds={"deliver"}, can_deliver=can_deliver))
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("SELECT status, attempts FROM jobs WHERE id=(SELECT job_id FROM outbox WHERE event_id=?)", (result["eventId"],)).fetchone(), ("pending", 0))
+        can_deliver = lambda conn, row, payload: self.store.can_claim_delivery(conn, row, lambda owner: True)
+        first = self.store.claim(kinds={"deliver"}, can_deliver=can_deliver)
+        self.store.defer_delivery(first["job_id"], first["lease_token"], retry_delay=1)
+        with self.assertRaises(VersionConflict):
+            self.store.defer_delivery(first["job_id"], first["lease_token"], retry_delay=1)
+        self.now += 1
+        second = self.store.claim(kinds={"deliver"}, can_deliver=can_deliver)
+        self.assertEqual((second["job_id"], second["attempt"]), (first["job_id"], 1))
+        self.assertEqual(self.store.delivery(second)["result"]["messageId"], result["messageId"])
+        self.store.finish(second["job_id"], second["lease_token"], succeeded=True)
+
     def test_image_source_round_trips_exact_bytes_without_leaking_into_history_or_delivery(self):
         raw = b"\xff\xd8\xff\xe1Exif\x00\x00GPSLatitude=31.2304;GPSLongitude=121.4737\xff\xd9"
         image = {"mimeType": "image/jpeg", "dataBase64": base64.b64encode(raw).decode("ascii"), "sha256": hashlib.sha256(raw).hexdigest()}

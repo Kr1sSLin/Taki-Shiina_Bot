@@ -3,6 +3,7 @@ import asyncio
 from weakref import WeakValueDictionary
 
 from services.file_lock import FileLockTimeoutError
+from services.foundation_store import StorageBusy
 
 _gamification_gates = WeakValueDictionary()
 
@@ -22,6 +23,18 @@ async def store_call(function, *args, **kwargs):
             operation.exception()
         raise asyncio.CancelledError
     return operation.result()
+
+
+async def retry_store_call(function, *args, retry_seconds=5, **kwargs):
+    deadline = asyncio.get_running_loop().time() + max(0, retry_seconds)
+    while True:
+        try:
+            return await store_call(function, *args, **kwargs)
+        except StorageBusy:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise
+            await asyncio.sleep(min(0.1, remaining))
 
 
 async def gamification_call(function, *args, **kwargs):

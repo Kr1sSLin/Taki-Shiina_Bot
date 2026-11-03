@@ -3,6 +3,7 @@ from io import BytesIO, StringIO
 import json
 import logging
 import pathlib
+import sqlite3
 import sys
 import unittest
 from unittest.mock import patch
@@ -220,6 +221,15 @@ class PrivacyLoggingBoundaryTests(unittest.TestCase):
         self.assertIn("exception=RuntimeError", self.output.getvalue())
         self.assertNotIn("synthetic-private", self.output.getvalue())
 
+    def test_sqlite_error_code_survives_without_exception_text(self):
+        error = sqlite3.OperationalError("synthetic-private-database")
+        error.sqlite_errorname = "SQLITE_BUSY"
+        self.logger.error("%s", error)
+        text = self.output.getvalue()
+        self.assertIn("exception=OperationalError", text)
+        self.assertIn("sqlite=SQLITE_BUSY", text)
+        self.assertNotIn("synthetic-private", text)
+
     def test_arbitrary_extra_fields_and_preformatted_exception_are_removed(self):
         record = self.logger.makeRecord("synthetic.model", logging.ERROR, "secret-path", 20, "synthetic-private", (), None)
         record.body = "synthetic-private-extra"
@@ -241,6 +251,32 @@ class PrivacyLoggingBoundaryTests(unittest.TestCase):
         for text in (self.output.getvalue(), second_output.getvalue()):
             self.assertIn("exception=OSError", text)
             self.assertNotIn("synthetic-private", text)
+
+    def test_worker_diagnostics_keep_only_whitelisted_metadata(self):
+        logger = logging.Logger("services.durable_worker")
+        args = ("renewal", "StorageBusy", "SQLITE_BUSY", "extract", "a" * 32, 2)
+        record = logger.makeRecord(logger.name, logging.WARNING, "", 1,
+                                   "worker_failure phase=%s exception=%s sqlite=%s kind=%s job=%s attempt=%s", args, None)
+        safe = PrivacyLogFilter().filter(record)
+        text = PrivacyLogFilter().filter(safe).getMessage()
+        for value in ("exception=StorageBusy", "phase=renewal", "sqlite=SQLITE_BUSY", "kind=extract", "job=" + "a" * 32, "attempt=2"):
+            self.assertIn(value, text)
+        record = logger.makeRecord(logger.name, logging.WARNING, "", 1,
+                                   "worker_failure phase=%s exception=%s sqlite=%s kind=%s job=%s attempt=%s",
+                                   ("synthetic-private", "StorageBusy", "synthetic-private", "synthetic-private", "synthetic-private", 99), None)
+        self.assertNotIn("synthetic-private", PrivacyLogFilter().filter(record).getMessage())
+
+    def test_model_usage_logging_never_formats_private_metadata(self):
+        logger = logging.Logger("services.public_policy")
+        message = "model_usage task=%s model=%s prompt=%s completion=%s cache_hit=%s job=%s attempt=%s"
+        record = logger.makeRecord(logger.name, logging.INFO, "", 1, message,
+                                   ("memory_relation_scan", "deepseek-v4-flash", 100, 20, 80, "a" * 32, 1), None)
+        text = PrivacyLogFilter().filter(record).getMessage()
+        for value in ("task=memory_relation_scan", "model=deepseek-v4-flash", "prompt=100", "completion=20", "cache_hit=80"):
+            self.assertIn(value, text)
+        bad = logger.makeRecord(logger.name, logging.INFO, "", 1, message,
+                                ("synthetic-private", "synthetic-private", "synthetic-private", -1, None, "synthetic-private", -1), None)
+        self.assertNotIn("synthetic-private", PrivacyLogFilter().filter(bad).getMessage())
 
     def test_payload_objects_are_never_stringified_and_handler_install_is_idempotent(self):
         class Unformattable:

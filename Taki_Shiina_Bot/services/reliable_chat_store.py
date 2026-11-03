@@ -258,6 +258,19 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             _, body = self._turn(conn, payload["turn_id"])
             if body.get("payments", {}).get(payload["message_id"], "confirmed") != "confirmed":
                 return False
+            source = conn.execute("SELECT rowid FROM requests WHERE id=? AND owner=?", (payload["message_id"], row["owner"])).fetchone()
+            queued = conn.execute("SELECT * FROM jobs WHERE owner=? AND status IN ('pending','retry_wait','running') AND id<>?", (row["owner"], row["id"]))
+            for other in queued:
+                value = self.cipher.decrypt(Domain.JOB, other["owner"], other["id"], other["body"])
+                if value.get("kind") != "extract":
+                    continue
+                if other["status"] == "running" and other["lease_until"] > self.clock():
+                    return False
+                earlier = conn.execute("SELECT rowid FROM requests WHERE id=? AND owner=?", (value["message_id"], row["owner"])).fetchone()
+                if source and earlier and earlier["rowid"] < source["rowid"]:
+                    _, other_turn = self._turn(conn, value["turn_id"])
+                    if other_turn.get("payments", {}).get(value["message_id"], "confirmed") == "confirmed":
+                        return False
         if payload.get("kind") == "deliver":
             event = conn.execute("SELECT * FROM events WHERE id=?", (payload["event_id"],)).fetchone()
             if event:
@@ -306,6 +319,10 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 return False
         return True
 
+    def can_claim_delivery(self, conn, row, available):
+        identity = conn.execute("SELECT body FROM chat_owners WHERE owner=?", (row["owner"],)).fetchone()
+        return bool(identity and available(self.cipher.decrypt(Domain.DERIVED, row["owner"], "owner", identity["body"])["owner"]))
+
     def _lease(self, conn, job):
         row = conn.execute("SELECT * FROM jobs WHERE id=?", (job["job_id"],)).fetchone()
         if not row or row["status"] != "running" or row["lease_token"] != job["lease_token"] or row["lease_until"] <= self.clock():
@@ -326,7 +343,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 raise PermissionDenied("source unavailable")
             return self.cipher.decrypt(Domain.SOURCE_MESSAGE, row["owner"], source["id"], source["body"])
 
-    def _permission_snapshot(self, conn, owner):
+    def _permission_epoch(self, conn, owner):
         self._require_ready(conn)
         epoch = 0
         for event in conn.execute("SELECT * FROM events WHERE owner=? ORDER BY seq DESC", (owner,)):
@@ -334,6 +351,10 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             if value["action"] in ("disabled", "restored", "updated"):
                 epoch = event["seq"]
                 break
+        return epoch
+
+    def _permission_snapshot(self, conn, owner):
+        epoch = self._permission_epoch(conn, owner)
         rows = conn.execute("SELECT id FROM facts WHERE owner=?", (owner,))
         allowed = True
         for row in rows:
@@ -379,7 +400,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                     body["generation_deadline"] = min(deadline, self.clock() + float(rules.get("total_timeout_seconds", 15)))
                 deadline = min(deadline, body["generation_deadline"])
                 conn.execute("UPDATE chat_turns SET deadline=? WHERE id=?", (deadline, row["id"]))
-            epoch, _ = self._permission_snapshot(conn, row["owner"])
+            epoch = self._permission_epoch(conn, row["owner"])
             body["permission_epoch"] = epoch
             body["lore_version"] = self._lore_head(conn, row["owner"])
             body["time_state"] = self._time_state()
@@ -392,7 +413,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
         with self._transaction(write=False) as conn:
             self._require_ready(conn)
             row, body = self._turn(conn, snapshot["turn_id"])
-            epoch, _ = self._permission_snapshot(conn, row["owner"])
+            epoch = self._permission_epoch(conn, row["owner"])
             if row["owner"] != self.cipher.index("owner", snapshot["owner"]) or row["generation"] != snapshot["generation"] or epoch != snapshot["permission_epoch"] or row["deadline"] <= self.clock() or row["status"] != "running":
                 raise VersionConflict("generation context is no longer current")
             if body.get("memory_refs", []) != snapshot.get("memory_refs", []):
@@ -408,7 +429,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
         with self._transaction() as conn:
             self._require_ready(conn)
             row, body = self._turn(conn, snapshot["turn_id"])
-            epoch, _ = self._permission_snapshot(conn, row["owner"])
+            epoch = self._permission_epoch(conn, row["owner"])
             if row["owner"] != self.cipher.index("owner", snapshot["owner"]) or row["status"] != "running" or row["generation"] != snapshot["generation"] or epoch != snapshot["permission_epoch"] or row["deadline"] <= self.clock():
                 raise VersionConflict("generation changed before memory selection")
             if body.get("memory_identity_unresolved"):
@@ -432,7 +453,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 raise PermissionDenied("job dependencies changed")
             if payload.get("kind") == "chat":
                 turn, body = self._turn(conn, payload["turn_id"])
-                epoch, _ = self._permission_snapshot(conn, row["owner"])
+                epoch = self._permission_epoch(conn, row["owner"])
                 if body.get("permission_epoch", epoch) != epoch or turn["deadline"] <= self.clock():
                     raise PermissionDenied("generation context changed")
             conn.execute("UPDATE jobs SET lease_until=? WHERE id=?", (self.clock()+lease_seconds, job_id))
@@ -598,7 +619,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             self._require_complete_check(body.get("result") or {})
         if not body.get("dispatched_at") and body.get("time_state") != self._time_state():
             raise PermissionDenied("reply date changed before first dispatch")
-        epoch, _ = self._permission_snapshot(conn, row["owner"])
+        epoch = self._permission_epoch(conn, row["owner"])
         if not body.get("dispatched_at") and epoch != body.get("permission_epoch"):
             raise PermissionDenied("undelivered reply permission changed")
         if self._lore_head(conn, row["owner"]) != body.get("lore_version"):
@@ -733,7 +754,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             if job["payload"].get("kind") != "chat" or job["payload"].get("turn_id") != snapshot.get("turn_id"):
                 raise PermissionDenied("reply does not belong to its leased turn")
             row, body = self._turn(conn, snapshot["turn_id"])
-            epoch, _ = self._permission_snapshot(conn, row["owner"])
+            epoch = self._permission_epoch(conn, row["owner"])
             if row["owner"] != lease["owner"] or row["generation"] != snapshot["generation"] or row["deadline"] <= self.clock() or row["status"] == "completed" or epoch != snapshot["permission_epoch"]:
                 raise VersionConflict("turn generation or permission snapshot changed")
             if self._lore_head(conn, row["owner"]) != snapshot.get("lore_version"):
@@ -815,15 +836,25 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
         with self._transaction(write=False) as conn:
             self._require_ready(conn)
             row = self._lease(conn, job)
-            if job["payload"].get("permission_epoch") != self._extraction_epoch(conn, row["owner"]):
-                raise PermissionDenied("extraction permission changed before outbound call")
-            for ref in candidates:
-                current, data = self._fact(conn, row["owner"], ref["fact_id"])
-                if current["revision"] != ref["revision"] or not data.get("enabled"):
-                    raise VersionConflict("extraction candidate changed before outbound call")
+            self._assert_extraction_snapshot(conn, row, job, candidates)
+
+    def _assert_extraction_snapshot(self, conn, row, job, candidates):
+        if job["payload"].get("permission_epoch") != self._extraction_epoch(conn, row["owner"]):
+            raise PermissionDenied("extraction permission changed before outbound call")
+        if hasattr(candidates, "revision_head") and (
+                candidates.owner != row["owner"]
+                or candidates.revision_head != self._extraction_revision_head(conn, row["owner"])
+                or (candidates.expires_at is not None and self.clock() >= candidates.expires_at)):
+            raise VersionConflict("extraction candidate collection changed")
+        if hasattr(candidates, "revision_head"):
+            return
+        for ref in candidates:
+            current, data = self._fact(conn, row["owner"], ref["fact_id"])
+            if current["revision"] != ref["revision"] or not data.get("enabled"):
+                raise VersionConflict("extraction candidate changed before outbound call")
 
     @serialized_owner("job")
-    def commit_extraction(self, job, facts):
+    def commit_extraction(self, job, facts, *, candidates=None):
         with self._transaction() as conn:
             self._require_ready(conn)
             row = self._lease(conn, job)
@@ -834,6 +865,9 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 # In-flight extraction cannot commit across permission changes.
                 conn.execute("UPDATE jobs SET status='cancelled',lease_token=NULL,lease_until=NULL WHERE id=?", (job["job_id"],))
                 return []
+            if candidates is not None:
+                self._assert_extraction_snapshot(conn, row, job, candidates)
+            permission_state = {"all_enabled": candidates.all_enabled} if candidates is not None and hasattr(candidates, "all_enabled") else {}
             identities = []
             source_id = job["payload"]["message_id"]
             source_row = conn.execute("SELECT * FROM requests WHERE id=? AND owner=?", (source_id, row["owner"])).fetchone()
@@ -843,7 +877,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             text = (source.get("metadata") or {}).get("attachment", "") if source.get("intent") == "interaction" else source["text"]
             if os.getenv("MEMORY_COLLECTION_ENABLED", "0") == "1":
                 for item in facts[:20]:
-                    identity = self._apply_evidence(conn, row["owner"], source_id, source_row["turn_id"], text, item)
+                    identity = self._apply_evidence(conn, row["owner"], source_id, source_row["turn_id"], text, item, permission_state)
                     if identity and identity not in identities:
                         identities.append(identity)
             conn.execute("UPDATE jobs SET status='succeeded',lease_token=NULL,lease_until=NULL WHERE id=?", (job["job_id"],))

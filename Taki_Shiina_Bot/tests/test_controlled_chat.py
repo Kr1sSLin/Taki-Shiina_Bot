@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -15,7 +16,7 @@ from services.contracts import ChatCommand, Domain
 from services.controlled_response import ControlledJSONResponse
 from services.domain_cipher import DomainCipher
 from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
-from services.owner_fence import async_owner_fence
+from services.owner_fence import async_owner_fence, start_guarded_call
 from services.public_policy import PUBLIC_POLICY, PUBLIC_POLICY_VERSION, PUBLIC_POLICY_HASH
 from services.reliable_chat_store import ReliableChatStore
 from services.reply_check import CHECKS, DraftBudgetExceeded, ReplyRejected, hard_violations
@@ -106,6 +107,21 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(call["extra_body"], {"thinking": {"type": "disabled"}})
         self.assertIn("task=chat_rewrite", self.calls[2]["messages"][0]["content"])
 
+    async def test_model_usage_records_safe_stage_and_job_without_prompt(self):
+        from services.durable_worker import current_job
+        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="synthetic reply"), finish_reason="stop")],
+                                   usage=SimpleNamespace(prompt_tokens=120, completion_tokens=30, prompt_cache_hit_tokens=80))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=response))))
+        job = current_job.set(("a" * 32, 2))
+        try:
+            with patch("services.public_policy.logging.getLogger") as logger:
+                await checked_completion(client, model="deepseek-v4-flash", messages=public_messages([{"role": "user", "content": "synthetic-private"}], "fact_extraction"))
+        finally:
+            current_job.reset(job)
+        args = logger.return_value.info.call_args.args
+        self.assertEqual(args[1:], ("fact_extraction", "deepseek-v4-flash", 120, 30, 80, "a" * 32, 2))
+        self.assertNotIn("synthetic-private", str(args))
+
     async def test_legacy_stream_is_bounded_before_any_chunk_is_exposed(self):
         class Stream:
             closed = False
@@ -168,6 +184,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(candidates.complete)
         self.assertLessEqual(len(candidates), 64)
         self.assertLessEqual(json_bytes(candidates), CANDIDATE_BYTES)
+        self.generator.extract_scanned = None
         runtime = ChatRuntime(self.store, self.generator, self.generator.extract, AsyncMock())
         await runtime._extract(job)
         chat = self.store.claim(kinds={"chat"})
@@ -176,6 +193,111 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.prepare_memories(snapshot, "咖啡"), [])
         self.assertEqual(self.calls, [])
         self.assertEqual(self.store.request("owner", "large-candidates")["source"]["text"], "之前咖啡记错了，现在我喜欢茶")
+
+    async def test_added_memory_invalidates_candidate_snapshot_before_call(self):
+        self.store.accept([self.command("before-call", "我不喜欢咖啡")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        candidates = self.store.extraction_candidates(job)
+        self.assertTrue(candidates.complete)
+        self.assertEqual(candidates, [])
+        self.fact("concurrent")
+        with self.assertRaises(VersionConflict):
+            self.store.assert_extraction_snapshot(job, candidates)
+
+    async def test_candidate_decryption_does_not_hold_database_read_transaction(self):
+        self.fact("snapshot-fact")
+        self.store.accept([self.command("snapshot-read")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        other = ReliableChatStore(self.store.path, DomainCipher(b"c" * 32), busy_timeout=0.2)
+        started, release = threading.Event(), threading.Event()
+        decrypt = self.store.cipher.decrypt
+        def slow(domain, *args):
+            if domain == Domain.USER_FACT:
+                started.set()
+                if not release.wait(3):
+                    raise TimeoutError("synthetic decryption was not released")
+            return decrypt(domain, *args)
+        with patch.object(self.store.cipher, "decrypt", side_effect=slow):
+            task = asyncio.create_task(asyncio.to_thread(self.store.extraction_candidates, job, full_scan=True))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 1))
+                await asyncio.wait_for(asyncio.to_thread(other.put_fact, "other", "other-fact", Domain.USER_FACT,
+                                                          {"text": "synthetic fact", "enabled": True}, expected_revision=0, targets=()), 1)
+            finally:
+                release.set()
+            candidates = await task
+        self.assertTrue(candidates.complete)
+        self.store.assert_extraction_snapshot(job, candidates)
+
+    async def test_memory_selection_rechecks_permission_after_unlocked_decryption(self):
+        self.fact("selection-fact")
+        other = ReliableChatStore(self.store.path, DomainCipher(b"c" * 32), busy_timeout=0.2)
+        started, release = threading.Event(), threading.Event()
+        decrypt = self.store.cipher.decrypt
+        def slow(domain, *args):
+            if domain == Domain.USER_FACT:
+                started.set()
+                if not release.wait(3):
+                    raise TimeoutError("synthetic decryption was not released")
+            return decrypt(domain, *args)
+        with patch.object(self.store.cipher, "decrypt", side_effect=slow):
+            task = asyncio.create_task(asyncio.to_thread(self.store.select_memories, "owner", "咖啡"))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 1))
+                await asyncio.wait_for(asyncio.to_thread(other.set_permission, "owner", "selection-fact", enabled=False, expected_revision=1, targets=()), 1)
+            finally:
+                release.set()
+            with self.assertRaises(VersionConflict):
+                await task
+
+    async def test_added_memory_during_extraction_cannot_commit_conflicting_fact(self):
+        self.store.accept([self.command("during-call", "我不喜欢咖啡")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        calls = 0
+        async def extract(_text, _candidates, _now):
+            nonlocal calls
+            calls += 1
+            await asyncio.sleep(0.01)
+            if calls == 1:
+                await asyncio.to_thread(self.fact, "concurrent")
+                return [{"text": "用户不喜欢咖啡", "evidence": "我不喜欢咖啡", "subject": "user",
+                         "assertion": "explicit", "temporal_type": "preference"}]
+            return [{"text": "用户喜欢咖啡", "evidence": "我不喜欢咖啡", "subject": "user",
+                     "assertion": "inferred", "operation": "dispute", "fact_id": "concurrent", "expected_revision": 1}]
+        self.generator.extract_with_context = extract
+        self.generator.extract_scanned = None
+        runtime = ChatRuntime(self.store, self.generator, self.generator.extract, AsyncMock())
+        with patch.dict("os.environ", {"MEMORY_COLLECTION_ENABLED": "1"}):
+            with self.assertRaises(VersionConflict):
+                await runtime._extract(job)
+            self.assertEqual([ref["fact_id"] for ref in self.store.select_memories("owner", "咖啡")], ["concurrent"])
+            self.store.finish(job["job_id"], job["lease_token"], succeeded=False, retry_delay=0)
+            await runtime._extract(self.store.claim(kinds={"extract"}))
+        self.assertEqual(calls, 2)
+        self.assertEqual(self.store.read_fact("owner", "concurrent")["data"]["truth_status"], "disputed")
+        self.assertEqual(self.store.request("owner", "during-call")["source"]["text"], "我不喜欢咖啡")
+
+    async def test_other_owner_does_not_invalidate_candidate_snapshot(self):
+        self.store.accept([self.command("other-owner")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        candidates = self.store.extraction_candidates(job)
+        self.store.put_fact("other", "other-fact", Domain.USER_FACT,
+                            {"text": "用户喜欢咖啡", "enabled": True, "subject": "user"}, expected_revision=0)
+        self.store.assert_extraction_snapshot(job, candidates)
+        self.assertEqual(self.store.commit_extraction(job, [], candidates=candidates), [])
+
+    async def test_candidate_expiry_invalidates_snapshot(self):
+        self.store.clock = lambda: 100
+        self.store.put_fact("owner", "expiring", Domain.USER_FACT,
+                            {"text": "用户喜欢咖啡", "enabled": True, "subject": "user", "retention_until": 101},
+                            expected_revision=0)
+        self.store.accept([self.command("expiring")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        candidates = self.store.extraction_candidates(job)
+        self.assertEqual(len(candidates), 1)
+        self.store.clock = lambda: 102
+        with self.assertRaises(VersionConflict):
+            self.store.assert_extraction_snapshot(job, candidates)
 
     async def test_real_sdk_rate_limit_retries_are_bounded_and_length_finish_fails(self):
         import httpx
@@ -193,6 +315,79 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
                     await checked_completion(client, model="synthetic", messages=public_messages([], "chat"))
         self.assertEqual(len(requests), 3)
         self.assertTrue(all(call["max_tokens"] == MODEL_OUTPUT_TOKENS and json_bytes(call) <= MODEL_INPUT_BYTES for call in requests))
+
+    async def test_extraction_retry_revalidates_permission_before_resending(self):
+        import httpx
+        from openai import AsyncOpenAI
+        self.fact()
+        self.store.accept([self.command("retry-permission", "我喜欢茶")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        requests = []
+        candidates = self.store.extraction_candidates(job, full_scan=True)
+        async def validate():
+            await asyncio.to_thread(self.store.assert_extraction_snapshot, job, candidates)
+        async def invoke(factory):
+            return await start_guarded_call(self.store, "owner", validate, factory)
+        async def respond(request):
+            requests.append(request)
+            await asyncio.sleep(0.01)
+            await asyncio.to_thread(self.store.set_permission, "owner", "coffee", enabled=False, expected_revision=1)
+            return httpx.Response(429, json={"error": {"message": "synthetic rate limit"}})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as transport:
+            async with AsyncOpenAI(api_key="synthetic", http_client=transport) as client:
+                with self.assertRaises(PermissionDenied):
+                    await checked_completion(client, model="synthetic", messages=public_messages([], "memory_relation_scan"), invoke=invoke)
+        self.assertEqual(len(requests), 1)
+
+    async def test_queued_scan_pages_do_not_send_after_permission_revocation(self):
+        for index in range(270):
+            self.fact(f"page-{index:03}")
+        self.store.accept([self.command("queued-permission", "我喜欢茶")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        started, revoked = asyncio.Event(), asyncio.Event()
+        calls = []
+        async def model(**kwargs):
+            calls.append(kwargs)
+            first = len(calls) == 1
+            if len(calls) == 4:
+                started.set()
+            await started.wait()
+            if first:
+                await asyncio.sleep(0.01)
+                await asyncio.to_thread(self.store.set_permission, "owner", "page-000", enabled=False, expected_revision=1)
+                revoked.set()
+            await revoked.wait()
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"matches":[]}'))])
+        self.generator.client.chat.completions.create = model
+        runtime = ChatRuntime(self.store, self.generator, self.generator.extract, AsyncMock())
+        with self.assertRaises(PermissionDenied):
+            await asyncio.wait_for(runtime._extract(job), timeout=10)
+        self.assertEqual(len(calls), 4)
+        self.assertFalse(self.store.read_fact("owner", "page-000")["data"]["enabled"])
+
+    async def test_incomplete_global_adjudication_does_not_partially_commit(self):
+        self.fact()
+        self.store.accept([self.command("incomplete-global", "咖啡也就那样；另外我喜欢茶")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        async def model(**kwargs):
+            task = kwargs["messages"][0]["content"]
+            if "task=memory_relation_scan\n" in task:
+                payload = {"matches": [{"fact_id": "coffee", "operation": "dispute", "evidence": "咖啡也就那样"}]}
+            elif "task=fact_extraction\n" in task:
+                payload = {"facts": [{"text": "用户喜欢茶", "evidence": "我喜欢茶", "subject": "user", "assertion": "explicit", "temporal_type": "preference"}]}
+            else:
+                payload = {"links": [], "new": [{"new_id": 0, "action": "retain"}]}
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+        self.generator.client.chat.completions.create = model
+        with patch("services.chat_runtime.log_job_failure") as logged:
+            await ChatRuntime(self.store, self.generator, self.generator.extract, AsyncMock())._extract(job)
+        self.assertIsInstance(logged.call_args.args[2], ModelBudgetExceeded)
+        self.assertEqual(logged.call_args.args[3]["job_id"], job["job_id"])
+        self.assertEqual(self.store.read_fact("owner", "coffee")["data"]["truth_status"], "accepted")
+        self.assertEqual(self.store.select_memories("owner", "茶"), [])
+        snapshot = self.store.begin_turn(self.store.claim(kinds={"chat"}))
+        self.assertTrue(snapshot["memory_extraction_incomplete"])
+        self.assertEqual(self.store.prepare_memories(snapshot, "咖啡"), [])
 
     async def test_later_bubble_failure_and_checker_exception_deliver_zero_draft_characters(self):
         self.drafts = ["嗯。\n你答应今天送我挂件。"]
@@ -213,6 +408,22 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ChatFailed):
             await runtime.submit([self.command()], timeout=3)
         self.assertEqual(len(self.calls), 4)
+        self.assertEqual(self.frames, [])
+
+    async def test_terminal_rejection_storage_lock_does_not_restart_model(self):
+        self.drafts = ["坏草稿一", "坏草稿二"]
+        self.verdicts = [self.verdict(approved=False), self.verdict(approved=False)]
+        runtime = await self.runtime_start()
+        fail_closed, attempts = self.store.fail_closed, []
+        def flaky(job):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise StorageBusy("synthetic lock")
+            return fail_closed(job)
+        with patch.object(self.store, "fail_closed", side_effect=flaky):
+            with self.assertRaises(ChatFailed):
+                await runtime.submit([self.command("reject-busy")], timeout=5)
+        self.assertEqual((len(attempts), len(self.calls)), (2, 4))
         self.assertEqual(self.frames, [])
 
     async def test_checker_cannot_approve_with_missing_dimension_or_unknown_evidence(self):
@@ -413,6 +624,75 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         replay = reopened.turn_result("owner", snapshot["turn_id"])["result"]
         self.assertEqual(replay["messageId"], committed["messageId"])
         self.assertEqual(len(self.calls), 2)
+
+    async def test_guarded_retry_releases_owner_fence_and_rechecks_permission(self):
+        self.fact("guarded")
+        attempts, sent = [], []
+        async def validate():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise StorageBusy("synthetic contention")
+            if not self.store.read_fact("owner", "guarded")["data"]["enabled"]:
+                raise PermissionDenied("synthetic permission changed")
+        async def provider():
+            sent.append(1)
+        task = asyncio.create_task(start_guarded_call(self.store, "owner", validate, provider, retry_seconds=1))
+        while not attempts:
+            await asyncio.sleep(0)
+        await asyncio.to_thread(self.store.set_permission, "owner", "guarded", enabled=False, expected_revision=1, targets=())
+        with self.assertRaises(PermissionDenied):
+            await task
+        self.assertEqual((len(attempts), sent), (2, []))
+
+    async def test_guarded_retry_does_not_repeat_started_model_call(self):
+        attempts = []
+        async def validate():
+            pass
+        async def provider():
+            attempts.append(1)
+            raise StorageBusy("synthetic model-side exception")
+        with self.assertRaises(StorageBusy):
+            await start_guarded_call(self.store, "owner", validate, provider, retry_seconds=1)
+        self.assertEqual(len(attempts), 1)
+
+    async def test_transient_storage_locks_after_generation_do_not_repeat_model_calls(self):
+        self.store.accept([self.command("busy-after-model")])
+        job = self.store.claim(kinds={"chat"})
+        runtime = ChatRuntime(self.store, self.generator, AsyncMock(return_value=[]), AsyncMock())
+        commit, phase = self.store.commit_reply, self.store.record_phase
+        failures = {"commit": 0, "checking": 0}
+        def flaky_phase(snapshot, name):
+            if name == "checking" and not failures["checking"]:
+                failures["checking"] += 1
+                raise StorageBusy("synthetic lock")
+            return phase(snapshot, name)
+        def flaky_commit(*args):
+            if not failures["commit"]:
+                failures["commit"] += 1
+                raise StorageBusy("synthetic lock")
+            return commit(*args)
+        with patch.object(self.store, "record_phase", side_effect=flaky_phase), patch.object(self.store, "commit_reply", side_effect=flaky_commit):
+            await runtime._chat(job)
+        self.assertEqual(failures, {"commit": 1, "checking": 1})
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.store.request("owner", "busy-after-model")["operation"]["status"], "completed")
+
+    async def test_transient_extraction_commit_lock_does_not_repeat_model_call(self):
+        self.store.accept([self.command("busy-extraction", "我喜欢咖啡")], memory_first=True)
+        job = self.store.claim(kinds={"extract"})
+        extractor = AsyncMock(return_value=[{"text": "用户喜欢咖啡", "evidence": "我喜欢咖啡", "subject": "user", "assertion": "explicit", "temporal_type": "preference"}])
+        runtime = ChatRuntime(self.store, self.generator, extractor, AsyncMock())
+        commit, failures = self.store.commit_extraction, []
+        def flaky(*args, **kwargs):
+            if not failures:
+                failures.append(1)
+                raise StorageBusy("synthetic lock")
+            return commit(*args, **kwargs)
+        with patch.object(self.store, "commit_extraction", side_effect=flaky), patch.dict("os.environ", {"MEMORY_COLLECTION_ENABLED": "1"}):
+            await runtime._extract(job)
+        self.assertEqual(extractor.await_count, 1)
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(len(self.store.search("owner", Domain.USER_FACT, "咖啡")), 1)
 
     async def test_pre_upgrade_unchecked_outbox_is_never_released_by_production_store(self):
         job, snapshot = self.begin()

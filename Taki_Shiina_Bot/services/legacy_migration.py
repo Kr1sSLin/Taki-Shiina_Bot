@@ -41,12 +41,14 @@ def _records(data: dict):
             yield owner, text, f"legacy-{digest}", f"legacy/pending/{digest[:16]}"
 
 
-def import_legacy_pending(data: dict, store: ReliableChatStore) -> dict:
+def import_legacy_pending(data: dict, store: ReliableChatStore, *, allow_unverified=False) -> dict:
     """Unknown provenance stays blocked; repeated inputs keep the same fact IDs."""
     created = 0
     checked = 0
     audit = hashlib.sha256()
     for owner, text, fact_id, source in _records(data):
+        if allow_unverified:
+            source = source.replace("legacy/pending/", "legacy/unverified/")
         try:
             existing = store.fact_detail(owner, fact_id)
         except Exception as exc:
@@ -57,22 +59,29 @@ def import_legacy_pending(data: dict, store: ReliableChatStore) -> dict:
                 raise
             existing = None
         if existing is None:
-            store.put_fact(owner, fact_id, Domain.USER_FACT, {
+            fact = {
                 "text": text,
                 "source": source,
-                "enabled": False,
-                "model_permission": "blocked",
-                "stage": "candidate",
+                "enabled": allow_unverified,
+                "model_permission": "allowed" if allow_unverified else "blocked",
+                "stage": "formal" if allow_unverified else "candidate",
                 "truth_status": "pending",
-                "weight": 0,
+                "weight": 6 if allow_unverified else 0,
                 "legacy_source": "user_memories.json",
                 "legacy_recorded_date": text[1:11] if text.startswith("[") and len(text) >= 12 else None,
-            }, expected_revision=0)
+            }
+            if allow_unverified:
+                fact.update(subject="user", legacy_use_approved=True, first_recorded_at=None)
+            store.put_fact(owner, fact_id, Domain.USER_FACT, fact, expected_revision=0,
+                           **({"targets": ()} if allow_unverified else {}))
             created += 1
             existing = store.fact_detail(owner, fact_id)
-        if (existing["content"] != text or existing["enabled"] is not False or
-                existing["modelPermission"] != "blocked" or existing["score"] != 0 or
-                existing["stage"] != "candidate" or existing["truthStatus"] != "pending"):
+        if (existing["content"] != text or existing["enabled"] is not allow_unverified or
+                existing["modelPermission"] != ("allowed" if allow_unverified else "blocked") or
+                existing["score"] != (0.6 if allow_unverified else 0) or
+                existing["stage"] != ("formal" if allow_unverified else "candidate") or
+                existing["truthStatus"] != "pending" or
+                (allow_unverified and store.read_fact(owner, fact_id)["data"].get("legacy_use_approved") is not True)):
             raise ValueError(f"legacy record mapping mismatch: {fact_id}")
         checked += 1
         audit.update(json.dumps([owner, fact_id, existing["content"], existing["enabled"],
@@ -82,7 +91,7 @@ def import_legacy_pending(data: dict, store: ReliableChatStore) -> dict:
             "event_head": store.change_head()}
 
 
-def migrate_file(source: str, destination: str, key: bytes) -> dict:
+def migrate_file(source: str, destination: str, key: bytes, *, allow_unverified=False) -> dict:
     source = os.path.abspath(source)
     destination = os.path.abspath(destination)
     if source == destination:
@@ -90,5 +99,5 @@ def migrate_file(source: str, destination: str, key: bytes) -> dict:
     data, source_digest = read_legacy_memories(source, key)
     os.makedirs(os.path.dirname(destination), exist_ok=True)
     store = ReliableChatStore(destination, DomainCipher(key))
-    report = import_legacy_pending(data, store)
+    report = import_legacy_pending(data, store, allow_unverified=allow_unverified)
     return {"source_sha256": source_digest, **report}

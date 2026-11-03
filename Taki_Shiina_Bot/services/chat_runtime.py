@@ -1,6 +1,7 @@
 """Application orchestration shared by HTTP and WS, with durable recovery workers."""
-from services.async_storage import store_call, gamification_call
+from services.async_storage import retry_store_call, store_call, gamification_call
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -9,8 +10,8 @@ import time
 from secure_storage import DataReadError, load_encryption_config
 from services.contracts import ChatCommand
 from services.domain_cipher import DomainCipher
-from services.durable_worker import CommittedJob, DurableWorker
-from services.foundation_store import PermissionDenied, VersionConflict
+from services.durable_worker import CommittedJob, DeferredJob, DurableWorker, log_job_failure
+from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
 from services.owner_fence import async_owner_fence, start_guarded_call
 from services.reply_check import ReplyRejected, reply_digest
 from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
@@ -39,10 +40,22 @@ class ChatRuntime:
         self.interaction_reconciler = None
         self.delivery_available = None
         self.workers = [DurableWorker(store, {"chat": self._chat, "extract": self._extract, "deliver": self._deliver}, poll_interval=poll_interval) for _ in range(2)]
+        self.configure_delivery(deliver)
         self.daily_worker = DurableWorker(store, {"daily": self._daily}, poll_interval=max(1, poll_interval))
         self._daily_schedule_task = None
         self.proactive_worker = DurableWorker(store, {"proactive": self._proactive}, poll_interval=max(1, poll_interval))
         self._proactive_schedule_task = None
+
+    def configure_delivery(self, deliver):
+        self.deliver = deliver
+        self.delivery_available = getattr(deliver, "available") if inspect.getattr_static(deliver, "available", None) is not None else None
+        claim_available = getattr(deliver, "claim_available") if inspect.getattr_static(deliver, "claim_available", None) is not None else None
+        for worker in self.workers:
+            worker.can_deliver = (lambda conn, row, payload: self.store.can_claim_delivery(conn, row, claim_available)) if hasattr(self.store, "can_claim_delivery") and claim_available is not None else None
+            if getattr(deliver, "worker_enabled", True) is False:
+                worker.handlers.pop("deliver", None)
+            else:
+                worker.handlers["deliver"] = self._deliver
 
     def start(self):
         for worker in self.workers:
@@ -154,13 +167,14 @@ class ChatRuntime:
             if control:
                 result = {**result, "check": {"approved": True, "policy_version": PUBLIC_POLICY_VERSION, "prompt_versions": dict(PROMPT_VERSIONS), "digest": reply_digest(result), "used_memory_ids": [], "fixed_reply": True}}
             category = "storage"
-            committed = await store_call(self.store.commit_reply, job, snapshot, result)
+            committed = await retry_store_call(self.store.commit_reply, job, snapshot, result, retry_seconds=snapshot["deadline"] - self.store.clock())
         except Exception as error:
             if isinstance(error, VersionConflict) and snapshot is not None:
                 if await store_call(self.store.restart_changed_turn, job, snapshot):
                     return CommittedJob()
             if isinstance(error, (ReplyRejected, ModelBudgetExceeded)):
-                await store_call(self.store.fail_closed, job)
+                log_job_failure(logging.getLogger("services.durable_worker"), "handler", error, job)
+                await retry_store_call(self.store.fail_closed, job, retry_seconds=snapshot["deadline"] - self.store.clock() if snapshot is not None else 5)
                 return CommittedJob()
             try:
                 await store_call(self.store.record_failure, job, category)
@@ -181,47 +195,63 @@ class ChatRuntime:
         if memory_control(text):
             return CommittedJob(await store_call(self.store.commit_extraction, job, []))
         contextual = getattr(getattr(self.extractor, "__self__", None), "extract_with_context", None)
+        scanned = getattr(getattr(self.extractor, "__self__", None), "extract_scanned", None)
         candidates = []
+        snapshot = None
         async def validate():
             await store_call(self.store.assert_extraction_snapshot, job, candidates)
+        async def invoke(factory):
+            return await start_guarded_call(self.store, source["owner"], validate, factory, retry_seconds=source.get("received_at", self.store.clock()) + 120 - self.store.clock())
         if text.strip() and contextual:
-            candidates = await store_call(self.store.extraction_candidates, job)
+            candidates = await store_call(self.store.extraction_candidates, job, full_scan=bool(scanned))
             if not candidates.complete:
-                await store_call(self.store.incomplete_extraction, job)
+                log_job_failure(logging.getLogger("services.durable_worker"), "handler", ModelBudgetExceeded("incomplete extraction candidates"), job)
+                await retry_store_call(self.store.incomplete_extraction, job)
                 return CommittedJob()
+            snapshot = candidates
             # Recheck after reading controlled input and immediately before call.
             if not await store_call(self.store.extraction_context_allowed, job):
                 return CommittedJob(await store_call(self.store.commit_extraction, job, []))
-            factory = lambda: contextual(text, candidates, source.get("received_at"))
+            factory = (lambda: scanned(text, candidates, source.get("received_at"), invoke=invoke)) if scanned else (lambda: contextual(text, candidates, source.get("received_at")))
         else:
             factory = lambda: self.extractor(text)
         remaining = source.get("received_at", self.store.clock()) + 120 - self.store.clock()
         try:
             if remaining <= 0:
                 raise ModelBudgetExceeded("提取持久期限已耗尽")
-            facts = await asyncio.wait_for(start_guarded_call(self.store, source["owner"], validate, factory), timeout=min(60, remaining)) if text.strip() else []
-        except ModelBudgetExceeded:
-            await store_call(self.store.incomplete_extraction, job)
+            facts = await asyncio.wait_for(factory() if scanned else invoke(factory), timeout=min(60, remaining)) if text.strip() else []
+        except (ModelBudgetExceeded, asyncio.TimeoutError) as error:
+            log_job_failure(logging.getLogger("services.durable_worker"), "handler", error, job)
+            await retry_store_call(self.store.incomplete_extraction, job, retry_seconds=source.get("received_at", self.store.clock()) + 120 - self.store.clock())
             return CommittedJob()
         if not isinstance(facts, list):
             raise ValueError("fact extraction must return a list")
-        return CommittedJob(await store_call(self.store.commit_extraction, job, facts))
+        if snapshot is not None:
+            return CommittedJob(await retry_store_call(self.store.commit_extraction, job, facts, candidates=snapshot, retry_seconds=source.get("received_at", self.store.clock()) + 120 - self.store.clock()))
+        return CommittedJob(await retry_store_call(self.store.commit_extraction, job, facts, retry_seconds=source.get("received_at", self.store.clock()) + 120 - self.store.clock()))
 
     async def _deliver(self, job):
         delivery = await store_call(self.store.delivery, job)
         if delivery["target"] == "chat":
-            async with async_owner_fence(self.store, delivery["owner"]):
-                # Re-read after acquiring the process-safe fence, never dispatch
-                # a copy fetched before a new input/permission transaction.
-                delivery = await store_call(self.store.delivery, job)
-                available = self.delivery_available
-                if available is not None and not available(delivery["owner"]):
-                    raise ConnectionError("no live recipient")
-                await store_call(self.store.mark_dispatched, delivery["owner"], delivery["result"])
-                await asyncio.wait_for(self.deliver(delivery), timeout=5)
-                await store_call(self.store.mark_delivered, delivery["owner"], delivery["result"])
+            try:
+                async with async_owner_fence(self.store, delivery["owner"]):
+                    delivery = await store_call(self.store.delivery, job)
+                    available = self.delivery_available
+                    if available is not None and not available(delivery["owner"]):
+                        return DeferredJob()
+                    await store_call(self.store.mark_dispatched, delivery["owner"], delivery["result"])
+                    try:
+                        await asyncio.wait_for(self.deliver(delivery), timeout=5)
+                    except ConnectionError:
+                        return DeferredJob()
+                    await retry_store_call(self.store.mark_delivered, delivery["owner"], delivery["result"])
+            except StorageBusy:
+                return DeferredJob()
         else:
-            await self.deliver(delivery)
+            try:
+                await self.deliver(delivery)
+            except ConnectionError:
+                return DeferredJob()
 
     async def replay(self, owner, result):
         async with async_owner_fence(self.store, owner):
@@ -249,6 +279,6 @@ def get_chat_runtime(base_dir, generator, extractor, deliver):
         store = ReliableChatStore(path, DomainCipher(config.key, os.getenv("FOUNDATION_KEY_ID", "primary-v1")), require_checks=True)
         _runtimes[path] = ChatRuntime(store, generator, extractor, deliver)
     runtime = _runtimes[path]
-    runtime.generator, runtime.extractor, runtime.deliver = generator, extractor, deliver
-    runtime.delivery_available = getattr(deliver, "available", None)
+    runtime.generator, runtime.extractor = generator, extractor
+    runtime.configure_delivery(deliver)
     return runtime

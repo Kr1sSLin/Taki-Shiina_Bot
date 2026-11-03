@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from secure_storage import DataDecryptError
@@ -154,6 +154,15 @@ class FoundationTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 1)
         conn.rollback()
         self.assertEqual(self.store.finish(job, claim["lease_token"], succeeded=True), "succeeded")
+
+    def test_connect_lock_error_is_translated_and_connection_closed(self):
+        conn = Mock()
+        conn.execute.side_effect = sqlite3.OperationalError("database is locked")
+        with patch("services.foundation_store.sqlite3.connect", return_value=conn):
+            with self.assertRaises(StorageBusy):
+                with self.store._transaction():
+                    self.fail("connection setup must finish first")
+        conn.close.assert_called_once_with()
 
     def test_backup_new_environment_stays_closed_when_newer_disable_is_missing(self):
         self.add_fact()

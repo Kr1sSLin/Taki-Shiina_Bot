@@ -46,11 +46,13 @@ def initial_weight(temporal_type, validity):
 
 
 def eligible(data, now, *, domain="user_fact", lore_version=None):
+    legacy_approved = (domain == "user_fact" and data.get("legacy_source") == "user_memories.json"
+                       and data.get("legacy_use_approved") is True and data.get("truth_status") == "pending")
     if domain == "user_fact" and data.get("subject") != "user":
         return False
     if not (data.get("enabled") is True and data.get("model_permission") == "allowed"
             and data.get("stage") == "formal" and data.get("weight", 0) >= 6
-            and data.get("truth_status") == "accepted" and data.get("revision_status") == "active"):
+            and (data.get("truth_status") == "accepted" or legacy_approved) and data.get("revision_status") == "active"):
         return False
     if data.get("retention_until") is not None and now >= timestamp(data["retention_until"]):
         return False
