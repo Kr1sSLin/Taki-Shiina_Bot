@@ -16,6 +16,7 @@ from services.owner_fence import async_owner_fence, start_guarded_call
 from services.reply_check import ReplyRejected, reply_digest
 from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
 from services.memory_policy import memory_control
+from services.memory_retrieval import bounded_enabled
 from services.input_budget import ModelBudgetExceeded
 from services.reliable_chat_store import ReliableChatStore
 from services.daily_generation import DailyGenerator
@@ -51,6 +52,8 @@ class ChatRuntime:
         self._daily_schedule_task = None
         self.proactive_worker = DurableWorker(store, {"proactive": self._proactive}, poll_interval=max(1, poll_interval))
         self._proactive_schedule_task = None
+        self._slot_check_task = None
+        self._slot_checked = {}
 
     def configure_delivery(self, deliver):
         self.deliver = deliver
@@ -70,13 +73,16 @@ class ChatRuntime:
             self.daily_worker.start()
             if self._daily_schedule_task is None or self._daily_schedule_task.done():
                 self._daily_schedule_task = asyncio.create_task(self._schedule_daily(), name="daily-scheduler")
+        if bounded_enabled() and hasattr(self.store, "dispute_slot_conflicts"):
+            if self._slot_check_task is None or self._slot_check_task.done():
+                self._slot_check_task = asyncio.create_task(self._schedule_slot_check(), name="memory-slot-check")
         if proactive_enabled() and getattr(self.generator, "client", None) is not None:
             self.proactive_worker.start()
             if self._proactive_schedule_task is None or self._proactive_schedule_task.done():
                 self._proactive_schedule_task = asyncio.create_task(self._schedule_proactive(), name="proactive-scheduler")
 
     async def stop(self):
-        for task in (self._daily_schedule_task, self._proactive_schedule_task):
+        for task in (self._daily_schedule_task, self._proactive_schedule_task, self._slot_check_task):
             if task is None or task.done():
                 continue
             if task.get_loop() is asyncio.get_running_loop():
@@ -95,6 +101,26 @@ class ChatRuntime:
             except Exception as error:
                 logging.getLogger(__name__).warning("daily scheduling unavailable (%s)", type(error).__name__)
             await asyncio.sleep(30)
+
+    async def check_slots_once(self):
+        """Run the single-valued slot check at most once per owner per Beijing day."""
+        today = time.strftime("%Y-%m-%d", time.gmtime(self.store.clock() + 8 * 3600))
+        for owner in await store_call(self.store.daily_known_owners):
+            if self._slot_checked.get(owner) == today:
+                continue
+            disputed = await retry_store_call(self.store.dispute_slot_conflicts, owner, retry_seconds=5)
+            self._slot_checked[owner] = today
+            if disputed:
+                logging.getLogger(__name__).info("memory slot check disputed %s fact(s)", len(disputed))
+
+    async def _schedule_slot_check(self):
+        while True:
+            try:
+                if bounded_enabled():
+                    await self.check_slots_once()
+            except Exception as error:
+                logging.getLogger(__name__).warning("memory slot check unavailable (%s)", type(error).__name__)
+            await asyncio.sleep(1800)
 
     async def _daily(self, job):
         return await DailyGenerator(self.generator.client)(job, self.store)
@@ -229,6 +255,9 @@ class ChatRuntime:
             return CommittedJob(await store_call(self.store.commit_extraction, job, []))
         contextual = getattr(getattr(self.extractor, "__self__", None), "extract_with_context", None)
         scanned = getattr(getattr(self.extractor, "__self__", None), "extract_scanned", None)
+        if scanned and bounded_enabled():
+            # Same snapshot/commit contract, but one bounded page instead of all pages.
+            scanned = getattr(getattr(self.extractor, "__self__", None), "extract_bounded", None) or scanned
         candidates = []
         snapshot = None
         async def validate():

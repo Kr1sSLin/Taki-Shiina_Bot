@@ -777,6 +777,8 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             usage_refs = body.get("memory_refs", []) if used is None else [ref for ref in body.get("memory_refs", []) if ref["fact_id"] in used]
             self._validate_memories(conn, row["owner"], body.get("memory_refs", []))
             self._commit_memory_usage(conn, row["owner"], row["id"], usage_refs)
+            # The next message's extraction starts from what this reply actually cited.
+            body["used_fact_ids"] = [ref["fact_id"] for ref in usage_refs if ref.get("domain") == Domain.USER_FACT]
             body["delivery_memory_refs"] = []
             for ref in body.get("memory_refs", []):
                 current, _ = self._fact(conn, row["owner"], ref["fact_id"])
@@ -822,6 +824,21 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             body.update(memory_identity_unresolved=True, memory_extraction_incomplete=True)
             self._save_turn(conn, turn, body)
             conn.execute("UPDATE jobs SET status='failed',lease_token=NULL,lease_until=NULL WHERE id=?", (row["id"],))
+
+    def _cited_fact_ids(self, conn, owner, job):
+        turn_id = job["payload"].get("turn_id")
+        if not turn_id:
+            return []
+        previous = conn.execute(
+            "SELECT id FROM chat_turns WHERE owner=? AND status='completed' AND id<>? "
+            "AND rowid<(SELECT rowid FROM chat_turns WHERE id=?) ORDER BY rowid DESC LIMIT 1",
+            (owner, turn_id, turn_id)).fetchone()
+        if previous is None:
+            return []
+        _, body = self._turn(conn, previous["id"])
+        if body.get("revoked"):
+            return []
+        return [identity for identity in body.get("used_fact_ids", []) if isinstance(identity, str)]
 
     def extraction_context_allowed(self, job):
         with self._transaction(write=False) as conn:

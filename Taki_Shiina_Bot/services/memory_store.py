@@ -11,6 +11,7 @@ from services.input_budget import MEMORY_BYTES, CANDIDATE_BYTES, CANDIDATE_COUNT
 from services.contracts import Domain, new_id
 from services.foundation_store import FoundationStore, PermissionDenied, VersionConflict
 from services.memory_policy import eligible, initial_weight, memory_control, normalized, relevance, timestamp
+from services.memory_retrieval import clean_slot, clean_topics
 from services.privacy import scrub_locations
 
 
@@ -347,7 +348,9 @@ class MemoryStore(FoundationStore):
             owner = lease["owner"]
             rows = conn.execute("SELECT * FROM facts WHERE owner=? AND domain=? ORDER BY id", (owner, Domain.USER_FACT.value)).fetchall()
             revision_head = self._extraction_revision_head(conn, owner)
+            cited = self._cited_fact_ids(conn, owner, job)
         count, expires, all_enabled = 0, None, True
+        tags = {}
         def candidates():
             nonlocal count, expires, all_enabled
             for row in rows:
@@ -359,6 +362,8 @@ class MemoryStore(FoundationStore):
                     count += 1
                     if retention is not None and (expires is None or retention < expires):
                         expires = retention
+                    if data.get("topics"):
+                        tags[row["id"]] = list(data["topics"])
                     yield {"fact_id": row["id"], "revision": row["revision"], "text": data["text"], "subject": data.get("subject"),
                            "truth_status": data.get("truth_status", "pending"), "temporal_type": data["temporal_type"], "temporal_validity": data["temporal_validity"]}
         selected = list(candidates()) if full_scan else heapq.nsmallest(CANDIDATE_COUNT, candidates(), key=lambda ref: (-relevance(query, ref["text"]), ref["fact_id"]))
@@ -371,7 +376,85 @@ class MemoryStore(FoundationStore):
         result.complete = count == len(result)
         result.revision_head, result.owner, result.expires_at = revision_head, owner, expires
         result.all_enabled = all_enabled
+        # Side data for bounded retrieval; never part of the model-facing dicts.
+        result.topics, result.cited_ids = tags, cited
         return result
+
+    def _cited_fact_ids(self, conn, owner, job):
+        """User facts the previous completed reply actually used (none by default)."""
+        return []
+
+    def untagged_facts(self, owner, *, limit=64):
+        """Active user facts without retrieval tags, for the one-off backfill."""
+        key = self.cipher.index("owner", owner)
+        result = []
+        with self._transaction(write=False) as conn:
+            self._require_ready(conn)
+            for row in conn.execute("SELECT * FROM facts WHERE owner=? AND domain=? ORDER BY rowid", (key, Domain.USER_FACT.value)):
+                data = self.cipher.decrypt(Domain.USER_FACT, key, f"{row['id']}:{row['revision']}", row["body"])
+                retention = timestamp(data.get("retention_until"))
+                # Same outbound fence as extraction_candidates: only facts a model may see.
+                if ("topics" in data or not data.get("enabled") or data.get("model_permission") != "allowed"
+                        or data.get("revision_status") != "active" or (retention is not None and self.clock() >= retention)):
+                    continue
+                result.append({"fact_id": row["id"], "revision": row["revision"], "text": data["text"], "temporal_type": data["temporal_type"]})
+                if len(result) >= limit:
+                    break
+        return result
+
+    def tag_fact(self, owner, fact_id, *, expected_revision, topics, slot):
+        """Store retrieval tags only; text, score, time and permission are untouched."""
+        key = self.cipher.index("owner", owner)
+        with self._transaction() as conn:
+            self._require_ready(conn)
+            row, data = self._fact(conn, key, fact_id)
+            if row["domain"] != Domain.USER_FACT:
+                raise PermissionDenied("only user facts carry retrieval tags")
+            if row["revision"] != expected_revision:
+                raise VersionConflict("fact revision changed")
+            data = dict(data)
+            data["topics"] = clean_topics(topics)  # empty list marks "tagged, no topic"
+            if clean_slot(slot) and data.get("temporal_type") != "past_event":
+                data["slot"] = clean_slot(slot)
+            self._write_fact(conn, key, fact_id, Domain.USER_FACT, row["revision"] + 1, data)
+            self._change(conn, key, fact_id, row["revision"] + 1, "updated", ("sync",))
+            return row["revision"] + 1
+
+    def dispute_slot_conflicts(self, owner):
+        """Nightly check: in a single-valued slot, older concurrent values become disputed.
+
+        Never ends or rewrites a fact; a disputed fact is withheld from replies
+        until the user confirms it (existing confirm flow). Returns disputed ids.
+        """
+        key = self.cipher.index("owner", owner)
+        now = self.clock()
+        disputed = []
+        with self._transaction() as conn:
+            self._require_ready(conn)
+            slots = {}
+            for row in conn.execute("SELECT rowid AS rn, * FROM facts WHERE owner=? AND domain=?", (key, Domain.USER_FACT.value)):
+                data = self.cipher.decrypt(Domain.USER_FACT, key, f"{row['id']}:{row['revision']}", row["body"])
+                slot = clean_slot(data.get("slot"))
+                validity = data.get("temporal_validity") or {}
+                until, start = timestamp(validity.get("until")), timestamp(validity.get("from"))
+                retention = timestamp(data.get("retention_until"))
+                if (not slot or data.get("temporal_type") == "past_event" or not data.get("enabled")
+                        or (retention is not None and now >= retention)
+                        or data.get("revision_status") != "active" or data.get("truth_status") in ("disputed", "rejected")
+                        or (until is not None and until <= now) or (start is not None and start > now)):
+                    continue
+                recorded = timestamp(data.get("first_recorded_at")) or 0
+                slots.setdefault(slot, []).append((recorded, row["rn"], row, data))
+            for values in slots.values():
+                if len(values) < 2:
+                    continue
+                values.sort(key=lambda item: (item[0], item[1]))
+                for _, _, row, data in values[:-1]:  # keep the most recently recorded value
+                    data = dict(data, truth_status="disputed", dispute_reason="slot_conflict")
+                    self._write_fact(conn, key, row["id"], Domain.USER_FACT, row["revision"] + 1, data)
+                    self._change(conn, key, row["id"], row["revision"] + 1, "updated", ("sync",))
+                    disputed.append(row["id"])
+        return disputed
 
     @staticmethod
     def _extraction_revision_head(conn, owner):
@@ -510,6 +593,11 @@ class MemoryStore(FoundationStore):
         if previous is None:
             weight = initial_weight(temporal, validity) if explicit else 0
             data = {"text": text, "enabled": True, "weight": weight, "stage": "formal" if weight >= 6 else "candidate", "truth_status": "accepted" if explicit else "pending", "subject": "user" if explicit else item.get("subject", "unknown"), "source": source_id, "temporal_type": temporal, "temporal_validity": validity, "identity_aliases": [alias, normalized(evidence)] if explicit else [alias], "revision_id": new_id()}
+            # Optional retrieval tags from the extraction model; unknown values are dropped.
+            if clean_topics(item.get("topics")):
+                data["topics"] = clean_topics(item.get("topics"))
+            if clean_slot(item.get("slot")) and temporal != "past_event":
+                data["slot"] = clean_slot(item.get("slot"))
         else:
             data = dict(previous)
         if explicit:

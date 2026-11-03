@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一次对话的后端路线图</title>
+<style>
+:root{--bg:#0f1420;--panel:#171e2e;--line:#2a3550;--text:#dde4f0;--dim:#7c89a6;--hot:#ff6b6b;--new:#4fd1a5;--plan:#f6c35b;--side:#8a7cff;--acc:#5aa9ff}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text)}
+header{position:sticky;top:0;z-index:5;background:#0f1420ee;backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:12px 20px}
+h1{font-size:18px;margin:0 0 8px}
+.bar{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:none;border:0;color:var(--dim);padding:6px 12px;cursor:pointer;font:inherit}
+.seg button.on{background:var(--acc);color:#fff}
+select,input[type=range]{accent-color:var(--acc)}
+select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 12px;min-width:120px}
+.stat b{display:block;font-size:20px}
+.stat small{color:var(--dim)}
+main{display:grid;grid-template-columns:1fr 360px;gap:20px;padding:20px}
+.lane{border:1px solid var(--line);border-radius:12px;padding:12px 14px 4px;margin-bottom:16px;background:#131a28}
+.lane h2{font-size:14px;margin:0 0 10px;color:var(--dim);font-weight:600}
+.node{position:relative;display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:8px;background:var(--panel);padding:8px 12px;margin:0 0 10px;cursor:pointer;transition:.15s}
+.node:hover{transform:translateX(3px);border-color:#3d4b6e}
+.node.sel{outline:2px solid var(--acc)}
+.node.off{opacity:.32}
+.node.hot{border-left-color:var(--hot)}
+.node.new{border-left-color:var(--new)}
+.node.plan{border-left-color:var(--plan)}
+.node.side{border-left-color:var(--side)}
+.node .no{color:var(--dim);font-family:monospace;min-width:26px}
+.node .t{flex:1}
+.node .t div{color:var(--dim);font-size:12px}
+.badge{font-size:12px;padding:1px 8px;border-radius:10px;background:#24304a;white-space:nowrap}
+.badge.c{background:#3a2430;color:#ff9b9b}
+.badge.z{background:#1f3a31;color:#7fe3bf}
+.arrow{text-align:center;color:var(--dim);margin:-6px 0 4px;font-size:12px}
+aside{position:sticky;top:150px;align-self:start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;max-height:calc(100vh - 170px);overflow:auto}
+aside h3{margin:0 0 4px;font-size:16px}
+aside code{background:#0d1320;padding:1px 5px;border-radius:4px;font-size:12px;color:#9ccfff}
+aside .k{color:var(--dim);font-size:12px;margin-top:12px}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--dim);flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+@media(max-width:900px){main{grid-template-columns:1fr}aside{position:static;max-height:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>一次对话的后端路线图（Taki_Shiina_Bot）</h1>
+  <div class="bar">
+    <div class="seg" id="mode" role="group" aria-label="方案">
+      <button data-v="now" class="on">现在（全量扫描）</button>
+      <button data-v="new">新方案（有界检索）</button>
+    </div>
+    <label>场景
+      <select id="scenario" aria-label="对话场景"></select>
+    </label>
+    <label>记忆页数 <input id="pages" type="range" min="1" max="64" value="27" aria-label="记忆页数"> <b id="pv">27</b> 页</label>
+    <label><input id="rewrite" type="checkbox"> 回复审核未通过（触发重写）</label>
+  </div>
+  <div class="stats" aria-live="polite">
+    <div class="stat"><small>本条消息模型调用</small><b id="sCalls">-</b></div>
+    <div class="stat"><small>其中记忆提取</small><b id="sExtract">-</b></div>
+    <div class="stat"><small>记忆提取输入约</small><b id="sBytes">-</b></div>
+    <div class="stat"><small>回复前需等待的提取轮次</small><b id="sRounds">-</b></div>
+  </div>
+  <div class="legend" style="margin-top:8px">
+    <span><i style="background:var(--acc)"></i>常规步骤</span>
+    <span><i style="background:var(--hot)"></i>主要成本</span>
+    <span><i style="background:var(--new)"></i>新方案改动（原型已写）</span>
+    <span><i style="background:var(--plan)"></i>计划中，未实现</span>
+    <span><i style="background:var(--side)"></i>与本轮对话无关的后台任务</span>
+    <span>半透明 = 本场景不经过</span>
+  </div>
+</header>
+<main>
+  <section id="flow" aria-label="流程"></section>
+  <aside id="detail" aria-live="polite"><h3>点击左侧任一步骤</h3><p class="k">查看它做什么、对应代码位置和成本。</p></aside>
+</main>
+<script>
+const SCENARIOS = {
+  tea:      {label:"好想喝茶啊（新事实）", facts:true, matches:false},
+  coffee:   {label:"现在不爱喝了（上一轮 bot 提到咖啡）", facts:false, matches:true, used:true},
+  move:     {label:"我搬到上海了（与“住在北京”冲突）", facts:true, matches:true},
+  question: {label:"你今天在干嘛（无事实）", facts:false, matches:false},
+  night:    {label:"晚安（无内容）", filler:true},
+  image:    {label:"[图片]（只发图片）", image:true},
+  control:  {label:"以后别再提咖啡（记忆控制指令）", control:true},
+};
+const $ = s => document.querySelector(s);
+const pick = (v, c) => (v && typeof v === "object" && !Array.isArray(v) && ("now" in v || "new" in v)) ? v[c.mode] : (typeof v === "function" ? v(c) : v);
+function derive(c){
+  const s = c.s;
+  c.noExtract = !!(s.control || s.image || (c.mode === "new" && s.filler));
+  c.hasAdj = !c.noExtract && !s.filler && (s.facts || s.matches);
+  c.scanCalls = c.noExtract ? 0 : (c.mode === "now" ? c.pages : 1);
+  c.extractCalls = c.noExtract ? 0 : c.scanCalls + 1 + (c.hasAdj ? 1 : 0);
+  c.chatCalls = s.control ? 0 : (s.image ? 1 : 0) + 2 + (c.rewrite ? 2 : 0);
+  c.rounds = c.noExtract ? 0 : (c.mode === "now" ? Math.ceil((c.pages + 1) / 4) : 1) + (c.hasAdj ? 1 : 0);
+  c.kb = c.noExtract ? 0 : (c.mode === "now" ? c.pages * 16 : 16) + 4;
+  return c;
+}
+</script>
+<script>
+const LANES = [
+  ["in", "① 接收消息"],
+  ["ex", "② 记忆提取（后台任务 extract；memory_first=True，回复要等它结束）"],
+  ["ch", "③ 生成回复（后台任务 chat）"],
+  ["out", "④ 投递与客户端同步"],
+  ["bg", "后台（与本轮对话无关）"],
+];
+const NODES = [
+ {lane:"in", t:"接收与持久化", sub:"WS / HTTP / Telegram → ChatRuntime.accept",
+  code:"services/chat_runtime.py:115 · services/reliable_chat_store.py:58",
+  desc:"消息加密写入 <code>requests</code>；同一 owner 未完成的轮次会合并。新建 <code>chat_turns</code>（期限 120 秒），并入队两个任务：一个 <code>chat</code>，以及每条消息一个 <code>extract</code>。accept 时传入 <code>memory_first=True</code>。"},
+ {lane:"in", t:"记忆控制指令", sub:"“以后别再提… / 删除… / …可以重新用了”",
+  off:c=>!c.s.control, calls:()=>0,
+  code:"services/memory_policy.py:12 · chat_runtime.py:196",
+  desc:"正则命中时，chat 任务直接按指令禁用、恢复或删除对应记忆，返回固定回复，不调用模型。extract 任务看到控制指令也直接提交空结果。"},
+ {lane:"in", t:"调度：先等提取", sub:"memory_first → chat 任务等 extract 结束",
+  cls:{now:"hot"}, off:c=>c.s.control,
+  code:"services/reliable_chat_store.py:305 · :383",
+  desc:{now:"chat 任务要等本轮所有 extract 任务结束才能领取。<b>所以全量扫描的耗时也会算进回复延迟</b>。提取失败时本轮标记 <code>memory_extraction_incomplete</code>，回复不使用身份未确定的记忆。",
+        new:"机制不变。提取缩到 1 轮并发以后，回复要等的时间也随之变短。"}},
+
+ {lane:"ex", t:"开关与权限门", sub:"MEMORY_COLLECTION_ENABLED · extraction_context_allowed",
+  off:c=>c.s.control,
+  code:"services/chat_runtime.py:220",
+  desc:"总开关没开或权限纪元已变化时，直接提交空结果。只发图片时文本记为空，不做提取。"},
+ {lane:"ex", t:"跳过无内容消息", sub:"should_skip_extraction",
+  cls:{now:"", new:"new"}, off:c=>c.mode==="now"||c.s.control||c.s.image, calls:c=>0,
+  code:"services/memory_retrieval.py（原型）",
+  desc:{now:"现在没有这一步，“晚安”也会走完整的提取流程。",
+        new:"只跳过纯语气词、表情、[图片]。含“不/没/现在/其实/改/搬…”的一律不跳；上一轮引用过记忆时，单独的“嗯/对”也不跳。"}},
+ {lane:"ex", t:"准备候选旧记忆", sub:{now:"extraction_candidates(full_scan=True)", new:"select_candidates → 最多 1 页"},
+  cls:{now:"hot", new:"new"}, off:c=>c.noExtract, calls:()=>0,
+  code:"services/memory_store.py:341 · memory_retrieval.py",
+  desc:{now:"逐条解密该用户所有“启用、允许、有效、未过期”的事实，<b>全部</b>作为候选；按 64 条或 16KB 分页，超过 64 页就报错。候选按随机 uuid 排序，页边界不稳定。",
+        new:"按顺序取三类：① 上一轮回复 <code>used_memory_ids</code>；② 同话题的长期状态（预留 24 个名额）；③ IDF 加权的字面命中（含单字）。上限 64 条、16KB，也就是 1 页。离线评估：1500 条记忆、20 个用例，召回 20/20。"}},
+ {lane:"ex", t:"关系扫描 memory_relation_scan", sub:{now:"每页 1 次调用，并发 4", new:"只扫 1 页"},
+  cls:{now:"hot", new:"new"}, off:c=>c.noExtract, calls:c=>c.scanCalls,
+  code:"services/text_generation.py:248 · memory_extraction.py:8",
+  desc:{now:"每页候选连同当前消息一起发给模型，判断 correct / change / dispute / confirm / evidence。<b>这是主要成本</b>：页数就是调用次数。user JSON 里 <code>current_input</code> 排在候选前面，前缀缓存基本只能命中 system 段。",
+        new:"扫描规则不变，只扫 1 页。计划把 <code>allowed_matches</code> 放到 <code>current_input</code> 前面，并改用短编号，减少 token 并提高缓存命中。"}},
+ {lane:"ex", t:"事实提取 fact_extraction", sub:"与扫描并行，1 次",
+  cls:{now:"", new:"new"}, off:c=>c.noExtract, calls:c=>c.noExtract?0:1,
+  code:"services/text_generation.py:279",
+  desc:{now:"只看当前这一句（看不到上一轮 bot 说了什么），输出 text / evidence / subject / assertion / temporal_type / temporal_validity。",
+        new:"计划增加：顺带输出 <code>topics</code>（替代手写词表），并把上一轮对话作为 <code>reference_context</code> 传入，只用于理解指代，evidence 仍必须是当前原话。"}},
+ {lane:"ex", t:"全局裁决 memory_adjudication", sub:"有命中或有新事实时 1 次",
+  off:c=>!c.hasAdj, calls:c=>c.hasAdj?1:0,
+  code:"services/text_generation.py:275 · memory_extraction.py:64",
+  desc:"复核扫描结果中的误报，把旧 ID 和新事实一一配对。格式校验很严，任何不一致都抛 <code>ModelBudgetExceeded</code>，在 120 秒期限内重试。扫描和提取都为空时跳过。"},
+ {lane:"ex", t:"写入记忆与权重", sub:"commit_extraction → _apply_revision",
+  off:c=>c.noExtract,
+  code:"services/reliable_chat_store.py:857 · memory_store.py:500",
+  desc:"写 revision 和 event。权重规则：稳定的明确自述首次 0.6（权重 6，正式）；临时状态和计划 0.3（候选）；推断为 0，待定。重复的明确证据 +1；correct 重置；dispute 隔离旧说法；change 结束旧状态，新事实另行积累。evidence 必须是用户原话片段，并按 expected_revision 做 CAS 校验。"},
+ {lane:"ex", t:"每日全量检查", sub:"夜间去重与冲突检查，兜底",
+  cls:{now:"", new:"plan"}, off:c=>true, calls:()=>0,
+  code:"计划中",
+  desc:{now:"现在没有。完整性靠每条消息都扫一次全量来保证。",
+        new:"计划：每天对全部记忆做一次去重和冲突检查，覆盖有界检索漏掉的情况（例如“我现在一滴都不碰了”，上一轮也没有引用记忆）。不在单条消息的路径上，所以这里显示为半透明。"}},
+ {lane:"ch", t:"开始本轮", sub:"begin_turn：快照权限纪元、官方设定版本、日期",
+  off:c=>c.s.control,
+  code:"services/reliable_chat_store.py:374",
+  desc:"之后每次调用模型前都会 <code>assert_snapshot</code>。权限、设定或日期一旦变化就抛 VersionConflict，本轮重新开始。"},
+ {lane:"ch", t:"组装上下文", sub:"人设 / 最近历史（HTTP 20 条，其他 10 条）/ 天气",
+  off:c=>c.s.control,
+  code:"services/text_generation.py:73",
+  desc:"由 <code>ChatApplicationService</code> 组装 system 和历史消息。"},
+ {lane:"ch", t:"选择回复用记忆", sub:"prepare_memories → select_memories（12 条，12KB）",
+  off:c=>c.s.control, calls:()=>0,
+  code:"services/reliable_chat_store.py:427 · memory_store.py:261",
+  desc:"按相关度和权重排序，选出 12 条，<b>不调用模型</b>。分为 formal_memories / official_lore / character_daily 三类。提取未完成时不使用身份未确定的记忆。"},
+ {lane:"ch", t:"图片描述", sub:"有图片时 1 次",
+  off:c=>!c.s.image, calls:c=>c.s.image?1:0,
+  code:"services/text_generation.py:111",
+  desc:"由 vision_provider 生成图片描述，作为回复的输入。"},
+ {lane:"ch", t:"生成回复 chat", sub:"1 次（互动请求有单独的重试规则）",
+  off:c=>c.s.control, calls:c=>c.s.control?0:1,
+  code:"services/text_generation.py:146",
+  desc:"temperature 0.75。互动请求走 <code>_interaction_response</code>，有自己的总超时和重试次数。"},
+ {lane:"ch", t:"回复审核 reply_check", sub:"1 次，返回 used_memory_ids",
+  off:c=>c.s.control, calls:c=>c.s.control?0:1,
+  code:"services/reply_check.py:53",
+  desc:"检查边界和依据，并报告回复<b>实际用到</b>的正式记忆 ID。新方案把这份 ID 列表作为下一条消息的首选候选（解决“现在不爱喝了”这类指代）。"},
+ {lane:"ch", t:"重写 + 再审", sub:"审核未通过时 +2 次，再失败就 fail_closed",
+  off:c=>c.s.control||!c.rewrite, calls:c=>c.rewrite&&!c.s.control?2:0,
+  code:"services/text_generation.py:166",
+  desc:"附上违规项提示后重写一次，再审一次。仍不通过就抛 ReplyRejected，本轮失败关闭。"},
+ {lane:"ch", t:"提交回复", sub:"commit_reply：记录本轮用到的记忆",
+  code:"services/reliable_chat_store.py:750",
+  desc:"只把 <code>used_memory_ids</code> 中的记忆记为本轮使用。开启 <code>MEMORY_REINFORCEMENT_ENABLED</code> 时这些记忆权重 +1，最高 10。随后写入 outbox，并入队 deliver 任务。"},
+ {lane:"out", t:"投递回复", sub:"deliver 任务 → WebSocket / Telegram",
+  code:"services/chat_runtime.py:266",
+  desc:"在 owner fence 内标记 dispatched 后推送，断线时延后重试。记忆变化以 <code>memory.changed</code> 事件推送给客户端。"},
+ {lane:"out", t:"客户端同步记忆", sub:"GET /api/v1/memory/facts（cursor 分页）",
+  code:"http_api.py:462 · reliable_chat_store.py:1119",
+  desc:"Android / Windows / Linux 客户端按事件 seq 分页拉取记忆变化，每页最多 500 条。这是客户端同步用的“页”，和提取扫描的“页”无关，不调用模型。权限修改走 PATCH …/permission。"},
+ {lane:"bg", t:"每日内容 / 主动消息调度", sub:"每 30 秒检查一次",
+  cls:"side", off:c=>true,
+  code:"services/chat_runtime.py:89 · :102",
+  desc:"开关打开时，daily 和 proactive 由独立 worker 生成，有各自的模型调用，不计入本轮。"},
+];
+</script>
+<script>
+const state = {mode:"now", scenario:"coffee", pages:27, rewrite:false, sel:null};
+for (const [k, v] of Object.entries(SCENARIOS)) $("#scenario").add(new Option(v.label, k, false, k === state.scenario));
+
+function ctx(){ return derive({mode:state.mode, s:SCENARIOS[state.scenario], pages:state.pages, rewrite:state.rewrite}); }
+
+function render(){
+  const c = ctx();
+  const flow = $("#flow"); flow.innerHTML = "";
+  let n = 0;
+  for (const [id, title] of LANES){
+    const lane = document.createElement("div"); lane.className = "lane";
+    lane.innerHTML = `<h2>${title}</h2>`;
+    NODES.forEach((node, i) => {
+      if (node.lane !== id) return;
+      const off = node.off ? node.off(c) : false;
+      const calls = node.calls ? node.calls(c) : null;
+      const cls = pick(node.cls, c) || "";
+      const el = document.createElement("div");
+      el.className = `node ${cls} ${off ? "off" : ""} ${state.sel === i ? "sel" : ""}`;
+      el.tabIndex = 0; el.setAttribute("role", "button");
+      const badge = calls === null ? "" : `<span class="badge ${calls > 0 && !off ? "c" : "z"}">${off ? "跳过" : calls + " 次调用"}</span>`;
+      el.innerHTML = `<span class="no">${String(++n).padStart(2, "0")}</span><span class="t">${node.t}<div>${pick(node.sub, c) || ""}</div></span>${badge}`;
+      el.onclick = el.onkeydown = e => { if (e.type === "keydown" && e.key !== "Enter") return; state.sel = i; render(); };
+      lane.appendChild(el);
+    });
+    flow.appendChild(lane);
+  }
+  $("#sCalls").textContent = c.extractCalls + c.chatCalls;
+  $("#sExtract").textContent = c.extractCalls;
+  $("#sBytes").textContent = c.kb ? `${c.kb} KB` : "0";
+  $("#sRounds").textContent = c.rounds;
+  $("#sExtract").style.color = c.extractCalls > 5 ? "var(--hot)" : "var(--new)";
+  showDetail(c);
+}
+
+function showDetail(c){
+  const d = $("#detail");
+  if (state.sel === null){ d.innerHTML = `<h3>点击左侧任一步骤</h3><p class="k">查看它做什么、对应代码位置和成本。</p>${summary(c)}`; return; }
+  const node = NODES[state.sel];
+  const off = node.off ? node.off(c) : false;
+  d.innerHTML = `<h3>${node.t}</h3><div class="k">${pick(node.sub, c) || ""}</div>
+    <p>${pick(node.desc, c)}</p>
+    <div class="k">代码位置</div><p><code>${node.code}</code></p>
+    <div class="k">本场景</div><p>${off ? "不经过此步骤" : (node.calls ? node.calls(c) + " 次模型调用" : "不调用模型")}</p>
+    ${summary(c)}`;
+}
+
+function summary(c){
+  const other = derive({...c, mode: c.mode === "now" ? "new" : "now"});
+  const name = c.mode === "now" ? "新方案" : "现在";
+  return `<div class="k">对比</div><p>本场景按${name}计算：总调用 <b>${other.extractCalls + other.chatCalls}</b> 次，其中提取 <b>${other.extractCalls}</b> 次，提取输入约 ${other.kb} KB。</p>
+    <div class="k">说明</div><p style="color:var(--dim);font-size:12px">调用次数根据代码路径推算，没有包含失败重试。KB 是候选 JSON 的估算值（每页按 16KB 上限算），实际 token 以生产日志的 <code>model_usage</code> 为准。</p>`;
+}
+
+$("#mode").onclick = e => { const v = e.target.dataset.v; if (!v) return; state.mode = v;
+  document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.v === v)); render(); };
+$("#scenario").onchange = e => { state.scenario = e.target.value; render(); };
+$("#pages").oninput = e => { state.pages = +e.target.value; $("#pv").textContent = state.pages; render(); };
+$("#rewrite").onchange = e => { state.rewrite = e.target.checked; render(); };
+render();
+</script>
+</body>
+</html>
