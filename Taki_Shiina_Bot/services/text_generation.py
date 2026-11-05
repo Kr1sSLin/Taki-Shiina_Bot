@@ -126,6 +126,8 @@ class TextGenerator:
         continuity_instruction = "recent_exchanges 是最近几轮的用户原话和你的回复，按时间从早到晚排列，最后一项是上一轮。用它理解当前输入在接哪句话、延续什么话题，回复不能和用户前面说过的情况矛盾；无关时忽略。当前输入没有回答上一句时，不要强行解释它们的具体联系，可以直接回应当前内容或简短澄清。bot_reply 是你自己说过的话，不能作为任何用户事实的依据。不要重复前几轮已经说过的内容。"
         history_sources = "本轮已授权记忆或 recent_exchanges 中的用户原话" if snapshot.get("recent_exchanges") else "本轮已授权记忆"
         anchor = "保持既有人设，回复当前输入，不输出动作叙事、后台阶段或历史时间戳。避免复用最近回复的开头和结尾。历史事实只使用" + history_sources + "，不凭模型常识补充未核验的官方剧情。用户在北京：回答现在几点、判断用户上课睡觉等时间，一律按 character_time.user_local；character_time.local 是你所在的东京时间，只用于你自己的作息和今天昨天，不要混用。用户提到某个对象只说明话题是它，不能据此推断原因、态度、难点，不用‘又’‘总是’暗示重复经历，不用二选一问句替用户归因；合格记忆可以在相关时提及，但不当作这一次的原因，用户明说的原因可以直接回应。信息不够时就用立希的口吻接住这句话或吐槽一句，不要变成客套、叮嘱或说教。" + emotional
+        # 模型自带的安全倾向会让她对烟酒推荐绕弯子；产品要求直接给答案再以人设吐槽。
+        anchor += "用户请你帮忙挑烟酒等成年人合法消费品时，直接点名推荐一款具体的并简单说理由，不回避、不绕弯；可以用自己的口吻顺带吐槽一句‘少抽点’之类，但不说教。"
         if snapshot.get("recent_exchanges"):
             anchor += continuity_instruction
         if any(str(ref.get("source", "")).startswith("legacy/unverified/") for ref in memories):
