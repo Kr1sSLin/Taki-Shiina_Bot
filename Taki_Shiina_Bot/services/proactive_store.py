@@ -7,13 +7,19 @@ from services.daily_policy import TOKYO
 from services.foundation_store import PermissionDenied, VersionConflict
 from services.memory_policy import timestamp
 from services.owner_fence import serialized_owner
-from services.proactive_policy import eligible, opportunity_due, period_keys, state_after_send, state_after_user_message
+from datetime import date
+from services.proactive_policy import (GREETING_QUIET_SECONDS, GREETING_WINDOWS, eligible, greeting_window, greetings_due,
+                                     opportunity_due, period_keys, state_after_send, state_after_user_message)
 from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
 from services.reply_check import reply_digest
 
 
 def proactive_enabled():
     return os.getenv("PROACTIVE_MESSAGES_ENABLED", "1") == "1"
+
+
+def greeting_enabled():
+    return os.getenv("GREETING_MESSAGES_ENABLED", "0") == "1"
 
 
 class ProactiveMixin:
@@ -238,3 +244,103 @@ class ProactiveMixin:
             return None
         day, _ = period_keys(now)
         return self.enqueue(owner, "proactive", day, {"owner": owner, "day": day, "candidate_id": new_id()}, max_attempts=1)
+
+    # ---- Scheduled morning / late-night greetings -------------------------
+    # Greetings reuse the proactive inbox (turn body ``proactive``), so user input
+    # silences an undelivered one and the per-user switch / "关闭主动消息" stops
+    # them. They do not use proactive quotas or the unanswered pause.
+
+    def _greeting_keys(self, key, scenario, day):
+        slot = day + ":" + scenario
+        return self.cipher.index("greeting-day", key, slot), self.cipher.index("greeting-week", key, slot)
+
+    def _greeting_snapshot(self, conn, owner, scenario, day):
+        self._require_ready(conn)
+        if not greeting_enabled() or scenario not in GREETING_WINDOWS:
+            return None
+        key = self.cipher.index("owner", owner)
+        now = self.clock()
+        trigger, end = greeting_window(owner, scenario, date.fromisoformat(day))
+        if not trigger <= now < end:
+            return None
+        state = self._proactive_state(conn, key)
+        if not state["enabled"]:
+            return None
+        day_key, _ = self._greeting_keys(key, scenario, day)
+        if conn.execute("SELECT 1 FROM proactive_topics WHERE owner=? AND day_key=?", (key, day_key)).fetchone():
+            return None
+        if conn.execute("SELECT 1 FROM chat_turns WHERE owner=? AND status IN ('pending','running')", (key,)).fetchone():
+            return None
+        latest = conn.execute("SELECT MAX(rowid) FROM requests WHERE owner=?", (key,)).fetchone()[0] or 0
+        recent = conn.execute("SELECT body,id FROM requests WHERE owner=? ORDER BY rowid DESC LIMIT 1", (key,)).fetchone()
+        if recent:
+            source = self.cipher.decrypt(Domain.SOURCE_MESSAGE, key, recent["id"], recent["body"])
+            if now - source.get("received_at", 0) < GREETING_QUIET_SECONDS:
+                return None
+        return {"owner": owner, "at": now, "scenario": scenario, "day": day, "state_version": state["version"],
+                "latest_request": latest, "permission_epoch": self._permission_epoch(conn, key),
+                "lore_version": self._lore_head(conn, key)}
+
+    def greeting_snapshot(self, owner, scenario, day):
+        with self._transaction(write=False) as conn:
+            return self._greeting_snapshot(conn, owner, scenario, day)
+
+    def _assert_greeting_snapshot(self, conn, snapshot):
+        current = self._greeting_snapshot(conn, snapshot["owner"], snapshot["scenario"], snapshot["day"])
+        if current is None or any(current[field] != snapshot[field] for field in
+                                  ("state_version", "latest_request", "permission_epoch", "lore_version")):
+            raise VersionConflict("greeting candidate is no longer current")
+        return self.cipher.index("owner", snapshot["owner"])
+
+    def assert_greeting_snapshot(self, snapshot, job=None):
+        with self._transaction(write=False) as conn:
+            key = self._assert_greeting_snapshot(conn, snapshot)
+            if job and self._lease(conn, job)["owner"] != key:
+                raise PermissionDenied("greeting job owner mismatch")
+
+    @serialized_owner("job")
+    def commit_greeting(self, job, snapshot, result):
+        with self._transaction() as conn:
+            key = self._assert_greeting_snapshot(conn, snapshot)
+            lease = self._lease(conn, job)
+            candidate_id = job["payload"]["input"]["candidate_id"]
+            if lease["owner"] != key or job["payload"].get("kind") != "greeting":
+                raise PermissionDenied("greeting job mismatch")
+            if not isinstance(result.get("reply"), str) or not result["reply"].strip() or result.get("timerInstruction"):
+                raise PermissionDenied("greeting must be nonempty and contain no reminder")
+            self._require_complete_check(result)
+            review = result.get("proactive_review") or {}
+            if review.get("approved") is not True or review.get("digest") != reply_digest(result) or review.get("policy_version") != PUBLIC_POLICY_VERSION or review.get("prompt_versions") != PROMPT_VERSIONS:
+                raise PermissionDenied("greeting content lacks its current review")
+            now = self.clock()
+            day_key, week_key = self._greeting_keys(key, snapshot["scenario"], snapshot["day"])
+            topic_id, message_id = new_id(), new_id()
+            result = {**result, "messageId": message_id, "topicId": topic_id, "messageKind": "greeting",
+                      "greetingScenario": snapshot["scenario"], "timestamp": int(now * 1000), "requestIds": [],
+                      "contentType": "text", "notificationText": "立希发来一条消息"}
+            turn_body = {"owner": snapshot["owner"], "sources": [], "result": result, "proactive": True, "greeting": True,
+                         "permission_epoch": snapshot["permission_epoch"], "lore_version": snapshot["lore_version"],
+                         "time_state": self._time_state(), "delivery_memory_refs": []}
+            conn.execute("INSERT INTO chat_turns VALUES (?,?, 'completed',1,?,?,?)", (topic_id, key, now, now,
+                         self.cipher.encrypt(Domain.DERIVED, key, topic_id, turn_body)))
+            item = {"messageId": message_id, "topicId": topic_id, "messageKind": "greeting", "userId": snapshot["owner"],
+                    "role": "bot", "content": result["reply"], "timestamp": result["timestamp"], "contentType": "text"}
+            conn.execute("INSERT INTO chat_messages(id,owner,turn_id,body) VALUES (?,?,?,?)", (message_id, key, topic_id,
+                         self.cipher.encrypt(Domain.SOURCE_MESSAGE, key, message_id, item)))
+            result["eventId"] = self._change(conn, key, topic_id, 1, "proactive_committed", ("chat",))
+            result["deliveryId"] = conn.execute("SELECT id FROM outbox WHERE event_id=?", (result["eventId"],)).fetchone()[0]
+            turn_body["result"] = result
+            conn.execute("UPDATE chat_turns SET body=? WHERE id=?", (self.cipher.encrypt(Domain.DERIVED, key, topic_id, turn_body), topic_id))
+            topic = {"source_id": None, "source_revision": None, "kind": "greeting:" + snapshot["scenario"],
+                     "sent_at": now, "message_id": message_id}
+            conn.execute("INSERT INTO proactive_topics VALUES (?,?,?,?,?,?)", (topic_id, key, candidate_id, day_key, week_key,
+                         self.cipher.encrypt(Domain.DERIVED, key, topic_id, topic)))
+            conn.execute("UPDATE jobs SET status='succeeded',lease_token=NULL,lease_until=NULL WHERE id=?", (job["job_id"],))
+            return result
+
+    def schedule_greetings(self, owner):
+        if not greeting_enabled():
+            return []
+        return [self.enqueue(owner, "greeting", day + ":" + scenario,
+                             {"owner": owner, "scenario": scenario, "day": day, "candidate_id": new_id()}, max_attempts=1)
+                for scenario, day in greetings_due(owner, self.clock())]

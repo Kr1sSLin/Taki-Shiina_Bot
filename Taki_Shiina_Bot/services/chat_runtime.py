@@ -22,7 +22,8 @@ from services.reliable_chat_store import ReliableChatStore
 from services.daily_generation import DailyGenerator
 from services.daily_store import daily_enabled
 from services.proactive_generation import ProactiveGenerator
-from services.proactive_store import proactive_enabled
+from services.greeting_generation import GreetingGenerator
+from services.proactive_store import greeting_enabled, proactive_enabled
 
 # 短时 SQL 锁忙的重试预算。收帧时消息已持久化，accept/ready 的重放允许等
 # 2s；等待结果阶段单次轮询最多等 1s（整体预算仍由 wait(timeout) 控制）。
@@ -50,7 +51,7 @@ class ChatRuntime:
         self.configure_delivery(deliver)
         self.daily_worker = DurableWorker(store, {"daily": self._daily}, poll_interval=max(1, poll_interval))
         self._daily_schedule_task = None
-        self.proactive_worker = DurableWorker(store, {"proactive": self._proactive}, poll_interval=max(1, poll_interval))
+        self.proactive_worker = DurableWorker(store, {"proactive": self._proactive, "greeting": self._greeting}, poll_interval=max(1, poll_interval))
         self._proactive_schedule_task = None
         self._slot_check_task = None
         self._slot_checked = {}
@@ -76,7 +77,7 @@ class ChatRuntime:
         if slot_check_enabled() and hasattr(self.store, "dispute_slot_conflicts"):
             if self._slot_check_task is None or self._slot_check_task.done():
                 self._slot_check_task = asyncio.create_task(self._schedule_slot_check(), name="memory-slot-check")
-        if proactive_enabled() and getattr(self.generator, "client", None) is not None:
+        if (proactive_enabled() or greeting_enabled()) and getattr(self.generator, "client", None) is not None:
             self.proactive_worker.start()
             if self._proactive_schedule_task is None or self._proactive_schedule_task.done():
                 self._proactive_schedule_task = asyncio.create_task(self._schedule_proactive(), name="proactive-scheduler")
@@ -128,15 +129,21 @@ class ChatRuntime:
     async def _schedule_proactive(self):
         while True:
             try:
-                if proactive_enabled():
+                if proactive_enabled() or greeting_enabled():
                     for owner in await store_call(self.store.daily_known_owners):
-                        await store_call(self.store.schedule_proactive, owner)
+                        if proactive_enabled():
+                            await store_call(self.store.schedule_proactive, owner)
+                        if greeting_enabled() and hasattr(self.store, "schedule_greetings"):
+                            await store_call(self.store.schedule_greetings, owner)
             except Exception as error:
                 logging.getLogger(__name__).warning("proactive scheduling unavailable (%s)", type(error).__name__)
             await asyncio.sleep(30)
 
     async def _proactive(self, job):
         return await ProactiveGenerator(self.generator.client)(job, self.store)
+
+    async def _greeting(self, job):
+        return await GreetingGenerator(self.generator.client)(job, self.store)
 
     async def accept(self, commands, *, delay=0, merge_pending=False):
         # 收帧阶段已把消息持久化；这里若撞上短时 SQL 锁忙，应重试而不是把

@@ -122,7 +122,7 @@ async def checked_completion(client, *, messages, invoke=None, input_allowance=0
             if usage is not None:
                 task = re.search(r"^task=([^\r\n]+)$", messages[0]["content"], re.MULTILINE).group(1)
                 job, job_attempt = current_job.get() or (None, None)
-                task = task if task in {"chat", "chat_rewrite", "reply_check", "fact_extraction", "memory_relation_scan", "memory_adjudication", "memory_tagging", "daily_candidate", "daily_check", "proactive_chat", "proactive_check"} else "unknown"
+                task = task if task in {"chat", "chat_rewrite", "reply_check", "fact_extraction", "memory_relation_scan", "memory_adjudication", "memory_tagging", "daily_candidate", "daily_check", "proactive_chat", "proactive_check", "greeting_chat", "greeting_check"} else "unknown"
                 model = kwargs.get("model")
                 model = model if isinstance(model, str) and model in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"} else "unknown"
                 tokens = [value if type(value) is int and 0 <= value <= 1000000000 else "unknown" for value in (getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None), getattr(usage, "prompt_cache_hit_tokens", None))]

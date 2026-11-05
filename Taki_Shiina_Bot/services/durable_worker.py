@@ -40,7 +40,7 @@ class DeferredJob:
 def log_job_failure(logger, phase, error, job=None):
     code = sqlite_error_code(error)
     kind = (job or {}).get("payload", {}).get("kind")
-    kind = kind if kind in {"chat", "extract", "deliver", "daily", "proactive", "interaction_reconcile"} else "unknown"
+    kind = kind if kind in {"chat", "extract", "deliver", "daily", "proactive", "greeting", "interaction_reconcile"} else "unknown"
     identity = (job or {}).get("job_id", "")
     identity = identity if isinstance(identity, str) and re.fullmatch(r"[0-9a-f]{32}", identity) else "unknown"
     attempt = (job or {}).get("attempt", 0)

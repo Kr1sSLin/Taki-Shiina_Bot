@@ -69,7 +69,7 @@ class PrivacyLogFilter(logging.Filter):
             phase = phase if isinstance(phase, str) and phase in {"claim", "unregistered kind", "renewal", "handler", "finish"} else "unknown"
             name = _token(name, "Exception")
             code = code if isinstance(code, str) and code.startswith("SQLITE_") and isinstance(getattr(sqlite3, code, None), int) else "unknown"
-            kind = kind if isinstance(kind, str) and kind in {"chat", "extract", "deliver", "daily", "proactive", "interaction_reconcile"} else "unknown"
+            kind = kind if isinstance(kind, str) and kind in {"chat", "extract", "deliver", "daily", "proactive", "greeting", "interaction_reconcile"} else "unknown"
             job = job if isinstance(job, str) and re.fullmatch(r"[0-9a-f]{32}", job) else "unknown"
             attempt = attempt if type(attempt) is int and 0 <= attempt <= 10 else 0
             exception_type = name
@@ -89,7 +89,7 @@ class PrivacyLogFilter(logging.Filter):
             details = f" recent_exchanges count={count} reason={reason}"
         elif category == "services.public_policy" and record.msg == "model_usage task=%s model=%s prompt=%s completion=%s cache_hit=%s job=%s attempt=%s" and isinstance(record.args, tuple) and len(record.args) == 7:
             task, model, prompt, completion, cache_hit, job, attempt = record.args
-            task = task if isinstance(task, str) and task in {"chat", "chat_rewrite", "reply_check", "fact_extraction", "memory_relation_scan", "memory_adjudication", "memory_tagging", "daily_candidate", "daily_check", "proactive_chat", "proactive_check"} else "unknown"
+            task = task if isinstance(task, str) and task in {"chat", "chat_rewrite", "reply_check", "fact_extraction", "memory_relation_scan", "memory_adjudication", "memory_tagging", "daily_candidate", "daily_check", "proactive_chat", "proactive_check", "greeting_chat", "greeting_check"} else "unknown"
             model = model if isinstance(model, str) and model in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"} else "unknown"
             prompt, completion, cache_hit = (value if type(value) is int and 0 <= value <= 1000000000 else "unknown" for value in (prompt, completion, cache_hit))
             job = job if isinstance(job, str) and re.fullmatch(r"[0-9a-f]{32}", job) else "unknown"

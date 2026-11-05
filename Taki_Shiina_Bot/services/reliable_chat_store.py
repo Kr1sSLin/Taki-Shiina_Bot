@@ -12,7 +12,7 @@ from services.contracts import ChatCommand, Domain, new_id
 from services.foundation_store import PermissionDenied, VersionConflict
 from services.memory_store import MemoryStore
 from services.daily_store import DailyEventMixin
-from services.proactive_store import ProactiveMixin, proactive_enabled
+from services.proactive_store import ProactiveMixin, greeting_enabled, proactive_enabled
 from services.privacy import scrub_locations
 from services.vision_limits import MAX_INLINE_IMAGE_BYTES
 from services.owner_fence import serialized_owner
@@ -679,7 +679,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             return {"status": row["status"], "job_status": job["status"], "deadline": row["deadline"], "result": body["result"], "failure_category": payload.get("failure_category", "generation")}
 
     def _check_reply_delivery(self, conn, row, body):
-        if body.get("proactive") and (body.get("proactive_silent") or not proactive_enabled() or not self._proactive_state(conn, row["owner"])["enabled"]):
+        if body.get("proactive") and (body.get("proactive_silent") or not (greeting_enabled() if body.get("greeting") else proactive_enabled()) or not self._proactive_state(conn, row["owner"])["enabled"]):
             raise PermissionDenied("proactive reminder was cancelled")
         if body.get("proactive"):
             result = body.get("result") or {}
