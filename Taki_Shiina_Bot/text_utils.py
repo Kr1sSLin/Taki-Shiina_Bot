@@ -37,7 +37,7 @@ _TIME_STAMP_TOKEN_RE = re.compile(
 
 
 def sanitize_taki_reply(text):
-    taki_fillers = ["哈？", "喂", "啧", "受不了你", "麻烦死了", "拿你没办法", "服了你了", "唉……", "笨蛋", ""]
+    taki_fillers = ["哈？", "喂", "啧", "受不了你", "麻烦死了", "拿你没办法", "服了你了", "唉", "笨蛋", ""]
 
     # 先过滤动作叙事，减少模型输出中不符合聊天体的描述。
     text = re.sub(r'\*[^*\n]+\*', '', text)

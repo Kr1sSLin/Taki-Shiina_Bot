@@ -278,6 +278,15 @@ class PrivacyLoggingBoundaryTests(unittest.TestCase):
                                 ("synthetic-private", "synthetic-private", "synthetic-private", -1, None, "synthetic-private", -1), None)
         self.assertNotIn("synthetic-private", PrivacyLogFilter().filter(bad).getMessage())
 
+    def test_checker_fault_logging_shows_only_fixed_reason_codes(self):
+        for reason, retry, expected in (("invalid_json", True, "invalid_json retry=1"),
+                                        ("private-value", "private-value", "unknown retry=0")):
+            record = logging.LogRecord("services.reply_check", logging.WARNING, "", 1,
+                                       "checker_fault reason=%s retry=%s", (reason, retry), None)
+            text = PrivacyLogFilter().filter(record).getMessage()
+            self.assertIn("checker_fault reason=" + expected, text)
+            self.assertNotIn("private-value", text)
+
     def test_payload_objects_are_never_stringified_and_handler_install_is_idempotent(self):
         class Unformattable:
             def __str__(self):

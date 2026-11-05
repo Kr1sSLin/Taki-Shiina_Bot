@@ -6,11 +6,16 @@ import re
 
 from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS, public_messages, checked_completion
 from services.foundation_store import VersionConflict, PermissionDenied
+from services.input_budget import recent_exchanges_allowance
 
 CHECKS = ("evidence", "subject", "negation", "time", "relationship", "major_events", "style")
 
 
 class ReplyRejected(ValueError):
+    pass
+
+
+class CheckerFault(ReplyRejected):
     pass
 
 
@@ -52,17 +57,24 @@ major_events（不得新创重大事件；只在给定官方来源版本范围�
 必须返回JSON对象：approved 布尔值，checks 为上述七项各自的布尔值，violations 为失败规则名数组，
 used_memory_ids 为回复真正使用的正式记忆fact_id数组（不包含仅检索到而未使用的项），
 claims 为所有事实断言数组，每项含 text（回复原句逐字片段）、source_ids（实际支持断言的来源ID数组）。
-寒暄、问句、建议和主观态度不列入 claims，不以空 source_ids 占位。approved=true 时每项 source_ids 必须非空。
-事实断言缺少依据必须拒绝，不得省略该断言或编造来源来通过。用户经历只能来自 current_input 或 formal_memories；官方与原创日常不得互相充当依据。
+寒暄、单纯索取未知信息的问句、建议、吐槽语气和主观态度（如“你倒是算得挺清楚”）不列入 claims，不以空 source_ids 占位。approved=true 时每项 source_ids 必须非空。
+复述或换个说法重复用户原话的内容，以及由用户几句原话直接推出的结论（如“好像旷了一节课”加“已经上课二十分钟了”推出“旷了”），属于有依据的断言，source_ids 填对应的用户来源 ID。当前时间、日期和时段以 source_id=character_time 作为依据：用户那边的时间按 character_time.user_local（北京时间），立希自己的作息按 character_time.local（东京时间）。立希关于她自己的身份、家人、喜好和习惯，只要人设〔固定资料〕中写明，以 source_id=persona 作为依据；人设没写的不能用 persona 充当来源。
+问句如果去掉问号后仍是关于用户的具体断言（原因、态度、能力、重复经历，例如“是背不下来还是老师讲得太飘”“又没去？”），必须把断言部分逐字列入 claims，并检查依据。“哪节？”“几点？”这类索取信息的问句不列入。
+“别说又……”等猜测或否定语气也不能无依据地暗示重复经历。课名本身不能支持对这次课堂内容、笔记工作量或补课难度的断言；普通建议不是事实断言。
+事实断言缺少依据必须拒绝，不得省略该断言或编造来源来通过。用户经历只能来自 current_input、recent_exchanges[].user 或 formal_memories；官方与原创日常不得互相充当依据。
+recent_exchanges 是最近几轮对话，按时间从早到晚排列；其中 user 是用户当时的原话，可以支持用户自述，source_id 以 prev: 开头；bot_reply 不能作为任何断言的来源。
 interaction_events 是本轮已接受的虚拟礼物，source_id 对应 current_input：简短收下、领情可由该来源支持；不代表现实送餐、见面或已共同吃饭。普通问句与口味偏好不构成已发生的共同经历。
 原创日常只能引用 character_daily 的 event 当前修订：检查 status、outcome、occurred_at、scheduled_at、character_date。
 计划不能说完成；未买不能说买了或挂包上了；旧进行状态只说明记录时在做，不能自动说此刻仍在做。
 涉及今天/昨天按 character_time 的东京日期。用户缺席不能引发冷落惩罚，积分不能改变固定关系。
 如果没有可支持的来源，不允许通过。"""
+        if context.get("recent_exchanges"):
+            rules += "\n当前输入回答前几轮问题时，可以结合问句确定所指，并由前几轮用户原话和当前输入共同支持用户事实。例如用户先说错过一节课、你问哪节、本轮答‘人文地理学’，两条用户原话共同支持‘错过了人文地理学课’；只填写实际用户来源 ID，不能把 bot_reply 当作事实来源。"
         try:
             response = await check_snapshot.invoke(lambda: checked_completion(self.client,
                 model=os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro"),
                 messages=public_messages([{"role": "system", "content": rules}, {"role": "user", "content": json.dumps({"context": context, "result": result}, ensure_ascii=False)}], "reply_check"),
+                input_allowance=recent_exchanges_allowance(context.get("recent_exchanges")),
                 temperature=0,
                 response_format={"type": "json_object"},
                 extra_body={"thinking": {"type": "disabled"}},
@@ -77,30 +89,30 @@ interaction_events 是本轮已接受的虚拟礼物，source_id 对应 current_
         try:
             verdict = json.loads(raw)
         except (ValueError, TypeError) as error:
-            raise ReplyRejected("checker returned invalid JSON") from error
+            raise CheckerFault("invalid_json") from error
         if not isinstance(verdict, dict) or type(verdict.get("approved")) is not bool:
-            raise ReplyRejected("checker returned an invalid verdict")
+            raise CheckerFault("invalid_verdict")
         if not isinstance(verdict.get("violations"), list):
-            raise ReplyRejected("checker omitted violations")
+            raise CheckerFault("missing_violations")
         if not verdict["approved"]:
             failed = [key for key in CHECKS if key in verdict["violations"] or (isinstance(verdict.get("checks"), dict) and verdict["checks"].get(key) is False)]
             return {"approved": False, "violations": failed or ["semantic_check"]}
         if not isinstance(verdict.get("checks"), dict) or any(verdict["checks"].get(key) is not True for key in CHECKS) or verdict["violations"]:
             raise ReplyRejected("checker did not approve every dimension")
         refs = {ref["fact_id"] for section in ("formal_memories", "official_lore", "character_daily") for ref in context[section]}
-        source_ids = refs | {source["source_id"] for source in context["current_input"]}
+        source_ids = refs | {"character_time", "persona"} | {source["source_id"] for source in context["current_input"]} | {source["source_id"] for exchange in context.get("recent_exchanges", []) for source in exchange["user"]}
         used, claims = verdict.get("used_memory_ids"), verdict.get("claims")
         if not isinstance(used, list) or any(not isinstance(ref, str) or ref not in refs for ref in used) or not isinstance(claims, list):
-            raise ReplyRejected("checker returned invalid evidence references")
+            raise CheckerFault("invalid_memory_ids")
         supported = set()
         for claim in claims:
             if not isinstance(claim, dict) or not isinstance(claim.get("text"), str) or not claim["text"] or claim["text"] not in text:
-                raise ReplyRejected("checker claim is not in the complete result")
+                raise CheckerFault("claim_not_in_reply")
             ids = claim.get("source_ids")
             if not isinstance(ids, list) or not ids or any(not isinstance(ref, str) or ref not in source_ids for ref in ids):
-                raise ReplyRejected("checker claim lacks permitted evidence")
+                raise CheckerFault("claim_without_source")
             supported.update(ids)
         if not set(used) <= supported:
-            raise ReplyRejected("memory usage lacks a checked claim")
+            raise CheckerFault("memory_without_claim")
         await check_snapshot()
         return {"approved": True, "used_memory_ids": list(dict.fromkeys(used)), "policy_version": PUBLIC_POLICY_VERSION, "prompt_versions": dict(PROMPT_VERSIONS), "digest": reply_digest(result)}

@@ -5,6 +5,9 @@ import logging
 import re
 import sqlite3
 
+CHECKER_FAULTS = frozenset(('invalid_json', 'invalid_verdict', 'missing_violations', 'invalid_memory_ids', 'claim_not_in_reply', 'claim_without_source', 'memory_without_claim'))
+REJECT_REASONS = frozenset(('evidence', 'subject', 'negation', 'time', 'relationship', 'major_events', 'style', 'narration', 'backend_stage', 'delay_excuse', 'semantic_check'))
+
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,79}\Z")
 
 
@@ -71,6 +74,19 @@ class PrivacyLogFilter(logging.Filter):
             attempt = attempt if type(attempt) is int and 0 <= attempt <= 10 else 0
             exception_type = name
             details = f" phase={phase.replace(' ', '_')} sqlite={code} kind={kind} job={job} attempt={attempt}"
+        elif category == "services.reply_check" and record.msg == "checker_fault reason=%s retry=%s" and isinstance(record.args, tuple) and len(record.args) == 2:
+            reason, retry = record.args
+            reason = reason if type(reason) is str and reason in CHECKER_FAULTS else "unknown"
+            details = f" checker_fault reason={reason} retry={int(retry is True)}"
+        elif category == "services.reply_check" and record.msg == "reply_rejected violations=%s rewrite=%s" and isinstance(record.args, tuple) and len(record.args) == 2:
+            names, rewrite = record.args
+            names = ",".join(name if name in REJECT_REASONS else "unknown" for name in names.split(",")[:11]) if type(names) is str and names else "none"
+            details = f" reply_rejected violations={names} rewrite={int(rewrite is True)}"
+        elif category == "services.reliable_chat_store" and record.msg == "recent_exchanges count=%s reason=%s" and isinstance(record.args, tuple) and len(record.args) == 2:
+            count, reason = record.args
+            count = count if type(count) is int and 0 <= count <= 5 else "unknown"
+            reason = reason if type(reason) is str and reason in {"ok", "none", "superseded", "revoked", "expired", "date_changed", "epoch_changed", "memory_invalid", "source_missing"} else "unknown"
+            details = f" recent_exchanges count={count} reason={reason}"
         elif category == "services.public_policy" and record.msg == "model_usage task=%s model=%s prompt=%s completion=%s cache_hit=%s job=%s attempt=%s" and isinstance(record.args, tuple) and len(record.args) == 7:
             task, model, prompt, completion, cache_hit, job, attempt = record.args
             task = task if isinstance(task, str) and task in {"chat", "chat_rewrite", "reply_check", "fact_extraction", "memory_relation_scan", "memory_adjudication", "memory_tagging", "daily_candidate", "daily_check", "proactive_chat", "proactive_check"} else "unknown"

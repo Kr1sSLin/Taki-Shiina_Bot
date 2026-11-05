@@ -440,12 +440,24 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
                     verdict["used_memory_ids"] = ["absent"]
                 else:
                     verdict["claims"] = [{"text": "not in reply", "source_ids": ["first"]}]
-                self.verdicts = [verdict]
+                checks = 1 if mutation == "dimension" else 2
+                self.verdicts = [verdict] * checks
+                self.calls.clear()
                 self.drafts = ["哪场？"]
                 job, snapshot = self.begin(self.command(mutation))
                 with self.assertRaises(ReplyRejected):
                     await self.generator(snapshot, self.store)
+                self.assertEqual(len(self.calls), 1 + checks)
+                self.assertEqual(self.store.history("owner"), [])
                 self.store.cancel("owner", snapshot["turn_id"])
+
+    async def test_one_malformed_verdict_is_rechecked_without_rewriting(self):
+        self.verdicts = [{}, self.verdict()]
+        job, snapshot, result = await self.generate()
+        self.assertEqual(len(self.calls), 3)
+        self.assertIn("task=reply_check\n", self.calls[1]["messages"][0]["content"])
+        self.assertEqual(self.calls[1], self.calls[2])
+        self.store.commit_reply(job, snapshot, result)
 
     async def test_post_check_mutation_cannot_commit(self):
         job, snapshot, result = await self.generate()

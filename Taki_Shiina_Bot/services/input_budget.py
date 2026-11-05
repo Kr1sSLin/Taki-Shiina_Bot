@@ -28,6 +28,14 @@ def json_bytes(value):
     return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
 
 
+def recent_exchanges_allowance(recent, instructions=""):
+    if not recent:
+        return 0
+    before = json.dumps({"current_input": []}, ensure_ascii=False)
+    after = json.dumps({"current_input": [], "recent_exchanges": recent}, ensure_ascii=False)
+    return json_bytes(after) - json_bytes(before) + json_bytes(instructions)
+
+
 def validate_text(text):
     try:
         size = len(text.encode("utf-8"))

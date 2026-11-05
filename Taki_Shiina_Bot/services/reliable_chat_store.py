@@ -4,6 +4,7 @@ import binascii
 from dataclasses import asdict
 import hashlib
 import json
+import logging
 import os
 
 from secure_storage import DataCorruptionError
@@ -18,6 +19,9 @@ from services.owner_fence import serialized_owner
 from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
 from services.reply_check import reply_digest, DraftBudgetExceeded
 from services.input_budget import validate_text, turn_fits
+
+RECENT_EXCHANGE_MAX_AGE = 30 * 60
+RECENT_EXCHANGE_TURNS = 5
 
 
 class HistoryCursorReset(ValueError):
@@ -222,8 +226,18 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
         with self._transaction() as conn:
             self._lease(conn, job)
             row, body = self._turn(conn, snapshot["turn_id"])
-            if row["generation"] == snapshot["generation"] or row["deadline"] <= self.clock() or row["status"] == "cancelled":
+            if row["deadline"] <= self.clock() or row["status"] == "cancelled":
                 return False
+            if row["generation"] == snapshot["generation"]:
+                if not snapshot.get("recent_exchanges"):
+                    return False
+                try:
+                    self._assert_recent_exchanges(conn, row, body, snapshot, self._permission_epoch(conn, row["owner"]))
+                except VersionConflict:
+                    # 近几轮失效后的草稿不可交付，重启后重新使用原有的两次预算。
+                    body["draft_count"] = 0
+                else:
+                    return False
             self._save_turn(conn, row, body, status="pending")
             conn.execute("UPDATE jobs SET status='pending',available=?,lease_token=NULL,lease_until=NULL WHERE id=?", (self.clock(), job["job_id"]))
             return True
@@ -371,6 +385,45 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 return event["seq"]
         return 0
 
+    def _previous_turn(self, conn, owner, turn_id, epoch, *, time_state=None):
+        row = conn.execute("SELECT * FROM chat_turns WHERE id=? AND owner=?", (turn_id, owner)).fetchone()
+        if row is None:
+            return None, [], "superseded"
+        previous = self.cipher.decrypt(Domain.DERIVED, owner, turn_id, row["body"])
+        if previous.get("proactive"):
+            return None, [], "superseded"
+        if row["status"] != "completed" or "revoked" in previous:
+            return None, [], "revoked"
+        if time_state is not None:
+            if self.clock() - (previous.get("result") or {}).get("timestamp", 0) / 1000 > RECENT_EXCHANGE_MAX_AGE:
+                return None, [], "expired"
+            if previous.get("time_state") != time_state:
+                return None, [], "date_changed"
+        if previous.get("permission_epoch") != epoch:
+            return None, [], "epoch_changed"
+        if "delivery_memory_refs" not in previous:
+            return None, [], "memory_invalid"
+        try:
+            self._validate_memories(conn, owner, previous["delivery_memory_refs"], strict_revision=False)
+        except (VersionConflict, PermissionDenied):
+            return None, [], "memory_invalid"
+        sources = []
+        for identity in previous.get("sources", []):
+            source = conn.execute("SELECT * FROM requests WHERE id=? AND owner=? AND turn_id=?", (identity, owner, turn_id)).fetchone()
+            if source is None:
+                return None, [], "source_missing"
+            sources.append(source)
+        if not sources:
+            return None, [], "source_missing"
+        return previous, sources, "ok"
+
+    def _assert_recent_exchanges(self, conn, row, body, snapshot, epoch):
+        turn_ids = body.get("recent_turn_ids", [])
+        if turn_ids != [exchange["turn_id"] for exchange in snapshot.get("recent_exchanges", [])]:
+            raise VersionConflict("recent exchanges changed")
+        if any(self._previous_turn(conn, row["owner"], turn_id, epoch)[2] != "ok" for turn_id in turn_ids):
+            raise VersionConflict("recent exchange is no longer eligible")
+
     def begin_turn(self, job):
         with self._transaction() as conn:
             self._require_ready(conn)
@@ -404,10 +457,30 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             body["permission_epoch"] = epoch
             body["lore_version"] = self._lore_head(conn, row["owner"])
             body["time_state"] = self._time_state()
+            # 从最新一轮往回取，遇到第一轮不合格即停止，保证带入的是连续的最近几轮。
+            recent, reason = [], "none"
+            for latest in conn.execute("SELECT turn_id, MAX(seq) AS last FROM chat_messages WHERE owner=? GROUP BY turn_id ORDER BY last DESC LIMIT ?",
+                                       (row["owner"], RECENT_EXCHANGE_TURNS + 1)).fetchall():
+                if len(recent) == RECENT_EXCHANGE_TURNS:
+                    reason = "ok"
+                    break
+                previous, previous_sources, reason = self._previous_turn(conn, row["owner"], latest["turn_id"], epoch, time_state=body["time_state"])
+                if previous is None:
+                    break
+                recent.insert(0, (latest["turn_id"], previous, previous_sources))
+                reason = "none"
+            body["recent_turn_ids"] = [turn_id for turn_id, _, _ in recent]
             body["memory_refs"] = []
             body.setdefault("phases", []).append({"phase": "batched", "at": self.clock(), "generation": row["generation"]})
             self._save_turn(conn, row, body, status="running")
-            return {"turn_id": row["id"], "generation": row["generation"], "deadline": deadline, "owner": body["owner"], "sources": sources, "permission_epoch": epoch, "lore_version": body["lore_version"], "time_state": body["time_state"], "legacy_allowed": False, "memory_refs": [], "memory_clarification": body.get("memory_clarification", False), "memory_extraction_incomplete": body.get("memory_extraction_incomplete", False)}
+            snapshot = {"turn_id": row["id"], "generation": row["generation"], "deadline": deadline, "owner": body["owner"], "sources": sources, "permission_epoch": epoch, "lore_version": body["lore_version"], "time_state": body["time_state"], "legacy_allowed": False, "memory_refs": [], "memory_clarification": body.get("memory_clarification", False), "memory_extraction_incomplete": body.get("memory_extraction_incomplete", False)}
+            if recent:
+                snapshot["recent_exchanges"] = []
+                for turn_id, previous, previous_sources in recent:
+                    prior_sources = [self.cipher.decrypt(Domain.SOURCE_MESSAGE, row["owner"], source["id"], source["body"]) for source in previous_sources]
+                    snapshot["recent_exchanges"].append({"turn_id": turn_id, "user": [{"source_id": "prev:" + source["client_message_id"], "text": source["text"]} for source in prior_sources], "bot_reply": previous["result"]["reply"]})
+        logging.getLogger(__name__).info("recent_exchanges count=%s reason=%s", len(recent), reason)
+        return snapshot
 
     def assert_snapshot(self, snapshot):
         with self._transaction(write=False) as conn:
@@ -422,6 +495,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 raise VersionConflict("official source version changed")
             if self._time_state() != snapshot.get("time_state"):
                 raise VersionConflict("generation date changed")
+            self._assert_recent_exchanges(conn, row, body, snapshot, epoch)
             self._validate_memories(conn, row["owner"], body.get("memory_refs", []))
 
     def prepare_memories(self, snapshot, query):
@@ -761,6 +835,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 raise VersionConflict("official source version changed before commit")
             if self._time_state() != snapshot.get("time_state"):
                 raise VersionConflict("reply date changed before commit")
+            self._assert_recent_exchanges(conn, row, body, snapshot, epoch)
             sources = []
             for identity in body["sources"]:
                 source_row = conn.execute("SELECT * FROM requests WHERE id=? AND owner=?", (identity, row["owner"])).fetchone()
