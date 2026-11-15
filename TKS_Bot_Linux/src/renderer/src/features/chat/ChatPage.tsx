@@ -79,7 +79,8 @@ export function ChatPage(): JSX.Element {
   const pushToast = useAppStore((s) => s.pushToast)
   const reportAttachmentError = useAttachmentErrorToast()
 
-  const [draftText, setDraftText] = useState('')
+  const draftText = useChatStore((s) => s.draftText)
+  const setDraftText = useChatStore((s) => s.setDraftText)
   const [searchOpen, setSearchOpen] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const [viewer, setViewer] = useState<{ attachments: ChatAttachment[]; index: number } | null>(null)

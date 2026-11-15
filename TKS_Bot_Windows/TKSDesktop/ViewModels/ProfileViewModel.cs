@@ -167,7 +167,7 @@ public sealed partial class ProfileViewModel : ObservableObject, IDisposable
         new[] { "", "DAILY_FIRST_CHAT", "STREAK_3_DAY", "ANNIVERSARY", "ITEM_SEND", "ITEM_REFUND", "ADMIN_ADJUST" }
             .Select(code => new LedgerReasonOption(code, code.Length == 0 ? I18n.T("points.filter.all")
                 : I18n.T("points.reason." + code, I18n.T("profile.interaction")))).ToArray();
-    [ObservableProperty] private string? _selectedReasonCode;
+    [ObservableProperty] private string? _selectedReasonCode = string.Empty;
     [ObservableProperty] private string _manualMakeupDate = string.Empty;
     [ObservableProperty] private bool _hasMoreMakeupHistory;
     [ObservableProperty] private string _loadStatusText = string.Empty;
@@ -283,6 +283,12 @@ public sealed partial class ProfileViewModel : ObservableObject, IDisposable
     /// <summary>可用补签卡数。</summary>
     [ObservableProperty]
     private int _availableMakeupCards;
+
+    private int? _maximumMakeupCards;
+    public string MakeupBalanceText => _maximumMakeupCards is { } maximum
+        ? $"{AvailableMakeupCards} / {maximum}" : AvailableMakeupCards.ToString(CultureInfo.CurrentCulture);
+
+    partial void OnAvailableMakeupCardsChanged(int value) => OnPropertyChanged(nameof(MakeupBalanceText));
 
     /// <summary>补签卡文案（<c>profile.makeupCards</c>）。</summary>
     [ObservableProperty]
@@ -687,7 +693,9 @@ public sealed partial class ProfileViewModel : ObservableObject, IDisposable
 
                 OnPropertyChanged(nameof(IsMakeupEmpty));
 
+                _maximumMakeupCards = summary.MaxAvailable;
                 AvailableMakeupCards = summary.Available;
+                OnPropertyChanged(nameof(MakeupBalanceText));
                 MakeupCardsText = I18n.T("profile.makeupCards", summary.Available);
                 MakeupRuleText = I18n.T("makeup.rule", summary.MonthlyGrant, summary.MaxAvailable);
             }).ConfigureAwait(true);

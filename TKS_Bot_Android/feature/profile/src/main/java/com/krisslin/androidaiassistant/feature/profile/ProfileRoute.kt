@@ -1,5 +1,8 @@
 package com.krisslin.androidaiassistant.feature.profile
 
+import com.krisslin.androidaiassistant.core.ui.PillButton
+import com.krisslin.androidaiassistant.core.ui.TakiDialogShape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,13 +14,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,15 +36,22 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.krisslin.androidaiassistant.core.ui.GlassSurface
 
 /**
  * 「我的陪伴」页（PRD FR-14 / FR-15 / FR-19）。
@@ -62,8 +75,10 @@ fun ProfileRoute(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
                 title = { Text("我的陪伴") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -131,120 +146,83 @@ private fun ProfileContent(
     onNavigateToMakeupCard: () -> Unit,
     onRetry: () -> Unit
 ) {
-    val error = state.error
-
+    var showLevels by remember { mutableStateOf(false) }
+    val currentIndex = state.levelTable.indexOfFirst { it.levelCode == state.levelCode }
+    val start = (currentIndex - 1).coerceIn(0, (state.levelTable.size - 3).coerceAtLeast(0))
+    val milestones = state.levelTable.drop(start).take(3)
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        if (error != null) {
-            item(key = "error") {
-                ErrorBanner(message = error, onRetry = onRetry)
+        state.error?.let { error -> item(key = "error") { ErrorBanner(error, onRetry) } }
+        item(key = "level_card") { LevelCard(state) }
+        item(key = "balances") {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                SummaryCard("积分余额", state.balance.toString(), onNavigateToHistory, Modifier.weight(1f))
+                SummaryCard("可用补签卡", "${state.availableMakeupCards} / ${state.makeupCardMax}", onNavigateToMakeupCard, Modifier.weight(1f))
             }
         }
-
-        item(key = "level_card") {
-            LevelCard(state = state)
-        }
-
-        item(key = "points") {
-            PointsRow(
-                balance = state.balance,
-                onNavigateToHistory = onNavigateToHistory
-            )
-        }
-
-        item(key = "makeup_card") {
-            MakeupCardRow(
-                available = state.availableMakeupCards,
-                max = state.makeupCardMax,
-                onNavigateToMakeupCard = onNavigateToMakeupCard
-            )
-        }
-
-        item(key = "level_table_title") {
-            Text(
-                text = "等级说明",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        if (state.levelTable.isEmpty()) {
-            item(key = "level_table_empty") {
-                Text(
-                    text = "暂无等级配置",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        item(key = "milestones") {
+            Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("成长里程碑", style = MaterialTheme.typography.titleSmall)
+                    if (milestones.isEmpty()) Text("暂无等级配置", style = MaterialTheme.typography.bodyMedium)
+                    milestones.forEach { item ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.levelName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = if (item.levelCode == state.levelCode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            Text("${item.thresholdDays} 天 · ${if (item.levelCode == state.levelCode) "当前等级" else if (item.reached) "已达成" else "待解锁"}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    TextButton(onClick = { showLevels = true }) { Text("等级说明") }
+                }
             }
-        } else {
-            // 不指定 key：等级表是静态小列表，用位置索引作 key 可避免服务端字段异常时
-            // 出现重复 key 直接崩溃（LazyColumn 对重复 key 会抛 IllegalArgumentException）
-            items(state.levelTable) { item ->
-                LevelThresholdRow(item = item)
+        }
+        item(key = "actions") {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = onNavigateToHistory, modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer, CircleShape)) { Text("积分流水") }
+                TextButton(onClick = onNavigateToMakeupCard, modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer, CircleShape)) { Text("使用补签卡") }
             }
+        }
+    }
+    if (showLevels) {
+        AlertDialog(onDismissRequest = { showLevels = false }, title = { Text("等级说明") },
+            shape = TakiDialogShape, containerColor = MaterialTheme.colorScheme.surface,
+            text = { Column { state.levelTable.forEach { LevelThresholdRow(it) } } },
+            confirmButton = {
+                Row(Modifier.fillMaxWidth()) { PillButton("关闭") { showLevels = false } }
+            })
+    }
+}
+
+@Composable
+private fun SummaryCard(title: String, value: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Card(modifier = modifier.clickable(onClick = onClick), shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
 
 @Composable
 private fun LevelCard(state: ProfileUiState) {
-    // PRD FR-15 / EDGE-7：NONE 默认态不设“断签回落”专属文案，与从未升级的新用户共用同一套展示
-    val title = if (state.levelCode == "NONE" || state.levelName.isBlank()) {
-        "还没有等级称号"
-    } else {
-        state.levelName
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Text(
-                text = "熊猫成长等级",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "连续陪伴 ${state.continuousDays} 天",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            LinearProgressIndicator(
-                progress = { levelProgress(state) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = if (state.nextLevelName == null) {
-                    "已是最高等级 传奇熊猫"
-                } else {
-                    "距 ${state.nextLevelName} 还差 ${state.daysToNextLevel ?: 0} 天"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    val title = if (state.levelCode == "NONE" || state.levelName.isBlank()) "还没有等级称号" else state.levelName
+    GlassSurface(RoundedCornerShape(24.dp), Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Text("熊猫成长等级", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Text(title, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(8.dp))
+            Text("已连续陪伴 ${state.continuousDays} 天", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(progress = { levelProgress(state) }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Text(if (state.nextLevelName == null) "已是最高等级 传奇熊猫" else "距离${state.nextLevelName}，还差 ${state.daysToNextLevel ?: 0} 天",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -263,109 +241,17 @@ private fun levelProgress(state: ProfileUiState): Float {
 }
 
 @Composable
-private fun PointsRow(
-    balance: Int,
-    onNavigateToHistory: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "积分余额",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = balance.toString(),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            TextButton(onClick = onNavigateToHistory) {
-                Text("查看流水")
-            }
-        }
-    }
-}
-
-@Composable
-private fun MakeupCardRow(
-    available: Int,
-    max: Int,
-    onNavigateToMakeupCard: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "补签卡",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "可用 $available/$max 张",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            TextButton(onClick = onNavigateToMakeupCard) {
-                Text("去补签")
-            }
-        }
-    }
-}
-
-@Composable
 private fun LevelThresholdRow(item: LevelThresholdUi) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.Filled.Check,
-            contentDescription = null,
-            tint = if (item.reached) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = item.levelName,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (item.reached) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = if (item.reached) "已达成 · 连续 ${item.thresholdDays} 天" else "连续 ${item.thresholdDays} 天",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // 设计稿等级表只有“名称 + 天数阈值”；已达成用强调色区分，不加文案
+        val color = if (item.reached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        Text(text = item.levelName, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = color, modifier = Modifier.width(180.dp))
+        Text(text = item.thresholdDays.toString(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = color)
     }
 }
 

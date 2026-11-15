@@ -31,7 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,22 +80,20 @@ private suspend fun queryRecentImages(context: Context, limit: Int = QUERY_LIMIT
         )
         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
         val result = mutableListOf<MediaItem>()
-        runCatching {
-            context.contentResolver.query(collection, projection, null, null, sortOrder)?.use { cursor ->
+        context.contentResolver.query(collection, projection, null, null, sortOrder)?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                 while (cursor.moveToNext() && result.size < limit) {
                     val id = cursor.getLong(idColumn)
                     result.add(MediaItem(ContentUris.withAppendedId(collection, id), id))
                 }
-            }
-        }
+            } ?: error("读取相册失败")
         result
     }
 
 /**
  * Telegram 风格应用内照片选择器：
  * - 玻璃拟态圆角面板从底部滑出，背景与文字随日/夜间模式联动（透出紫色壁纸）
- * - 三列照片网格 + 相机快捷入口
+ * - 三列照片网格
  * - 多选圆形序号指示器（最多 3 张）
  * - 底部确认按钮与聊天框发送按钮同款（紫色圆形 + 按压放大）
  */
@@ -105,13 +103,15 @@ fun MediaPickerSheet(
     isDarkMode: Boolean,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
-    onCameraClick: () -> Unit,
+    existingCount: Int = 0,
     onDismiss: () -> Unit,
     onConfirm: (List<Uri>) -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var images by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
     val selected = remember { mutableStateListOf<Uri>() }
 
     val sendInteraction = remember { MutableInteractionSource() }
@@ -121,49 +121,40 @@ fun MediaPickerSheet(
         label = "sendScale"
     )
 
-    LaunchedEffect(hasPermission) {
+    LaunchedEffect(hasPermission, retry) {
         if (hasPermission) {
-            images = queryRecentImages(context)
+            val result = runCatching { queryRecentImages(context) }
+            images = result.getOrDefault(emptyList())
+            loadFailed = result.isFailure
         }
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (isDarkMode) {
-            Color(0xFF14141F).copy(alpha = 0.94f)
-        } else {
-            Color.White.copy(alpha = 0.93f)
-        },
+        // 设计稿：与礼物浮层一致的悬浮圆角卡片（左右下留 20，圆角 24）
+        containerColor = Color.Transparent,
         scrimColor = Color.Black.copy(alpha = 0.35f),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 4.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isDarkMode) Color.White.copy(alpha = 0.2f)
-                        else Color.Black.copy(alpha = 0.15f)
-                    )
-            )
-        }
+        dragHandle = null
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp)
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp))
+                .padding(top = 12.dp, bottom = 8.dp)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 20.dp, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (selected.isNotEmpty()) {
-                    Text(
-                        text = "已选 ${selected.size}/$MAX_SELECTION",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFB04CFF)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text("图片预览", style = MaterialTheme.typography.titleLarge)
+                    if (existingCount + selected.size > 0) {
+                        Text("已选 ${existingCount + selected.size}/$MAX_SELECTION", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = onDismiss) {
@@ -182,6 +173,8 @@ fun MediaPickerSheet(
                         .padding(horizontal = 32.dp, vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Icon(Icons.Outlined.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = "需要相册权限才能选择照片",
                         style = MaterialTheme.typography.bodyMedium,
@@ -192,11 +185,17 @@ fun MediaPickerSheet(
                         onClick = onRequestPermission,
                         shape = RoundedCornerShape(24.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFB04CFF)
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary
                         )
                     ) {
                         Text("授权访问相册")
                     }
+                }
+            } else if (loadFailed) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("加载失败", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.TextButton(onClick = { retry++ }) { Text("重试") }
                 }
             } else if (images.isEmpty()) {
                 Column(
@@ -220,20 +219,17 @@ fun MediaPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    item(key = "camera_tile") {
-                        CameraTile(onClick = onCameraClick)
-                    }
                     items(images, key = { it.id }) { media ->
                         PhotoGridItem(
                             media = media,
                             order = selected.indexOf(media.uri) + 1,
                             isSelected = selected.contains(media.uri),
-                            canSelect = selected.size < MAX_SELECTION || selected.contains(media.uri),
+                            canSelect = existingCount + selected.size < MAX_SELECTION || selected.contains(media.uri),
                             isDarkMode = isDarkMode,
                             onToggle = {
                                 if (selected.contains(media.uri)) {
                                     selected.remove(media.uri)
-                                } else if (selected.size < MAX_SELECTION) {
+                                } else if (existingCount + selected.size < MAX_SELECTION) {
                                     selected.add(media.uri)
                                 }
                             }
@@ -242,7 +238,7 @@ fun MediaPickerSheet(
                 }
             }
 
-            Row(
+            if (selected.isNotEmpty()) Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -250,7 +246,7 @@ fun MediaPickerSheet(
             ) {
                 if (selected.isNotEmpty()) {
                     Text(
-                        text = "已选 ${selected.size} 张",
+                        text = "已选 ${existingCount + selected.size} 张",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -267,7 +263,7 @@ fun MediaPickerSheet(
                         }
                         .clip(CircleShape)
                         .background(
-                            if (selected.isNotEmpty()) Color(0xFFB04CFF)
+                            if (selected.isNotEmpty()) MaterialTheme.colorScheme.primary
                             else if (isDarkMode) Color(0xFF3A3A4A) else Color(0xFFD9D9D9)
                         )
                         .clickable(
@@ -288,42 +284,6 @@ fun MediaPickerSheet(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CameraTile(onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        Color(0xFFC86DFF),
-                        Color(0xFFB04CFF)
-                    )
-                )
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.CameraAlt,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(30.dp)
-            )
-            Text(
-                text = "相机",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White
-            )
         }
     }
 }
@@ -363,7 +323,7 @@ private fun PhotoGridItem(
                 .size(24.dp)
                 .clip(CircleShape)
                 .background(
-                    if (isSelected) Color(0xFFB04CFF)
+                    if (isSelected) MaterialTheme.colorScheme.primary
                     else if (isDarkMode) Color.Black.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.75f)
                 )
                 .border(

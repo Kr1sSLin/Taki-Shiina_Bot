@@ -61,8 +61,12 @@ public sealed class MemoryManagementService
                     continue;
                 var result = await _rest.SendAsync<JsonElement>(HttpMethod.Patch,
                     $"/memory/facts/{Uri.EscapeDataString(operation.FactId)}/permission",
-                    new { enabled = operation.Enabled, expectedRevision = operation.ExpectedRevision,
-                        operationId = operation.OperationId }, envelope: true, authenticated: true,
+                    new
+                    {
+                        enabled = operation.Enabled,
+                        expectedRevision = operation.ExpectedRevision,
+                        operationId = operation.OperationId
+                    }, envelope: true, authenticated: true,
                     allowRefresh: true, query: null, ProtocolConstants.RestTimeoutMs, ct).ConfigureAwait(false);
                 if (result.IsSuccess)
                     await _facts.MarkPermissionAsync(operation.OperationId, "applied", ct).ConfigureAwait(false);

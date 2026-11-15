@@ -117,7 +117,7 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(loading = false, message = "更新失败: ${e.message}") }
+                    _uiState.update { it.copy(loading = false, message = citySaveErrorMessage(e)) }
                 }
         }
     }

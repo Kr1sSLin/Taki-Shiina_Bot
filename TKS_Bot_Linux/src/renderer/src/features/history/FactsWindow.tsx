@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import type { MemoryDetail, QueuedMemoryPermission, UserFact } from '@shared/protocol'
-import { Button, EmptyState, Input } from '../../components/primitives'
+import { Button, EmptyState, Input, Modal } from '../../components/primitives'
 import { IconInfo, IconSearch } from '../../components/Icons'
 import { describeError, useTranslation } from '../../i18n'
 import { formatDateTime } from '../../lib/format'
@@ -190,7 +190,7 @@ export function FactsWindow(): JSX.Element {
 
       {loading ? (
         <p className="muted">{t('common.loading')}</p>
-      ) : filtered.length === 0 ? (
+      ) : error ? null : filtered.length === 0 ? (
         <EmptyState icon={<IconSearch size={28} />} title={t('history.facts.empty')} />
       ) : (
         <div className="list">
@@ -205,9 +205,9 @@ export function FactsWindow(): JSX.Element {
           ))}
         </div>
       )}
-      {selected ? (
-        <section className="section" aria-label={t('history.facts.detail')}>
-          <h3>{t('history.facts.detail')}</h3>
+      <Modal open={!!selected} title={t('history.facts.detail')} onClose={() => setSelectedId(null)}
+        footer={<Button onClick={() => setSelectedId(null)}>{t('common.close')}</Button>}>
+        {selected ? <div className="memory-detail">
           <p>{detail?.content ?? selected.fact}</p>
           <p className="row-hint">{t('history.facts.stageLabel')}: {stageLabel(detail?.stage ?? selected.stage ?? 'candidate')}</p>
           <p className="row-hint">{t('history.facts.truthLabel')}: {detail?.truthStatus ?? selected.truthStatus ?? 'pending'}</p>
@@ -232,8 +232,8 @@ export function FactsWindow(): JSX.Element {
                 onClick={() => void submitCorrection()}>{t('history.facts.correction.submit')}</Button>
             </div>
           ) : null}
-        </section>
-      ) : null}
+        </div> : null}
+      </Modal>
     </div>
   )
 }

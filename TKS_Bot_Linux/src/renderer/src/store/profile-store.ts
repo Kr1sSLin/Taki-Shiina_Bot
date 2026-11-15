@@ -35,6 +35,8 @@ export interface ProfileState {
   ledgerLoading: boolean
   makeupCard: MakeupCardSummary | null
   candidates: MakeupCandidatesData | null
+  makeupLoading: boolean
+  makeupError: boolean
   interaction: InteractionItemsData | null
   interactionLoading: boolean
   /** FR-INT-8：互动请求进行中（等待上限 ≥60s）。 */
@@ -70,6 +72,8 @@ export const useProfileStore = create<ProfileState>()((set, get) => ({
   ledgerLoading: false,
   makeupCard: null,
   candidates: null,
+  makeupLoading: false,
+  makeupError: false,
   interaction: null,
   interactionLoading: false,
   interactionPending: null,
@@ -110,6 +114,8 @@ export const useProfileStore = create<ProfileState>()((set, get) => ({
       levels: normalized.map((lv) => resolveLevel(lv.level_code, lv.level_name, normalized)),
       makeupCard,
       candidates,
+      makeupError: candidatesResult.status === 'rejected',
+      makeupLoading: false,
       cached,
       balance: overview?.balance ?? cached?.balance ?? get().balance
     })
@@ -188,12 +194,14 @@ export const useProfileStore = create<ProfileState>()((set, get) => ({
   },
 
   async refreshMakeup() {
+    set({ makeupLoading: true, makeupError: false })
     const [makeupCard, candidates] = await Promise.allSettled([
       window.tks.gamification.makeupCard(),
       window.tks.gamification.makeupCandidates(120)
     ])
     if (makeupCard.status === 'fulfilled') set({ makeupCard: makeupCard.value })
     if (candidates.status === 'fulfilled') set({ candidates: candidates.value })
+    set({ makeupLoading: false, makeupError: candidates.status === 'rejected' })
   },
 
   /** `points.changed` / `points.snapshot`：优先直接覆盖余额（FR-PT-6）。 */
@@ -231,6 +239,8 @@ export const useProfileStore = create<ProfileState>()((set, get) => ({
       ledgerTotal: 0,
       makeupCard: null,
       candidates: null,
+      makeupLoading: false,
+      makeupError: false,
       interaction: null,
       interactionPending: null,
       balance: 0

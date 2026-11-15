@@ -65,20 +65,27 @@ def serialized_owner(kind="owner"):
     return decorate
 
 
-async def start_guarded_call(store, owner, validate, factory):
+async def start_guarded_call(store, owner, validate, factory, *, retry_seconds=0):
     """Order call initiation with input/permission writes, then release the lock.
 
     An in-flight provider request can finish after revocation; its output still
     needs another check before any subsequent request or business commit.
     """
-    task = None
-    try:
-        async with async_owner_fence(store, owner):
-            await validate()
-            task = asyncio.create_task(factory())
-            await asyncio.sleep(0)
-        return await task
-    finally:
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+    deadline = asyncio.get_running_loop().time() + max(0, retry_seconds)
+    while True:
+        task = None
+        try:
+            async with async_owner_fence(store, owner):
+                await validate()
+                task = asyncio.create_task(factory())
+                await asyncio.sleep(0)
+            return await task
+        except StorageBusy:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if task is not None or remaining <= 0:
+                raise
+        finally:
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(min(0.1, remaining))

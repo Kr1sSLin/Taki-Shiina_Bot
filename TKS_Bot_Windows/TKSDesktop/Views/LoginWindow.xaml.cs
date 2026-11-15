@@ -18,6 +18,8 @@ public partial class LoginWindow : Window
     private readonly IServiceProvider _provider;
     private readonly LoginViewModel _viewModel;
     private readonly double _uiScaleFactor;
+    private readonly IWindowChrome _windowChrome;
+    private readonly Core.Services.ISettingsService _settings;
     private bool _handedOff;
 
     /// <summary>构造（由 <c>WindowFactory</c> 调用）。</summary>
@@ -28,11 +30,16 @@ public partial class LoginWindow : Window
         InitializeComponent();
         _provider = provider;
         _viewModel = provider.GetRequiredService<LoginViewModel>();
+        _windowChrome = provider.GetRequiredService<IWindowChrome>();
+        _settings = provider.GetRequiredService<Core.Services.ISettingsService>();
+        _windowChrome.SystemThemeChanged += OnThemeChanged;
+        _settings.SettingsChanged += OnThemeChanged;
         _uiScaleFactor = UiScale.Normalize(provider.GetRequiredService<CliOptions>().ForceDeviceScaleFactor);
         UiScale.Apply(RootGrid, _uiScaleFactor);
-        Width = UiScale.ToWindow(420d, _uiScaleFactor);
-        Height = UiScale.ToWindow(420d, _uiScaleFactor);
+        Width = UiScale.ToWindow(1000d, _uiScaleFactor);
+        Height = UiScale.ToWindow(744d, _uiScaleFactor);
         DataContext = _viewModel;
+        ThemeApplier.Apply(Application.Current.Resources, _settings.IsDarkThemeEffective);
 
         _viewModel.LoginSucceeded += OnLoginSucceeded;
         _viewModel.CloseRequested += OnCloseRequested;
@@ -90,9 +97,14 @@ public partial class LoginWindow : Window
 
     private void OnCloseRequested(object? sender, EventArgs e) => CloseWindow();
 
+    private void OnThemeChanged(object? sender, EventArgs e)
+        => Dispatcher.BeginInvoke(() => ThemeApplier.Apply(Application.Current.Resources, _settings.IsDarkThemeEffective));
+
     /// <inheritdoc />
     protected override void OnClosed(EventArgs e)
     {
+        _windowChrome.SystemThemeChanged -= OnThemeChanged;
+        _settings.SettingsChanged -= OnThemeChanged;
         _viewModel.LoginSucceeded -= OnLoginSucceeded;
         _viewModel.CloseRequested -= OnCloseRequested;
         base.OnClosed(e);

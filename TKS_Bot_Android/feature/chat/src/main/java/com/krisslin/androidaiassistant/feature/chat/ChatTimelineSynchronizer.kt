@@ -11,7 +11,9 @@ import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 import com.krisslin.androidaiassistant.core.database.entity.UserFactEntity
 import com.krisslin.androidaiassistant.core.database.repository.ChatRepository
+import com.krisslin.androidaiassistant.core.database.repository.ContentType
 import com.krisslin.androidaiassistant.core.database.repository.MessageRole
+import com.krisslin.androidaiassistant.core.database.repository.MessageStatus
 import com.krisslin.androidaiassistant.core.database.repository.ModelProvider
 import com.krisslin.androidaiassistant.core.database.repository.SyncOutcome
 import com.krisslin.androidaiassistant.core.database.repository.UserFactRepository
@@ -74,7 +76,8 @@ internal class ChatTimelineSynchronizer(
                         if (item.historySource == "legacy" && chatRepository.historyState(sqlKey) != null) continue
                         val role = if (item.role == "user") MessageRole.USER else MessageRole.BOT
                         when (chatRepository.saveExternalMessage(item.messageId, sessionId, role, item.content, item.timestamp,
-                            HistoryImageRestorePolicy.contentType(item.content, item.imageCount),
+                            item.contentType?.takeIf { it == ContentType.INTERACTION }
+                                ?: HistoryImageRestorePolicy.contentType(item.content, item.imageCount),
                             if (item.imageCount > 0) ModelProvider.GEMINI else ModelProvider.DEEPSEEK,
                             authoritative = item.historySource == "sql")) {
                             SyncOutcome.INSERTED -> inserted++
@@ -87,21 +90,37 @@ internal class ChatTimelineSynchronizer(
                             item.requestId ?: item.messageId, item.messageId, item.imageCount, download = false)
                     }
                     for (element in data.getAsJsonArray("operations") ?: JsonArray()) {
-                        val operation = element.asJsonObject
-                        if (operation.get("status")?.asString != "failed") continue
+                        val operation = element.asObjectOrNull() ?: continue
+                        if (operation.stringOrNull("status") != "failed") continue
+                        val handled = mutableSetOf<String>()
+                        val refund = operation.stringOrNull("refundStatus")
+                        val category = operation.stringOrNull("failureCategory")
                         for (source in TimelineHistoryNormalizer.normalize(operation.getAsJsonArray("sources") ?: JsonArray())) {
-                            if (chatRepository.getMessage(source.messageId) == null) {
+                            val requestId = source.requestId ?: source.messageId
+                            val gift = source.contentType == ContentType.INTERACTION
+                            val messageId = if (gift) "interaction_user_$requestId" else source.messageId
+                            if (chatRepository.getMessage(messageId) == null) {
                                 if (limited && !force && source.sourceTimestamp <= historyCursorMs) continue
-                                chatRepository.saveExternalMessage(source.messageId, sessionId, MessageRole.USER, source.content, source.timestamp,
-                                    HistoryImageRestorePolicy.contentType(source.content, source.imageCount), ModelProvider.DEEPSEEK)
+                                chatRepository.saveExternalMessage(messageId, sessionId, MessageRole.USER, source.content, source.timestamp,
+                                    if (gift) ContentType.INTERACTION else HistoryImageRestorePolicy.contentType(source.content, source.imageCount),
+                                    ModelProvider.DEEPSEEK)
                             }
-                            chatRepository.markMessageError(source.messageId, "RESEND_NEW_REQUEST")
-                            chatRepository.putHistoryState("$scope:seen:${source.messageId}", "1")
-                            if (source.imageCount > 0) imageAttachmentManager.restoreHistoryImages(source.requestId ?: source.messageId,
-                                source.messageId, source.imageCount, download = false)
+                            if (gift && refund == "pending") {
+                                chatRepository.setUserRequestStatus(messageId, MessageStatus.REFUND_PENDING)
+                            } else {
+                                val code = ChatErrorPolicy.failureErrorCode(gift, category, refund)
+                                chatRepository.markMessageError(messageId, if (gift || code.startsWith("VISION_")) code else
+                                    chatRecoveryCode(operation.stringOrNull("recoveryAction") ?: "resend_new_request", code))
+                            }
+                            handled += requestId
+                            chatRepository.deleteMessage("pending_$requestId")
+                            chatRepository.putHistoryState("$scope:seen:$messageId", "1")
+                            if (source.imageCount > 0) imageAttachmentManager.restoreHistoryImages(requestId,
+                                messageId, source.imageCount, download = false)
                         }
                         for (identity in operation.getAsJsonArray("requestIds") ?: JsonArray()) {
                             val requestId = identity.asString
+                            if (requestId in handled) continue
                             chatRepository.markMessageError(requestId, "RESEND_NEW_REQUEST")
                             chatRepository.deleteMessage("pending_$requestId")
                         }

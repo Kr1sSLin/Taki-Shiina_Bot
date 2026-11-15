@@ -31,7 +31,7 @@ function notificationErrorText(code: string): string {
   return numeric === null ? describeError({ appErrorCode: value }) : describeError({ code: numeric })
 }
 
-export function HistoryPage(): JSX.Element {
+export function HistoryPage({ notificationsOnly = false }: { notificationsOnly?: boolean }): JSX.Element {
   const { t } = useTranslation()
 
   const unread = useAppStore((s) => s.unreadNotifications)
@@ -93,8 +93,8 @@ export function HistoryPage(): JSX.Element {
   return (
     <div className="page">
       <header className="page-head">
-        <h1 className="page-title">{t('history.title')}</h1>
-        <div className="tab-bar" role="tablist" aria-label={t('history.title')}>
+        <h1 className="page-title">{t(notificationsOnly ? 'nav.notifications' : 'history.title')}</h1>
+        {!notificationsOnly ? <div className="tab-bar" role="tablist" aria-label={t('history.title')}>
           <button
             type="button"
             role="tab"
@@ -113,11 +113,11 @@ export function HistoryPage(): JSX.Element {
           >
             {t('history.tab.facts')}
           </button>
-        </div>
+        </div> : null}
       </header>
 
       <div className="page-body">
-        {tab === 'notifications' ? (
+        {notificationsOnly || tab === 'notifications' ? (
           /* ------------------------- FR-HIS-1 Bot 通知 ------------------------- */
           <div className="section">
             <div className="row">
@@ -144,6 +144,8 @@ export function HistoryPage(): JSX.Element {
 
             {loading ? (
               <p className="muted">{t('common.loading')}</p>
+            ) : error ? (
+              <Button onClick={() => void load()}>{t('common.retry')}</Button>
             ) : notifications.length === 0 ? (
               <EmptyState icon={<IconBell size={28} />} title={t('history.notifications.empty')} />
             ) : (

@@ -180,6 +180,7 @@ public partial class MainWindow : Window
         }
 
         ActivateAndFocus();
+        ShowChat();
         _ = LocateMessageAsync(messageId);
     }
 
@@ -217,7 +218,7 @@ public partial class MainWindow : Window
         _viewModel.HideToTrayRequested += (_, _) => HideToTray();
         _viewModel.ExitRequested += (_, _) => RequestExit();
         _viewModel.ThemeRevealRequested += OnThemeRevealRequested;
-        _viewModel.FocusInputRequested += (_, _) => ChatPane.FocusInput();
+        _viewModel.FocusInputRequested += (_, _) => { ShowChat(); ChatPane.FocusInput(); };
         _viewModel.SearchRequested += OnSearchRequested;
 
         ChatPane.ImageOpenRequested += OnImageOpenRequested;
@@ -419,7 +420,11 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    private void OnActivated(object? sender, EventArgs e) => _ = _viewModel.OnActivatedAsync();
+    private void OnActivated(object? sender, EventArgs e)
+    {
+        if (ChatSurface.Visibility == Visibility.Visible) _ = _viewModel.OnActivatedAsync();
+        else _viewModel.OnDeactivated();
+    }
 
     private void OnDeactivated(object? sender, EventArgs e) => _viewModel.OnDeactivated();
 
@@ -481,6 +486,7 @@ public partial class MainWindow : Window
         {
             case Key.Escape:
                 e.Handled = true;
+                if (PageHost.Content is HistoryView history && history.CloseDetail()) return;
                 if (_viewModel.Chat.IsSearchOpen)
                 {
                     _viewModel.Chat.CloseSearchCommand.Execute(null);
@@ -536,6 +542,12 @@ public partial class MainWindow : Window
             case MainPanel.History:
                 ShowEmbedded(() => new HistoryView { DataContext = _provider.GetRequiredService<HistoryViewModel>() },
                     "history.title",
+                    initialize: view => ((HistoryViewModel)view.DataContext).LoadAsync());
+                return;
+
+            case MainPanel.Notifications:
+                ShowEmbedded(() => new HistoryView { DataContext = _provider.GetRequiredService<HistoryViewModel>(), NotificationsOnly = true },
+                    "notification.center",
                     initialize: view => ((HistoryViewModel)view.DataContext).LoadAsync());
                 return;
 
@@ -598,9 +610,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        _pointsLedgerWindow = CreateChildWindow(
-            new ProfileView { DataContext = viewModel },
-            I18n.T("profile.pointsHistory"));
+        var view = new ProfileView { DataContext = viewModel };
+        view.ShowLedger();
+        _pointsLedgerWindow = CreateChildWindow(view, I18n.T("profile.pointsHistory"));
 
         _pointsLedgerWindow.Closed += (_, _) => _pointsLedgerWindow = null;
         _pointsLedgerWindow.Show();
@@ -617,9 +629,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        _memoryArchiveWindow = CreateChildWindow(
-            new HistoryView { DataContext = viewModel },
-            I18n.T("history.facts"));
+        var view = new HistoryView { DataContext = viewModel };
+        view.ShowArchive();
+        _memoryArchiveWindow = CreateChildWindow(view, I18n.T("history.facts"));
 
         _memoryArchiveWindow.Closed += (_, _) => _memoryArchiveWindow = null;
         _memoryArchiveWindow.Show();
@@ -655,44 +667,51 @@ public partial class MainWindow : Window
 
     private static void ApplyChildTheme(Window child)
     {
-        child.SetResourceReference(BackgroundProperty, "Tks.Brush.Background");
+        child.SetResourceReference(BackgroundProperty, "Tks.Brush.PageBackground");
         child.SetResourceReference(ForegroundProperty, "Tks.Brush.TextPrimary");
         VisualPreferences.SetUseOpaqueFallback(child, true);
     }
 
-    /// <summary>把 <paramref name="factory"/> 产出的内容放到主窗口内的浮层（同一窗口内可达 —— FR-W-HIS-*）。</summary>
     private void ShowEmbedded(Func<FrameworkElement> factory, string titleKey, Func<FrameworkElement, Task>? initialize)
     {
         var panel = factory();
-        UiScale.Apply(panel, _uiScaleFactor);
+        if (PageHost.Content is HistoryView history) history.CloseDetail();
+        PageHost.Content = panel;
+        PageHost.Visibility = Visibility.Visible;
+        ChatSurface.Visibility = Visibility.Collapsed;
+        _viewModel.OnDeactivated();
+        InteractionOverlay.Visibility = Visibility.Collapsed;
+        if (titleKey == "profile.title") ProfileNav.IsChecked = true;
+        else if (titleKey == "history.title") HistoryNav.IsChecked = true;
+        else if (titleKey is "notification.center" or "reminder.title") NotificationsNav.IsChecked = true;
+        else if (titleKey == "settings.title") SettingsNav.IsChecked = true;
+        if (initialize is not null) _ = initialize(panel);
+    }
 
-        var host = new Window
-        {
-            Title = I18n.T(titleKey),
-            Owner = this,
-            Width = UiScale.ToWindow(720, _uiScaleFactor),
-            Height = UiScale.ToWindow(620, _uiScaleFactor),
-            MinWidth = UiScale.ToWindow(MainViewModel.MinWindowWidth, _uiScaleFactor),
-            MinHeight = UiScale.ToWindow(420, _uiScaleFactor),
-            Content = panel,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = (Brush)FindResource("Tks.Brush.Background"),
-            Foreground = (Brush)FindResource("Tks.Brush.TextPrimary"),
-            FontFamily = (FontFamily)FindResource("Tks.FontFamily"),
-            FontSize = (double)FindResource("Tks.Font.Body"),
-        };
+    internal void ShowChat()
+    {
+        if (PageHost.Content is HistoryView history) history.CloseDetail();
+        PageHost.Visibility = Visibility.Collapsed;
+        PageHost.Content = null;
+        ChatSurface.Visibility = Visibility.Visible;
+        ChatNav.IsChecked = true;
+        if (IsActive) _ = _viewModel.OnActivatedAsync();
+    }
 
-        ApplyChildTheme(host);
-        host.Show();
+    private void ChatNav_Click(object sender, RoutedEventArgs e) => ShowChat();
 
-        if (initialize is not null)
-        {
-            _ = initialize(panel);
-        }
+    internal void ShowNotifications() => OnPanelRequested(this, MainPanel.Notifications);
+
+    private void NotificationsNav_Click(object sender, RoutedEventArgs e) => ShowNotifications();
+
+    private void QuickActions_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { ContextMenu: { } menu }) menu.IsOpen = true;
     }
 
     private void OnSearchRequested(object? sender, EventArgs e)
     {
+        ShowChat();
         ChatPane.OpenSearch();
     }
 

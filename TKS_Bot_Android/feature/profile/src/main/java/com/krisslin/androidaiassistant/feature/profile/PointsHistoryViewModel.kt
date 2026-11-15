@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 
 private const val PAGE_SIZE = 20
@@ -44,9 +46,7 @@ class PointsHistoryViewModel @Inject constructor(
     private val _state = MutableStateFlow(PointsHistoryUiState())
     val state: StateFlow<PointsHistoryUiState> = _state.asStateFlow()
 
-    init {
-        refresh()
-    }
+    private var loadJob: Job? = null
 
     /** 回到第一页重新加载（也用于错误重试）。 */
     fun refresh() {
@@ -61,15 +61,10 @@ class PointsHistoryViewModel @Inject constructor(
     }
 
     private fun load(page: Int) {
-        viewModelScope.launch {
-            val isFirstPage = page <= 1
-            _state.update {
-                it.copy(
-                    loading = isFirstPage,
-                    loadingMore = !isFirstPage,
-                    error = null
-                )
-            }
+        loadJob?.cancel()
+        val isFirstPage = page <= 1
+        _state.update { it.copy(loading = isFirstPage, loadingMore = !isFirstPage, error = null) }
+        loadJob = viewModelScope.launch {
             runCatching { api.pointsHistory(page = page, pageSize = PAGE_SIZE) }
                 .onSuccess { envelope ->
                     val data = envelope.data
@@ -104,6 +99,7 @@ class PointsHistoryViewModel @Inject constructor(
                     }
                 }
                 .onFailure { e ->
+                    if (e is CancellationException) throw e
                     _state.update {
                         it.copy(
                             loading = false,

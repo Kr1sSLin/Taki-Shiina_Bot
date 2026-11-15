@@ -30,8 +30,9 @@ import { useAppStore } from '../../store/app-store'
 import { useChatStore } from '../../store/chat-store'
 import { useProfileStore } from '../../store/profile-store'
 import { describeError, useTranslation } from '../../i18n'
-import { IconButton } from '../../components/primitives'
-import { IconClose, IconGift, IconPlus } from '../../components/Icons'
+import { Button } from '../../components/primitives'
+import { IconGift } from '../../components/Icons'
+import { giftIcons } from '../../lib/gift-icons'
 
 
 export interface InteractionMenuProps {
@@ -236,6 +237,7 @@ export function InteractionMenu({ composerText, onSent }: InteractionMenuProps):
 
   /** FR-INT-9 / EDGE-L23：`iconUrl` → emoji → 内置占位图（图片加载失败也回退）。 */
   const iconNode = (item: InteractionItem): JSX.Element => {
+    if (giftIcons[item.id]) return <img src={giftIcons[item.id]} alt="" draggable={false} />
     if (item.iconUrl && !brokenIcons[item.id]) {
       return (
         <img
@@ -270,18 +272,14 @@ export function InteractionMenu({ composerText, onSent }: InteractionMenuProps):
         disabled={menuDisabled || waiting}
         onClick={() => setOpen((value) => !value)}
       >
-        <IconPlus size={22} />
+        <IconGift size={22} />
       </button>
 
       {open ? (
-        <div className="interaction-sheet glass" role="dialog" aria-label={t('interaction.title')}>
-          <div className="interaction-head">
-            <span className="band-title">{t('interaction.title')}</span>
-            <span>{t('interaction.balance', { n: balance })}</span>
-            <IconButton label={t('interaction.close')} onClick={() => setOpen(false)}>
-              <IconClose size={16} />
-            </IconButton>
-          </div>
+        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setOpen(false)}>
+        <div className="interaction-sheet" role="dialog" aria-modal="true" aria-label={t('interaction.title')}>
+          <h2 className="interaction-title">{t('interaction.title')}</h2>
+          <span className="muted">{t('interaction.balance', { n: balance })}</span>
 
           {menuDisabled ? (
             <p className="muted" role="alert">
@@ -322,8 +320,11 @@ export function InteractionMenu({ composerText, onSent }: InteractionMenuProps):
                   >
                     {/* 图标三级回退见 iconNode；图标本身对读屏静默（按钮已有 aria-label） */}
                     <span className="interaction-icon">{iconNode(item)}</span>
-                    <span className="interaction-name">{item.name}</span>
-                    <span className="interaction-cost">{t('interaction.cost', { n: item.costPoints })}</span>
+                    <span className="interaction-text">
+                      <span className="interaction-name">{item.name}</span>
+                      <span className="interaction-cost">{t('interaction.cost', { n: item.costPoints })}</span>
+                    </span>
+                    <span className="interaction-send">{t('interaction.send')}</span>
                     {unaffordable ? (
                       <span className="interaction-need">{t('interaction.needMore', { n: shortfall })}</span>
                     ) : null}
@@ -332,6 +333,8 @@ export function InteractionMenu({ composerText, onSent }: InteractionMenuProps):
               })}
             </div>
           )}
+          <Button className="interaction-close" onClick={() => setOpen(false)}>{t('common.close')}</Button>
+        </div>
         </div>
       ) : null}
     </div>

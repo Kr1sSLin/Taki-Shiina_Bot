@@ -21,6 +21,7 @@ import { describeError, useTranslation } from '../../i18n'
 import { Modal, Button, Spinner } from '../../components/primitives'
 import { IconCheck, IconClock, IconCopy, IconRefresh, IconTrash, IconWarning } from '../../components/Icons'
 import { formatDateTime, formatTime } from '../../lib/format'
+import { giftIconsByEmoji } from '../../lib/gift-icons'
 import { attachmentSrc } from './ImageViewer'
 
 /** FR-SYNC-9：仅用于喂给模型的历史前缀，理论上不入库，渲染时兜底剥离。 */
@@ -202,7 +203,7 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
       >
         {hasGift ? (
           <span className="gift-tag" role="note">
-            <span aria-hidden="true">{message.interactionItemIcon || '🎁'}</span>
+            {message.interactionItemIcon && giftIconsByEmoji[message.interactionItemIcon] ? <img src={giftIconsByEmoji[message.interactionItemIcon]} alt="" /> : <span aria-hidden="true">{message.interactionItemIcon || '🎁'}</span>}
             {giftFailed ? t('chat.gift.failed') : giftName}
           </span>
         ) : null}
@@ -250,7 +251,7 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
       */}
       {menu ? (
         <div
-          className="context-menu glass"
+          className="context-menu"
           role="menu"
           aria-label={t('chat.menu.aria')}
           style={{ left: menu.x, top: menu.y }}

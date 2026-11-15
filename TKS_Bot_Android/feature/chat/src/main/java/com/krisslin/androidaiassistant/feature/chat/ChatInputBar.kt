@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material3.Icon
@@ -44,14 +44,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val PillShape = RoundedCornerShape(30.dp)
+private val PillShape = RoundedCornerShape(28.dp)
 
-private val PurpleColor = androidx.compose.ui.graphics.Color(0xFFB04CFF)
+private val PurpleColor = androidx.compose.ui.graphics.Color(0xFF7C5CB0)
 private val PlaceholderColor = androidx.compose.ui.graphics.Color(0xFF999999)
 private val IconTintColor = androidx.compose.ui.graphics.Color(0xFF666666)
-private val IconSurfaceColor = androidx.compose.ui.graphics.Color(0xFFF2F3F5)
 private val InputTextColor = androidx.compose.ui.graphics.Color(0xFF1C1B18)
-private val DisabledSendColor = androidx.compose.ui.graphics.Color(0xFFD9D9D9)
 
 /**
  * Telegram 风格底部悬浮胶囊输入框（Liquid Glass）：
@@ -79,12 +77,12 @@ fun ChatInputBar(
     var focused by remember { mutableStateOf(false) }
 
     val isDark = bgDark
+    val sendColor = if (isDark) androidx.compose.ui.graphics.Color(0xFFA0A0E0) else PurpleColor
     val outerBorderColor = if (focused) PurpleColor else if (isDark) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.15f) else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.40f)
     val innerBorderColor = if (isDark) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f) else androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.08f)
     val inputTextColor = if (isDark) androidx.compose.ui.graphics.Color(0xFFE6E6F0) else InputTextColor
     val placeholderColor = if (isDark) androidx.compose.ui.graphics.Color(0xFF7A7A8C) else PlaceholderColor
     val iconTintColor = if (isDark) androidx.compose.ui.graphics.Color(0xFFA8A8C0) else IconTintColor
-    val iconSurfaceColor = if (isDark) androidx.compose.ui.graphics.Color(0xFF2A2A3A) else IconSurfaceColor
 
     val sendInteraction = remember { MutableInteractionSource() }
     val sendPressed by sendInteraction.collectIsPressedAsState()
@@ -95,7 +93,7 @@ fun ChatInputBar(
 
     Box(
         modifier = modifier
-            .height(60.dp)
+            .height(56.dp)
             .graphicsLayer {
                 shadowElevation = 10.dp.toPx()
                 shape = PillShape
@@ -142,7 +140,7 @@ fun ChatInputBar(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(iconSurfaceColor)
+                    .background(androidx.compose.ui.graphics.Color.Transparent)
                     .clickable(enabled = enabled, onClick = onEmojiClick),
                 contentAlignment = Alignment.Center
             ) {
@@ -161,7 +159,8 @@ fun ChatInputBar(
                 modifier = Modifier
                     .weight(1f)
                     .onFocusChanged { focused = it.isFocused },
-                singleLine = true,
+                singleLine = false,
+                maxLines = 3,
                 enabled = enabled,
                 textStyle = TextStyle(
                     color = inputTextColor,
@@ -169,7 +168,7 @@ fun ChatInputBar(
                 ),
                 placeholder = {
                     Text(
-                        text = "输入消息",
+                        text = "输入消息…",
                         color = placeholderColor,
                         fontSize = 16.sp
                     )
@@ -194,7 +193,7 @@ fun ChatInputBar(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(iconSurfaceColor)
+                    .background(androidx.compose.ui.graphics.Color.Transparent)
                     .clickable(enabled = canAttach, onClick = onAttachClick),
                 contentAlignment = Alignment.Center
             ) {
@@ -216,8 +215,8 @@ fun ChatInputBar(
                     }
                     .clip(CircleShape)
                     .background(
-                        if (canSend) PurpleColor
-                        else if (isDark) androidx.compose.ui.graphics.Color(0xFF3A3A4A) else DisabledSendColor
+                        // 设计稿：日间 #7C5CB0 / 夜间 #A0A0E0；不可发送时同色减淡
+                        sendColor.copy(alpha = if (canSend) 1f else 0.45f)
                     )
                     .clickable(
                         interactionSource = sendInteraction,
@@ -228,9 +227,9 @@ fun ChatInputBar(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    imageVector = Icons.AutoMirrored.Outlined.Send,
                     contentDescription = "发送",
-                    tint = androidx.compose.ui.graphics.Color.White,
+                    tint = if (isDark) androidx.compose.ui.graphics.Color(0xFF1A1A3A) else androidx.compose.ui.graphics.Color.White,
                     modifier = Modifier
                         .size(20.dp)
                         .rotate(-45f)

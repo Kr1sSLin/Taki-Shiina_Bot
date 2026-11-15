@@ -1,5 +1,6 @@
 package com.krisslin.androidaiassistant.core.network.ws
 
+import com.google.gson.Gson
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Job
 import okhttp3.OkHttpClient
@@ -12,6 +13,19 @@ import org.junit.Test
 import java.util.concurrent.atomic.AtomicReference
 
 class OkHttpBotWebSocketClientTest {
+    @Test fun parsesUnsolicitedReplyWithoutRequestId() {
+        val parser = IncomingMessageParser(Gson())
+        for (kind in listOf("proactive", "greeting")) {
+            val frame = parser.parse(
+                """{"type":"chat.reply.stream","payload":{"done":true,"delta":"","messageId":"p1","messageKind":"$kind","requestIds":[],"finalContent":"早。"}}"""
+            ) as IncomingMessage.ReplyStream
+            assertNull(frame.requestId)
+            assertTrue(frame.payload.requestIds.orEmpty().isEmpty())
+            assertEquals("p1", frame.payload.messageId)
+            assertEquals(kind, frame.payload.messageKind)
+        }
+    }
+
     private class Socket : WebSocket {
         val frames = mutableListOf<String>()
         var cancelled = false

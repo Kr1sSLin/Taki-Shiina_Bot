@@ -96,8 +96,13 @@ export function MessageList({ highlightId, onTargetHandled, onRetry, onOpenImage
   // 首屏加载完成后直接落到最新一条
   useEffect(() => {
     if (loaded) {
-      atBottomRef.current = true
-      scrollToBottom()
+      const saved = useChatStore.getState().scrollPosition
+      atBottomRef.current = saved?.atBottom ?? true
+      if (saved && !saved.atBottom) {
+        requestAnimationFrame(() => { if (listRef.current) listRef.current.scrollTop = saved.top })
+      } else {
+        scrollToBottom()
+      }
     }
   }, [loaded])
 
@@ -216,6 +221,7 @@ export function MessageList({ highlightId, onTargetHandled, onRetry, onOpenImage
     const el = listRef.current
     if (!el) return
     atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_THRESHOLD
+    useChatStore.getState().setScrollPosition({ top: el.scrollTop, atBottom: atBottomRef.current })
     if (el.scrollTop <= LOAD_OLDER_THRESHOLD && hasMore && !loadingOlder) requestOlder()
   }
 
@@ -298,8 +304,6 @@ export function MessageList({ highlightId, onTargetHandled, onRetry, onOpenImage
         <Button className="load-older" size="sm" variant="ghost" loading={loadingOlder} onClick={requestOlder}>
           {t('chat.loadOlder')}
         </Button>
-      ) : messages.length > 0 ? (
-        <p className="load-older muted">{t('chat.noMore')}</p>
       ) : null}
 
       {isEmpty ? (

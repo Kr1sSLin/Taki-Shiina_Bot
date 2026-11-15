@@ -39,6 +39,8 @@ public sealed class InteractionItemViewModel : ObservableObject
     /// <summary>物品 ID。</summary>
     public string ItemId { get; }
 
+    public bool HasDesignIcon => ItemId is "coffee" or "noodles" or "gamepad" or "white_dragon" or "energy_bar";
+
     /// <summary>物品名。</summary>
     public string Name { get; }
 
@@ -74,6 +76,7 @@ public sealed class InteractionItemViewModel : ObservableObject
 
     /// <summary>价格文案。</summary>
     public string CostText => CostPoints.ToString(CultureInfo.CurrentCulture);
+    public string CostLabel => I18n.T("interaction.cost", CostPoints);
 
     /// <summary>emoji 或占位符（第三级回退用 <c>🐾</c> 之外的中性符号，由 XAML 走 <c>PandaBadge</c>）。</summary>
     public string DisplayGlyph => Emoji ?? "\u25CB";

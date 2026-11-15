@@ -36,8 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -137,45 +135,43 @@ private val EmojiCategories = listOf(
  */
 @Composable
 fun EmojiPickerPanel(
-    bgDark: Boolean,
-    bgBitmap: ImageBitmap,
-    bgScreenSize: IntSize,
     onEmojiSelected: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf(0) }
     val gridState = rememberLazyGridState()
-    val panelShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-
-    LiquidGlassContainer(
-        bgDark = bgDark,
-        bgBitmap = bgBitmap,
-        bgScreenSize = bgScreenSize,
-        shape = panelShape,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+    // 设计稿：实色圆角卡片（不在玻璃范围内），左右留 20，标题“表情”，6 列，分类为胶囊
+    Box(modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp))
+                .padding(20.dp)
+        ) {
+            Text("表情", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(modifier = Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 240.dp)
+                    .heightIn(max = 170.dp)
             ) {
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Fixed(8),
+                    columns = GridCells.Fixed(6),
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(EmojiCategories[selectedCategory].emojis) { emoji ->
-                        Text(
-                            text = emoji,
-                            fontSize = 26.sp,
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onEmojiSelected(emoji) }
-                                .padding(4.dp)
-                        )
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onEmojiSelected(emoji) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = emoji, fontSize = 26.sp)
+                        }
                     }
                 }
                 LazyGridScrollbar(
@@ -191,26 +187,25 @@ fun EmojiPickerPanel(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EmojiCategories.forEachIndexed { index, category ->
                     val selected = index == selectedCategory
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(
-                                if (selected) Color(0xFFB04CFF).copy(alpha = if (bgDark) 0.35f else 0.18f)
-                                else Color.Transparent
+                                if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant
                             )
                             .clickable { selectedCategory = index }
-                            .padding(vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = category.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) Color(0xFFB04CFF)
+                            color = if (selected) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

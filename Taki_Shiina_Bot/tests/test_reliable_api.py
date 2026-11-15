@@ -181,13 +181,6 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_runtime_commits_extraction_before_reply_context_is_built(self):
         item = {"text": "用户今天感冒", "evidence": "我今天感冒了", "subject": "user", "assertion": "explicit", "temporal_type": "current_state", "temporal_validity": {"from": None, "until": self.store.clock()+3600, "expression": "今天", "timezone": "Asia/Shanghai", "precision": "day"}}
-        for number in range(3):
-            self.store.accept([ChatCommand("authenticated-owner", f"seed-{number}", f"seed-{number}", "device", "我今天感冒了")])
-            extraction = self.store.claim(kinds={"extract"})
-            self.store.commit_extraction(extraction, [item])
-            chat = self.store.claim(kinds={"chat"})
-            seeded = self.store.commit_reply(chat, self.store.begin_turn(chat), {"reply": "合成回复"})
-            self.store.mark_dispatched("authenticated-owner", seeded)
         async def extract(_text):
             await asyncio.sleep(0.02)
             return [item]
@@ -262,6 +255,155 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(final_frames[0]["payload"]["done"])
         self.assertEqual(final_frames[0]["payload"]["delta"], "")
         self.assertEqual(final_frames[0]["payload"]["messageId"], self.body(response)["data"]["messageId"])
+
+    async def test_http_worker_leaves_delivery_for_live_ws_worker(self):
+        receipt = self.store.accept([ChatCommand("authenticated-owner", "dispatch", "dispatch", "device", "synthetic input")])[0]
+        extraction = self.store.claim(kinds={"extract"})
+        self.store.commit_extraction(extraction, [])
+        job = self.store.claim(kinds={"chat"})
+        result = self.store.commit_reply(job, self.store.begin_turn(job), {"reply": "synthetic reply"})
+        http_store = ReliableChatStore(self.path, self.cipher)
+        http_runtime = ChatRuntime(http_store, self.generate, self.extract, http_api._no_live_delivery)
+        self.assertNotIn("deliver", http_runtime.workers[0].handlers)
+        self.assertFalse(await http_runtime.workers[0].run_once())
+        delivered = []
+        async def send(item):
+            delivered.append(item)
+        send.available = lambda owner: True
+        send.claim_available = send.available
+        ws_store = ReliableChatStore(self.path, self.cipher)
+        ws_runtime = ChatRuntime(ws_store, self.generate, self.extract, send)
+        ChatRuntime(ws_store, self.generate, self.extract, http_api._no_live_delivery)
+        self.assertTrue(await ws_runtime.workers[0].run_once())
+        self.assertEqual(delivered[0]["result"]["messageId"], result["messageId"])
+        self.assertEqual(ws_store.turn_result("authenticated-owner", receipt["turn_id"])["status"], "completed")
+
+    async def test_history_skips_cancelled_greeting_but_keeps_failed_user_operation(self):
+        owner = "authenticated-owner"
+        self.store.accept([ChatCommand(owner, "completed", "completed", "device", "已完成")])
+        self.store.commit_extraction(self.store.claim(kinds={"extract"}), [])
+        job = self.store.claim(kinds={"chat"})
+        reply = self.store.commit_reply(job, self.store.begin_turn(job), {"reply": "已保存回复"})
+        self.store.mark_dispatched(owner, reply)
+        failed = self.store.accept([ChatCommand(owner, "failed", "failed", "device", "失败请求")])[0]
+        self.store.cancel(owner, failed["turn_id"])
+        key = self.cipher.index("owner", owner)
+        with self.store._transaction() as conn:
+            body = self.cipher.encrypt(Domain.DERIVED, key, "greeting", {
+                "owner": owner, "proactive": True, "greeting": True, "sources": []
+            })
+            now = self.store.clock()
+            conn.execute("INSERT INTO chat_turns VALUES (?,?,'cancelled',1,?,?,?)", ("greeting", key, now, now, body))
+
+        async def history(**params):
+            response = await http_api.chat_history(self.request(), authorization="Bearer " + self.token, **params)
+            envelope = self.body(response)
+            self.assertEqual(envelope["code"], 0)
+            page = envelope["data"]
+            self.assertEqual([item["requestIds"] for item in page["operations"]], [["failed"]])
+            return page
+
+        expected = ["completed", reply["messageId"]]
+        self.assertEqual([item["messageId"] for item in (await history())["items"]], expected)
+        first = await history(cursor="start", limit=1)
+        self.assertTrue(first["hasMore"])
+        second = await history(cursor=first["nextCursor"], limit=1)
+        self.assertFalse(second["hasMore"])
+        self.assertEqual(first["datasetGeneration"], second["datasetGeneration"])
+        self.assertEqual([item["messageId"] for item in first["items"] + second["items"]], expected)
+
+        with self.store._transaction() as conn:
+            turn, body = self.store._turn(conn, failed["turn_id"])
+            del body["job_id"]
+            self.store._save_turn(conn, turn, body)
+        with self.assertLogs("services.reliable_chat_store", "WARNING") as logs:
+            response = await http_api.chat_history(self.request(), authorization="Bearer " + self.token)
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("reason=missing_required_field", logs.records[0].getMessage())
+
+    async def test_unsolicited_delivery_without_request_id_reuses_message_identity(self):
+        for kind in ("greeting", "proactive"):
+            with self.subTest(kind=kind):
+                result = {
+                    "messageKind": kind, "greetingScenario": "morning", "topicId": "topic-" + kind,
+                    "messageId": "message-" + kind, "eventId": "event-" + kind,
+                    "deliveryId": "delivery-" + kind, "requestIds": [], "reply": "早。", "timestamp": 1
+                }
+                delivery = {"owner": "authenticated-owner", "target": "chat", "result": result}
+                with patch.object(ws_api, "broadcast_json", AsyncMock(return_value=0)):
+                    with self.assertRaises(ConnectionError):
+                        await ws_api.deliver_reliable(delivery)
+                await ws_api.deliver_reliable(delivery)
+                await ws_api.deliver_reliable(delivery)
+                frame = self.frames[-1][1]
+                self.assertEqual(frame, self.frames[-2][1])
+                self.assertNotIn("requestId", frame)
+                for key in ("messageKind", "messageId", "eventId", "deliveryId", "requestIds"):
+                    self.assertEqual(frame["payload"][key], result[key])
+
+    async def test_two_messages_finish_without_overlapping_same_owner_extractions(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        calls = []
+        async def extract(text):
+            calls.append(text)
+            if len(calls) == 1:
+                started.set()
+                await release.wait()
+            return []
+        self.runtime.extractor = extract
+        commands = [ChatCommand("authenticated-owner", f"batch-{i}", f"batch-{i}", "device", f"synthetic-{i}") for i in range(2)]
+        with patch.dict("os.environ", {"MEMORY_COLLECTION_ENABLED": "1"}):
+            receipts = await self.runtime.accept(commands, merge_pending=True)
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                await asyncio.sleep(0.05)
+                self.assertEqual(len(calls), 1)
+            finally:
+                release.set()
+            result = await self.runtime.wait("authenticated-owner", receipts[0]["turn_id"], timeout=5)
+        self.assertEqual(calls, ["synthetic-0", "synthetic-1"])
+        self.assertEqual(set(result["requestIds"]), {"batch-0", "batch-1"})
+        self.assertEqual([self.store.request("authenticated-owner", command.request_id)["operation"]["status"] for command in commands], ["completed", "completed"])
+
+    async def test_saved_result_does_not_wait_for_slow_live_delivery(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        async def slow_delivery(item):
+            started.set()
+            await release.wait()
+        self.runtime.configure_delivery(slow_delivery)
+        command = ChatCommand("authenticated-owner", "slow-live", "slow-live", "device", "synthetic input")
+        task = asyncio.create_task(self.runtime.submit([command], timeout=2))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            result = await asyncio.wait_for(task, 0.5)
+            self.assertEqual(result[0]["requestIds"], ["slow-live"])
+        finally:
+            release.set()
+
+    async def test_disconnect_during_delivery_waits_without_spending_attempt(self):
+        self.store.accept([ChatCommand("authenticated-owner", "offline", "offline", "device", "synthetic input")])
+        extraction = self.store.claim(kinds={"extract"})
+        self.store.commit_extraction(extraction, [])
+        job = self.store.claim(kinds={"chat"})
+        result = self.store.commit_reply(job, self.store.begin_turn(job), {"reply": "synthetic reply"})
+        delivered, online = [], [True]
+        async def send(item):
+            if not delivered:
+                delivered.append(None)
+                online[0] = False
+                raise ConnectionError("synthetic disconnect")
+            delivered.append(item["result"]["messageId"])
+        send.available = lambda owner: online[0]
+        send.claim_available = send.available
+        runtime = ChatRuntime(self.store, self.generate, self.extract, send)
+        runtime.workers[0].retry_delay = 0
+        self.assertTrue(await runtime.workers[0].run_once())
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("SELECT status, attempts FROM jobs WHERE id=(SELECT job_id FROM outbox WHERE event_id=?)", (result["eventId"],)).fetchone(), ("pending", 0))
+        self.assertFalse(await runtime.workers[0].run_once())
+        online[0] = True
+        self.assertTrue(await runtime.workers[0].run_once())
+        self.assertEqual(delivered[-1], result["messageId"])
 
     @staticmethod
     def _job_rows(conn):

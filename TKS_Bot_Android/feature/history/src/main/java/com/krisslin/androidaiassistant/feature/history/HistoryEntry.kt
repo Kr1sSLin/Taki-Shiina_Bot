@@ -38,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -81,8 +82,10 @@ fun NotificationCenterRoute(
     val isEmpty = state.userFacts.isEmpty() && state.notifications.isEmpty()
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
                 title = { Text("通知中心") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -104,10 +107,14 @@ fun NotificationCenterRoute(
         }
     ) { padding ->
         if (isEmpty) {
+            // 设计稿：空状态放在顶部圆角 24 卡片内
             EmptyState(
                 modifier = Modifier
-                    .fillMaxSize()
                     .padding(padding)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .fillMaxWidth()
+                    .height(222.dp)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), RoundedCornerShape(24.dp))
             )
         } else {
             LazyColumn(
@@ -284,7 +291,8 @@ private fun EmptyState(modifier: Modifier = Modifier) {
     }
 }
 
-private fun formatTimestamp(timestamp: Long): String {
+internal fun formatTimestamp(timestamp: Long): String {
+    if (timestamp <= 0) return "--"
     val pattern = if (DateUtils.isToday(timestamp)) "HH:mm" else "MM-dd HH:mm"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestamp))
 }

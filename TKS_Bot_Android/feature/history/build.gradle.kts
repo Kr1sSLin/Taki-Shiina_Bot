@@ -49,6 +49,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.hilt.navigation.compose)
+    testImplementation("junit:junit:4.13.2")
 }
 
 kapt {

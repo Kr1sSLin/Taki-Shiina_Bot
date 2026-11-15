@@ -4,8 +4,7 @@
  * 关键约束：
  *  - FR-MC-2：日历数据源**只能是** `useProfileStore.candidates`
  *    （即 `GET /points/makeup-card/candidates?limit=120` 的 `items[{date, daysAgo}]`）。
- *    **绝不用本地日期推算缺口**（违反 FR-PROG-3）——本页只按服务端日期字符串的 `YYYY-MM`
- *    前缀做**展示用**分组，不构造任何日期。
+ *    不用本地日期推算缺口；日历格子只用于排版，可补日期由服务端候选决定。
  *  - FR-MC-3：补签必须用户主动点击 + 二次确认「将消耗 1 张补签卡补签 {date}」，绝不自动使用。
  *  - FR-MC-5：按返回的 `level.changeType` 决定反馈强度 —— `RESTORE` 克制（仅轻量 toast，
  *    **不弹庆祝**，庆祝动画由主进程按 UPGRADE 事件驱动），`UPGRADE` 才走升级庆祝。
@@ -85,11 +84,15 @@ export function MakeupCalendarPage(): JSX.Element {
   const { t } = useTranslation()
 
   const candidates = useProfileStore((s) => s.candidates)
+  const makeupLoading = useProfileStore((s) => s.makeupLoading)
+  const makeupError = useProfileStore((s) => s.makeupError)
   const refreshMakeup = useProfileStore((s) => s.refreshMakeup)
   const refreshOverview = useProfileStore((s) => s.refreshOverview)
   const pushToast = useAppStore((s) => s.pushToast)
 
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [history, setHistory] = useState<MakeupCardRecord[] | null>(null)
 
@@ -98,8 +101,9 @@ export function MakeupCalendarPage(): JSX.Element {
     try {
       const data = await window.tks.gamification.makeupHistory({ page: 1, pageSize: HISTORY_PAGE_SIZE })
       setHistory(data.items)
-    } catch {
-      setHistory([])
+      setHistoryError(null)
+    } catch (err) {
+      setHistoryError(describeError(err))
     }
   }, [])
 
@@ -114,6 +118,10 @@ export function MakeupCalendarPage(): JSX.Element {
 
   const groups = useMemo(() => groupByMonth(candidates?.items ?? []), [candidates])
 
+  useEffect(() => {
+    if (selectedDate && candidates && !candidates.items.some((item) => item.date === selectedDate)) setSelectedDate(null)
+  }, [candidates, selectedDate])
+
   /** 已在补签记录里出现过的日期（服务端数据推导，仅用于把该格置灰）。 */
   const usedDates = useMemo(() => {
     const dates = new Set<string>()
@@ -126,7 +134,7 @@ export function MakeupCalendarPage(): JSX.Element {
   const available = candidates?.available ?? 0
 
   const closeConfirm = useCallback((): void => {
-    if (!submitting) setSelectedDate(null)
+    if (!submitting) setConfirmOpen(false)
   }, [submitting])
 
   const handleConfirm = useCallback(async (): Promise<void> => {
@@ -151,6 +159,7 @@ export function MakeupCalendarPage(): JSX.Element {
           pushToast({ level: 'success', i18nKey: 'makeup.success', params: { date: formatServerDate(targetDate) } })
         }
         setSelectedDate(null)
+        setConfirmOpen(false)
       } else {
         // FR-MC-6：明确文案 + 刷新日历（失败不消耗卡片）
         const i18nKey =
@@ -162,12 +171,12 @@ export function MakeupCalendarPage(): JSX.Element {
                 ? 'error.api.40207'
                 : 'error.unknown'
         pushToast({ level: 'error', i18nKey })
-        setSelectedDate(null)
+        setConfirmOpen(false)
       }
     } catch (err) {
       // `text` 优先于 `i18nKey` 展示；i18nKey 仅作兜底
       pushToast({ level: 'error', i18nKey: 'error.unknown', text: describeError(err) })
-      setSelectedDate(null)
+      setConfirmOpen(false)
     } finally {
       // FR-MC-6 / FR-MC-8 / EDGE-L19：无论成败都刷新日历、余额与记录
       await Promise.all([refreshMakeup(), refreshOverview(), loadHistory()])
@@ -179,58 +188,59 @@ export function MakeupCalendarPage(): JSX.Element {
     <div className="page">
       <header className="page-head">
         <h1 className="page-title">{t('makeup.title')}</h1>
-        <p className="muted">{t('makeup.subtitle')}</p>
       </header>
 
       <div className="page-body">
-        <div className="band">
-          <div className="streak-row">
-            <Badge tone="accent">{t('makeup.available', { n: available })}</Badge>
-          </div>
-        </div>
-
-        {groups.length === 0 ? (
-          // FR-MC-2：没有服务端候选日期就没有可补签的格子
+        <div className="makeup-panel">
+        <p>{t('makeup.available', { n: available })}</p>
+        <p className="muted">{t('makeup.subtitle')}</p>
+        {makeupError ? (
+          <div className="section" role="alert"><p>{t('profile.error.load')}</p><Button onClick={() => void refreshMakeup()}>{t('common.retry')}</Button></div>
+        ) : makeupLoading || !candidates ? (
+          <Spinner size={20} />
+        ) : groups.length === 0 ? (
           <EmptyState icon={<IconCalendar size={28} />} title={t('makeup.empty')} />
         ) : (
           <div className="makeup-grid">
-            {groups.map((group) => (
-              <section
-                key={group.month}
-                className="makeup-month"
-                aria-label={t('points.makeup.monthTitle', { year: group.year, month: group.monthNumber })}
-              >
-                <h3 className="makeup-month-title">
-                  {t('points.makeup.monthTitle', { year: group.year, month: group.monthNumber })}
-                </h3>
+            {groups.map((group) => {
+              const year = Number(group.year)
+              const month = Number(group.monthNumber)
+              const firstWeekday = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7
+              const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate()
+              const eligible = new Map(group.items.map((item) => [item.date, item]))
+              return <section key={group.month} className="makeup-month" aria-label={t('points.makeup.monthTitle', { year: group.year, month: group.monthNumber })}>
+                <h3 className="makeup-month-title">{t('points.makeup.monthTitle', { year: group.year, month: group.monthNumber })}</h3>
                 <div className="makeup-days">
-                  {group.items.map((item) => {
-                    const alreadyUsed = usedDates.has(item.date)
-                    return (
-                      <button
-                        key={item.date}
-                        type="button"
-                        className={['makeup-day', 'is-candidate', alreadyUsed ? 'is-used' : '']
-                          .filter(Boolean)
-                          .join(' ')}
-                        aria-label={t('points.makeup.selectDate', { date: formatServerDate(item.date) })}
-                        disabled={alreadyUsed || submitting}
-                        onClick={() => setSelectedDate(item.date)}
-                      >
-                        <span>{formatServerDate(item.date)}</span>
-                        <span className="ledger-meta">{t('common.daysAgo', { n: item.daysAgo })}</span>
-                      </button>
-                    )
+                  {['一', '二', '三', '四', '五', '六', '日'].map((day) => <span className="makeup-weekday" key={day}>{day}</span>)}
+                  {Array.from({ length: firstWeekday }, (_, i) => <span key={`empty-${i}`} />)}
+                  {Array.from({ length: daysInMonth }, (_, i) => {
+                    const day = i + 1
+                    const date = `${group.month}-${String(day).padStart(2, '0')}`
+                    const item = eligible.get(date)
+                    const alreadyUsed = usedDates.has(date)
+                    return <button
+                      key={date}
+                      type="button"
+                      className={['makeup-day', item ? 'is-candidate' : '', alreadyUsed ? 'is-used' : '', selectedDate === date ? 'is-selected' : ''].filter(Boolean).join(' ')}
+                      aria-label={item ? t('points.makeup.selectDate', { date: formatServerDate(date) }) : formatServerDate(date)}
+                      aria-pressed={selectedDate === date}
+                      disabled={!item || alreadyUsed || submitting}
+                      onClick={() => setSelectedDate(date)}
+                    >{day}</button>
                   })}
                 </div>
               </section>
-            ))}
+            })}
+            <Button variant="primary" disabled={!selectedDate || available < 1 || submitting} onClick={() => setConfirmOpen(true)}>{t('makeup.confirm.ok')}</Button>
           </div>
         )}
+        </div>
 
         <section className="band" aria-label={t('makeup.history')}>
           <h3 className="band-title">{t('makeup.history')}</h3>
-          {history === null ? (
+          {historyError ? (
+            <div><p className="field-error" role="alert">{historyError}</p><Button onClick={() => void loadHistory()}>{t('common.retry')}</Button></div>
+          ) : history === null ? (
             <Spinner size={18} />
           ) : history.length === 0 ? (
             <EmptyState title={t('makeup.history.empty')} />
@@ -250,7 +260,7 @@ export function MakeupCalendarPage(): JSX.Element {
 
       {/* FR-MC-3：二次确认，用户必须显式点击「使用补签卡」 */}
       <Modal
-        open={selectedDate !== null}
+        open={confirmOpen}
         role="alertdialog"
         title={t('makeup.confirm.title')}
         onClose={closeConfirm}

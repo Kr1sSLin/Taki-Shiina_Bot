@@ -220,14 +220,17 @@ export interface ModalProps {
 
 export function Modal({ open, title, onClose, children, footer, role = 'dialog', width }: ModalProps): JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
 
   // NFR-11：Esc 关闭 + 打开时把焦点移入弹层
   useEffect(() => {
     if (!open) return
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        onClose()
+        closeRef.current()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -240,15 +243,16 @@ export function Modal({ open, title, onClose, children, footer, role = 'dialog',
     return () => {
       window.removeEventListener('keydown', onKey)
       window.clearTimeout(timer)
+      previousFocus?.focus()
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
-        className="modal glass"
+        className="modal"
         role={role}
         aria-modal="true"
         aria-label={title}

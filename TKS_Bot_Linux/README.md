@@ -63,7 +63,7 @@ Mock 后端的默认账号：**`kris` / `taki`**，地址：
 | `npm run build:deb` | 仅 .deb |
 | `npm run pack:dir` | 免打包，产出可执行目录（排查打包问题用） |
 | `npm run release:checksums` | 生成 `dist/SHA256SUMS`（FR-PKG-6） |
-| `npm run icons` | 重新生成占位图标资源 |
+| `npm run icons` | 同步正式应用图标到打包目录，生成等级和物品占位图 |
 | `npm run fix-sandbox` | 一次性恢复完整 Chromium 沙箱（需 sudo，可选，[见下](#-chromium-沙箱曾导致-appimage--npm-run-dev--解包版全都起不来)） |
 
 ---
@@ -386,7 +386,7 @@ err.i18nKey = 'error.api.40201'
 
 | 项 | 状态 |
 | --- | --- |
-| **美术资源（FR-UI-8、FR-INT-9、FR-LV-2）** | `视觉资产/` 仅有 `熊猫图像.txt`。应用图标、7 个等级徽章、5 个物品图标均由 `scripts/generate-icons.mjs` **程序化生成占位图**（熊猫意象 + 按 `熊猫图像.txt` 配色）。正式资源到位后**直接替换同名 PNG** 即可，无需改代码 |
+| **美术资源（FR-UI-8、FR-INT-9、FR-LV-2）** | 应用与托盘使用用户提供的正式头像；7 个等级徽章、5 个物品图标仍由 `scripts/generate-icons.mjs` 程序化生成占位图。替换同名 PNG 即可更新资源，无需改代码 |
 | **AppStream 元数据安装** | `.deb` / `.rpm` 通过 `build/after-install.tpl` 安装到 `/usr/share/metainfo/`；AppImage 无法修改宿主，元数据随包放在 `resources/linux/` 供发行版打包者取用 |
 | **Wayland 全局快捷键（EDGE-L8）** | Electron 尚未暴露 XDG Portal 的 `GlobalShortcuts` API，因此**不静默失效**：设置页会明确提示并把开关置灰，引导改用托盘图标唤起 |
 | **Flatpak（FR-PKG-4）** | 已在 `electron-builder.yml` 声明 portal 权限（网络/通知/文件/autostart），但本地环境无 `flatpak-builder`，**未实测构建** |

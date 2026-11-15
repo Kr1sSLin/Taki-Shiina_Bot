@@ -46,6 +46,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.gson)
+    implementation(libs.retrofit)
+    testImplementation("junit:junit:4.13.2")
 }
 
 kapt {

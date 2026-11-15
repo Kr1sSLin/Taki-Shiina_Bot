@@ -19,7 +19,10 @@ public partial class RemindersView : UserControl
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)
-        => Window.GetWindow(this)?.Close();
+    {
+        if (Window.GetWindow(this) is MainWindow main) main.ShowChat();
+        else Window.GetWindow(this)?.Close();
+    }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e)
     {

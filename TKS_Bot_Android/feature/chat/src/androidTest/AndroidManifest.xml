@@ -2,7 +2,8 @@
     <application>
         <activity
             android:name="com.krisslin.androidaiassistant.feature.chat.HistoryPreviewActivity"
-            android:exported="false"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>

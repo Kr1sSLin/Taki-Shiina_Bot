@@ -1,5 +1,7 @@
 package com.krisslin.androidaiassistant.feature.chat
 
+import com.krisslin.androidaiassistant.core.ui.takiBackgroundAlpha
+import com.krisslin.androidaiassistant.core.ui.takiBackgroundBase
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
@@ -22,7 +24,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -68,19 +70,13 @@ fun LiquidGlassContainer(
     var containerOrigin by remember { mutableStateOf(Offset.Zero) }
     val isDark = bgDark
     val glassColors = if (isDark) {
-        listOf(
-            Color(0xFF16161F).copy(alpha = 0.88f),
-            Color(0xFF0C0C12).copy(alpha = 0.55f)
-        )
+        listOf(Color(0xFF12121E).copy(alpha = 0.60f), Color(0xFF12121E).copy(alpha = 0.60f))
     } else {
-        listOf(
-            Color.White.copy(alpha = 0.92f),
-            Color.White.copy(alpha = 0.55f)
-        )
+        listOf(Color(0xFFFBF8FF).copy(alpha = 0.58f), Color(0xFFFBF8FF).copy(alpha = 0.58f))
     }
-    val glossColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.28f)
-    val topGlowColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.60f)
-    val bottomShadowColor = if (isDark) Color.Black.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.10f)
+    val glossColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.55f)
+    val topGlowColor = if (isDark) Color.White.copy(alpha = 0.23f) else Color.White.copy(alpha = 0.62f)
+    val bottomShadowColor = if (isDark) Color(0xFFA0A0E0).copy(alpha = 0.06f) else Color.White.copy(alpha = 0.18f)
 
     val blurEffect = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -92,7 +88,7 @@ fun LiquidGlassContainer(
 
     Box(
         modifier = modifier
-            .onGloballyPositioned { containerOrigin = it.boundsInWindow().topLeft }
+            .onGloballyPositioned { containerOrigin = it.boundsInRoot().topLeft }
     ) {
         Box(
             modifier = Modifier
@@ -100,7 +96,7 @@ fun LiquidGlassContainer(
                 .graphicsLayer { renderEffect = blurEffect }
                 .clip(shape)
                 .drawWithContent {
-                    if (blurEffect != null) {
+                    if (blurEffect != null && bgScreenSize.width > 0 && bgScreenSize.height > 0) {
                         val crop = backgroundCropRect(
                             imgWidth = bgBitmap.width,
                             imgHeight = bgBitmap.height,
@@ -110,14 +106,16 @@ fun LiquidGlassContainer(
                         if (crop.width > 0f && crop.height > 0f) {
                             val scale = crop.width / bgScreenSize.width
                             val srcOffset = IntOffset(
-                                x = (crop.left + containerOrigin.x / scale).roundToInt(),
-                                y = (crop.top + containerOrigin.y / scale).roundToInt()
+                                x = (crop.left + containerOrigin.x * scale).roundToInt(),
+                                y = (crop.top + containerOrigin.y * scale).roundToInt()
                             )
                             val srcSize = IntSize(
-                                width = (size.width / scale).roundToInt(),
-                                height = (size.height / scale).roundToInt()
+                                width = (size.width * scale).roundToInt(),
+                                height = (size.height * scale).roundToInt()
                             )
+                            drawRect(takiBackgroundBase(bgDark))
                             drawImage(
+                                alpha = takiBackgroundAlpha(bgDark),
                                 image = bgBitmap,
                                 srcOffset = srcOffset,
                                 srcSize = srcSize,
@@ -139,7 +137,7 @@ fun LiquidGlassContainer(
                 .drawBehind {
                     drawRect(
                         brush = Brush.linearGradient(
-                            colors = glassColors,
+                            colors = if (blurEffect == null) listOf(glassColors.first().copy(alpha = 0.96f), glassColors.last().copy(alpha = 0.96f)) else glassColors,
                             start = Offset.Zero,
                             end = Offset(size.width, size.height)
                         )

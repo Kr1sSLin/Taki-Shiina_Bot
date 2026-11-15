@@ -166,7 +166,7 @@ class ProactiveMixin:
         reason = self._proactive_source(conn, key, now, state.get("last_source_id") if state["unanswered"] else None)
         if reason is None:
             return None
-        epoch, _ = self._permission_snapshot(conn, key)
+        epoch = self._permission_epoch(conn, key)
         return {"owner": owner, "at": now, "day_week": period_keys(now), "state_version": state["version"],
                 "latest_request": latest, "permission_epoch": epoch, "lore_version": self._lore_head(conn, key),
                 "reason": reason}

@@ -105,3 +105,10 @@ TKS_Bot_Linux/SingletonSocket
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 本地临时产物（pytest 运行时目录、调试日志、一次性试验输出，不属于交付物）
+/tmp/
+/debug.log
+.pytest_cache/
+pytest-cache-files-*/
+tks-pytest-runtime-*/

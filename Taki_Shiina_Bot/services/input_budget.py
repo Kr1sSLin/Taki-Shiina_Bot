@@ -11,6 +11,8 @@ MODEL_INPUT_BYTES = 96 * 1024
 MODEL_OUTPUT_TOKENS = 4_096
 MODEL_OUTPUT_BYTES = 16 * 1024
 MEMORY_BYTES = 12 * 1024
+RECENT_EXCHANGE_BYTES = 32 * 1024
+RECENT_EXCHANGE_TURNS = 20
 CANDIDATE_BYTES = 16 * 1024
 CANDIDATE_COUNT = 64
 VISION_OUTPUT_BYTES = 4 * 1024
@@ -24,8 +26,24 @@ class ModelBudgetExceeded(ValueError):
     pass
 
 
+class ModelInputBudgetExceeded(ModelBudgetExceeded):
+    pass
+
+
+class ModelOutputBudgetExceeded(ModelBudgetExceeded):
+    pass
+
+
 def json_bytes(value):
     return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+
+
+def recent_exchanges_allowance(recent, instructions=""):
+    if not recent:
+        return 0
+    before = json.dumps({"current_input": []}, ensure_ascii=False)
+    after = json.dumps({"current_input": [], "recent_exchanges": recent}, ensure_ascii=False)
+    return json_bytes(after) - json_bytes(before) + json_bytes(instructions)
 
 
 def validate_text(text):
@@ -44,7 +62,7 @@ def turn_fits(texts):
 
 def validate_output(text, limit=MODEL_OUTPUT_BYTES):
     if len(text.encode("utf-8")) > limit:
-        raise ModelBudgetExceeded("模型返回超过大小预算")
+        raise ModelOutputBudgetExceeded("模型返回超过大小预算")
 
 
 def edit_input(request_id=None):

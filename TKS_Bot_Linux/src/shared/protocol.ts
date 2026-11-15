@@ -227,7 +227,7 @@ export interface ChatTypingStage {
   stage?: 'vision' | 'generating' | 'interaction' | 'interaction_merge'
 }
 
-export type MessageKind = 'greeting' | 'interaction' | 'interaction_failed'
+export type MessageKind = 'greeting' | 'proactive' | 'interaction' | 'interaction_failed'
 
 export interface ChatReplyStreamPayload {
   delta: string

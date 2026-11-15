@@ -24,11 +24,15 @@ class TimelineStore:
         path: str,
         logger: logging.Logger | None = None,
         *,
-        max_items: int = 3000,
+        max_items: int | None = None,
         lock_timeout: float | None = None,
     ):
         self.path = path
         self.logger = logger or logging.getLogger(__name__)
+        if max_items is None:
+            max_items = int(os.getenv("TIMELINE_MAX_ITEMS", "3000"))
+            if max_items < 1:
+                raise ValueError("timeline capacity must be a positive integer")
         self.max_items = max_items
         if lock_timeout is None:
             lock_timeout = float(os.getenv("TIMELINE_LOCK_TIMEOUT_SECONDS", "10"))

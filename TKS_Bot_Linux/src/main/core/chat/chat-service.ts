@@ -322,7 +322,14 @@ export class ChatService {
   handleReplyStream(frame: WsReplyStreamFrame): void {
     const requestId = frame.requestId
     const payload = frame.payload
-    if (!requestId || !payload) return
+    if (!payload) return
+    if (!requestId) {
+      if (payload.done && payload.messageId && !payload.requestIds?.length &&
+          (payload.messageKind === 'greeting' || payload.messageKind === 'proactive')) {
+        this.finishStream(undefined, payload)
+      }
+      return
+    }
 
     if (!payload.done) {
       const delta = payload.delta ?? ''
@@ -444,26 +451,22 @@ export class ChatService {
    * `done=true` 收尾（§10.3）：取消超时 → 按 `requestIds` 批量标记已送达 →
    * 删占位 → 拆分落库 → 排程提醒 → 触发记忆补拉。
    */
-  private finishStream(requestId: string, payload: ChatReplyStreamPayload): void {
-    const entry = this.streaming.get(requestId)
-    this.clearStreaming(requestId)
-
-    this.typing = { typing: false }
-    bus.send(IPC.evtTyping, this.typing)
+  private finishStream(requestId: string | undefined, payload: ChatReplyStreamPayload): void {
+    const entry = requestId ? this.streaming.get(requestId) : undefined
+    if (requestId) {
+      this.clearStreaming(requestId)
+      this.typing = { typing: false }
+      bus.send(IPC.evtTyping, this.typing)
+      // 删除函数自行拼接 pending_ 前缀。
+      deletePendingMessage(requestId)
+    }
 
     const finalMessageId = payload.messageId ?? `bot_${randomUUID()}`
     // 优先用 `finalContent`（服务端已清洗）；缺失时回退到累积的 delta
     const finalContent = (payload.finalContent ?? entry?.content ?? '').trim()
     const timestamp = payload.timestamp ?? Date.now()
-    const pendingId = pendingMessageId(requestId)
-
-    // ⚠️ 必须传原始 `requestId`：`deletePendingMessage` 内部会拼 `pending_` 前缀。
-    //    这里曾经误传 `pendingId`，导致每次正常收尾都去删 `pending_pending_xxx`，
-    //    占位消息永久残留为 `streaming`（已由集成自检捕获）。
-    deletePendingMessage(requestId)
-
     // FR-CHAT-7：一次回复可能对应多条被防抖合并的用户消息
-    const requestIds = payload.requestIds?.length ? payload.requestIds : [requestId]
+    const requestIds = payload.requestIds?.length ? payload.requestIds : requestId ? [requestId] : []
     const touchedUsers: string[] = []
     for (const id of requestIds) {
       const msg = getMessage(id)
@@ -491,12 +494,12 @@ export class ChatService {
     }
 
     // FR-REM-1：只消费服务端已解析的 `timerInstruction`，客户端不写 `[[TIMER:...]]` 正则
-    if (payload.timerInstruction?.target) {
+    if (requestId && payload.timerInstruction?.target) {
       this.scheduleFromInstruction(payload.timerInstruction, requestIds)
     }
 
-    this.emitMessages([...touchedUsers, ...messages.map((m) => m.messageId)], [pendingId])
-    bus.send(IPC.evtStreamDone, {
+    this.emitMessages([...touchedUsers, ...messages.map((m) => m.messageId)], requestId ? [pendingMessageId(requestId)] : [])
+    if (requestId) bus.send(IPC.evtStreamDone, {
       requestId,
       message: messages[0] ?? null,
       allMessages: messages,
@@ -745,6 +748,30 @@ export class ChatService {
       let inserted = 0, updated = 0
       const touchedIds: string[] = []
       let limited = false, blocked = false, resets = 0
+      // 最新快照只负责提前上屏，不推进完整历史的游标。
+      const queueImage = (item: TimelineItem): void => {
+        if (item.role === 'user' && item.requestId && item.imageCount) setHistoryState(`${scope}:image:${item.messageId}`,
+          JSON.stringify({ messageId: item.messageId, requestId: item.requestId, imageCount: item.imageCount }))
+      }
+      if (full) {
+        try {
+          const latest = await this.deps.rest.request<ChatHistoryResponse>('chat/history', {
+            query: { since: 0, limit: PROTOCOL.SYNC_LIMIT }, retries: 0
+          })
+          if (!unchanged()) throw new Error('History account changed')
+          getDb().transaction(() => {
+            const page = this.ingestTimeline(latest.items ?? [], scope)
+            inserted += page.inserted
+            updated += page.updated
+            touchedIds.push(...page.touchedIds)
+            for (const item of latest.items ?? []) queueImage(item)
+          })()
+          if (touchedIds.length > 0) this.emitMessages(touchedIds.splice(0), [])
+        } catch (error) {
+          if (!unchanged()) throw error
+          log.warn('最新页预取失败，继续分页同步', { error: error instanceof Error ? error.message : String(error) })
+        }
+      }
       do {
         let data: ChatHistoryResponse
         try {
@@ -766,10 +793,6 @@ export class ChatService {
         }
         if (!limited && (!data.nextCursor || !data.datasetGeneration || typeof data.hasMore !== 'boolean')) throw new Error('Invalid history checkpoint')
         const items = data?.items ?? []
-        const queueImage = (item: TimelineItem): void => {
-          if (item.role === 'user' && item.requestId && item.imageCount) setHistoryState(`${scope}:image:${item.messageId}`,
-            JSON.stringify({ messageId: item.messageId, requestId: item.requestId, imageCount: item.imageCount }))
-        }
         getDb().transaction(() => {
           const page = this.ingestTimeline(items, scope)
           inserted += page.inserted
@@ -804,6 +827,7 @@ export class ChatService {
             setHistoryState(`${scope}:generation`, data.datasetGeneration!)
           }
         })()
+        if (touchedIds.length > 0) this.emitMessages(touchedIds.splice(0), [])
         for (const job of listHistoryState(`${scope}:image:`)) {
           if (!unchanged()) throw new Error('History account changed')
           const item = JSON.parse(job.value) as TimelineItem
@@ -811,6 +835,7 @@ export class ChatService {
           if (!unchanged()) throw new Error('History account changed')
           deleteHistoryState(job.key)
         }
+        if (touchedIds.length > 0) this.emitMessages(touchedIds.splice(0), [])
         if (limited) break
         checkpoint = data.nextCursor!
         blocked = data.blocked === true

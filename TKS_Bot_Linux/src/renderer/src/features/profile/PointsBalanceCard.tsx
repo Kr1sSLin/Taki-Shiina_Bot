@@ -24,7 +24,7 @@ export function PointsBalanceCard({ balance, refreshing = false, onRefresh }: Po
   const { t } = useTranslation()
 
   return (
-    <section className="card glass balance-card" aria-label={t('profile.balance')}>
+    <section className="card balance-card" aria-label={t('profile.balance')}>
       <header className="card-head">
         <h3 className="card-title">{t('profile.balance')}</h3>
         <IconButton

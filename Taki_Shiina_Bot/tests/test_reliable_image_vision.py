@@ -77,12 +77,14 @@ class ReliableImageVisionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.calls = []
         self.received = []
+        self.drafts = []
         async def create(**kwargs):
             check = checker_response(kwargs)
             if check:
                 return check
             self.calls.append(kwargs["messages"])
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="看到了。"))], usage=None)
+            draft = self.drafts.pop(0) if self.drafts else "看到了。"
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=draft))], usage=None)
         self.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         self.state = SimpleNamespace(user_chat_history={})
         self.service_patch = patch("services.text_generation.ChatApplicationService", FakeService)
@@ -133,6 +135,22 @@ class ReliableImageVisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("一只猫", prompt)
         self.assertNotIn("31.2304", prompt)
         self.assertNotIn("121.4737", prompt)
+
+    async def test_old_image_comparison_takes_checked_rewrite_path(self):
+        async def vision(_images, _caption):
+            return "这是一块红色。"
+
+        self.drafts = ["比刚才那张扎眼。", "红色啊。"]
+        store = FakeStore()
+        self.addCleanup(store.temp.cleanup)
+        snapshot = self.snapshot(images=[self.encoded()])
+        snapshot["recent_exchanges"] = [{"turn_id": "old", "user": [{"source_id": "prev:old", "text": "看旧图"}],
+                                          "bot_reply": "蓝色啊。"}]
+        result = await self.generator(vision)(snapshot, store)
+        self.assertEqual(result["reply"], "红色啊。")
+        self.assertTrue(result["check"]["approved"])
+        self.assertIn("task=chat_rewrite", self.calls[1][0]["content"])
+        self.assertIn("不比较历史图片", self.calls[1][-1]["content"])
 
     async def test_text_only_path_never_invokes_vision(self):
         async def vision(_images, _caption):

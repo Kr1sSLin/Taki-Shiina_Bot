@@ -17,8 +17,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { LevelStatus, UserProgressCache } from '@shared/protocol'
 import { Badge, Button, EmptyState, Spinner } from '../../components/primitives'
-import { IconCalendar, IconHistory, IconInfo, IconWarning } from '../../components/Icons'
-import { LevelBadge, LevelProgressBar } from '../../components/LevelBadge'
+import { IconInfo, IconWarning } from '../../components/Icons'
+import { LevelProgressBar } from '../../components/LevelBadge'
 import { useReducedMotion } from '../../components/visual'
 import { useTranslation } from '../../i18n'
 import { daysBetweenDateStrings, formatDateTime, formatServerDate } from '../../lib/format'
@@ -151,130 +151,57 @@ export function ProfilePage(): JSX.Element {
     )
   }
 
+  const currentLevelIndex = levelEntries.findIndex((entry) => entry.level_code === status?.levelCode)
+  const milestoneStart = Math.max(0, currentLevelIndex - 1)
+  const milestones = levelEntries.slice(milestoneStart, milestoneStart + 3)
+
   return (
     <div className="page">
-      <header className="page-head">
-        <h1 className="page-title">{t('profile.title')}</h1>
-      </header>
-
+      <header className="page-head"><h1 className="page-title">{t('profile.title')}</h1></header>
       <div className="page-body">
-        {offline ? (
-          <div className="offline-banner" role="status">
-            <IconWarning size={16} />
-            <span>{offlineText}</span>
-          </div>
-        ) : null}
-
+        {offline ? <div className="offline-banner" role="status"><IconWarning size={16} /><span>{offlineText}</span></div> : null}
         <div className="profile-grid">
-          <PointsBalanceCard balance={balance} refreshing={refreshing} onRefresh={handleRefresh} />
-
           <section className="level-card glass" aria-label={t('profile.level')}>
-            <div className="level-head">
-              <LevelBadge level={level} size={56} />
-              <div className="level-head-text">
-                <p className="stat-label">{t('profile.level')}</p>
-                {/* FR-LV-3：等级名用 `.level-name`（18px）而非 `.card-title`（13.5px），
-                    否则与上方 11.5px 的标签几乎同号，层级和基线都看不出来 */}
-                <h2 className="level-name">{levelName}</h2>
-              </div>
-            </div>
-
-            <div className="band">
-              <h3 className="band-title">{t('profile.progress')}</h3>
-              {progress.isMax ? (
-                // 已是最高等级：没有下一档阈值，服务端不下发 nextLevelThresholdDays
-                <p className="muted">{t('profile.progress.max')}</p>
-              ) : (
-                <>
-                  <LevelProgressBar
-                    ratio={progress.ratio}
-                    accent={level.accent}
-                    // NFR-11：系统「减少动画」时不做七彩流动效果
-                    animated={level.animated && !reducedMotion}
-                    label={t('profile.progress')}
-                  />
-                  {progress.nextName !== null && progress.daysToNext !== null ? (
-                    <p className="muted">
-                      {t('profile.progress.detail', {
-                        next: progress.nextName,
-                        days: progress.daysToNext
-                      })}
-                    </p>
-                  ) : null}
-                  <p className="muted">
-                    {t('profile.progress.threshold', {
-                      current: progress.currentDays,
-                      target: progress.targetDays ?? 0
-                    })}
-                  </p>
-                </>
-              )}
-            </div>
-
-            {/* FR-LV-9：连续天数 / 断签缺口 / 断签截止日 */}
-            <div className="band">
-              <h3 className="band-title">{t('profile.continuousDays')}</h3>
-              <div className="streak-row">
-                <span className="stat-value">{t('profile.days', { n: continuousDays })}</span>
-                {gapDays > 0 ? <Badge tone="warn">{t('profile.gapDays', { n: gapDays })}</Badge> : null}
-                {breakDeadlineDate ? (
-                  <span className="muted">
-                    {t('profile.breakDeadline', { date: formatServerDate(breakDeadlineDate) })}
-                  </span>
-                ) : null}
-                {gapDays > 0 && remainingDays !== null ? (
-                  <Badge tone="error">{t('profile.breakPending', { n: remainingDays })}</Badge>
-                ) : null}
-              </div>
-            </div>
-
-            {showResetNotice ? (
-              // FR-LV-8：断签清零只影响等级，必须明说积分不受影响
-              <div className="band">
-                <div className="streak-row">
-                  <IconInfo size={16} />
-                  <span>{t('profile.resetNotice')}</span>
-                </div>
-              </div>
-            ) : null}
+            <p className="stat-label">{t('profile.growth')}</p>
+            <h2 className="level-name">{levelName}</h2>
+            <p>{t('profile.streakSummary', { n: continuousDays })}</p>
+            {progress.isMax ? <p className="muted">{t('profile.progress.max')}</p> : <>
+              <LevelProgressBar ratio={progress.ratio} accent="var(--accent)" animated={level.animated && !reducedMotion} label={t('profile.progress')} />
+              {progress.nextName !== null && progress.daysToNext !== null ? <p className="muted">{t('profile.progress.detail', { next: progress.nextName, days: progress.daysToNext })}</p> : null}
+              <p className="muted">{t('profile.progress.threshold', { current: progress.currentDays, target: progress.targetDays ?? 0 })}</p>
+            </>}
+            {gapDays > 0 || breakDeadlineDate ? <div className="streak-row">
+              {gapDays > 0 ? <Badge tone="warn">{t('profile.gapDays', { n: gapDays })}</Badge> : null}
+              {breakDeadlineDate ? <span>{t('profile.breakDeadline', { date: formatServerDate(breakDeadlineDate) })}</span> : null}
+              {gapDays > 0 && remainingDays !== null ? <Badge tone="error">{t('profile.breakPending', { n: remainingDays })}</Badge> : null}
+            </div> : null}
+            {showResetNotice ? <div className="streak-row"><IconInfo size={16} /><span>{t('profile.resetNotice')}</span></div> : null}
           </section>
 
-          <section className="band" aria-label={t('profile.makeupCards')}>
-            <h3 className="band-title">{t('profile.makeupCards')}</h3>
-            <div className="stat-grid">
-              <div className="stat-item">
-                <span className="stat-label">{t('profile.makeupCards')}</span>
-                <span className="stat-value">{t('profile.makeupCards.available', { n: makeupAvailable })}</span>
-              </div>
-            </div>
-            {/* FR-MC-1：每月发放张数与上限一律取服务端字段；服务端不可用时不猜、不渲染规则文案 */}
-            {makeup ? (
-              <p className="muted">
-                {t('profile.makeupCards.rules', {
-                  monthly: makeup.monthlyGrant,
-                  max: makeup.maxAvailable
-                })}
-              </p>
-            ) : null}
-            {/* FR-MC-4：补签入口 */}
-            <Link className="btn btn-primary btn-md btn-block" to="/profile/makeup">
-              <IconCalendar size={16} />
-              <span>{t('profile.makeupCards.goCalendar')}</span>
-            </Link>
+          <PointsBalanceCard balance={balance} refreshing={refreshing} onRefresh={handleRefresh} />
+          <section className="profile-makeup-card" aria-label={t('profile.makeupCards')}>
+            <span className="stat-label">{t('profile.availableMakeup')}</span>
+            <span className="balance-value">{makeupAvailable}{makeup ? ` / ${makeup.maxAvailable}` : ''}</span>
+            {makeup ? <p className="muted">{t('profile.makeupCards.rules', { monthly: makeup.monthlyGrant, max: makeup.maxAvailable })}</p> : null}
           </section>
+
+          {milestones.length > 0 ? <section className="profile-milestones">
+            <h3>{t('profile.milestones')}</h3>
+            {milestones.map((item) => {
+              const current = item.level_code === status?.levelCode
+              const reached = item.threshold_days <= continuousDays
+              return <div className="profile-milestone" key={item.level_code}>
+                <span className={current ? 'profile-milestone-current' : ''}>{item.level_name}</span>
+                <span className="muted">{t('profile.levelGuide.threshold', { n: item.threshold_days })} · {current ? t('points.levelGuide.current') : reached ? t('profile.milestone.reached') : t('profile.milestone.locked')}</span>
+              </div>
+            })}
+          </section> : null}
         </div>
 
-        <nav className="band" aria-label={t('nav.profile')}>
-          <div className="streak-row">
-            <Link className="btn btn-secondary btn-md" to="/profile/ledger">
-              <IconHistory size={16} />
-              <span>{t('profile.ledger')}</span>
-            </Link>
-            <Link className="btn btn-secondary btn-md" to="/profile/levels">
-              <IconInfo size={16} />
-              <span>{t('profile.levelGuide')}</span>
-            </Link>
-          </div>
+        <nav className="streak-row" aria-label={t('nav.profile')}>
+          <Link className="btn btn-secondary btn-md" to="/profile/ledger">{t('profile.ledger')}</Link>
+          <Link className="btn btn-secondary btn-md" to="/profile/makeup">{t('profile.makeupCards.goCalendar')}</Link>
+          <Link className="btn btn-secondary btn-md" to="/profile/levels">{t('profile.levelGuide')}</Link>
         </nav>
       </div>
     </div>

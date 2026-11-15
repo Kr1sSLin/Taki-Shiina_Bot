@@ -23,6 +23,7 @@
 
 import { app, clipboard } from 'electron'
 import { chatInputTooLong, chatRecoveryCode } from '@shared/errors'
+import type { WsReplyStreamFrame } from '@shared/protocol'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1067,6 +1068,37 @@ async function run(): Promise<number> {
     { sync: seededSync, events: capturedMessagesUpdated.length, pushed: pushedBodies.length }
   )
 
+  const requestBeforeStartupSync = services.rest.request
+  let latestPushedBeforePaging = false
+  let pagePushedBeforeFailure = false
+  const startupPushed = new Set<string>()
+  interceptingBus.send = (channel, payload) => {
+    if (channel === IPC.evtMessagesUpdated) {
+      for (const message of (payload as { messages: Array<{ messageId: string }> }).messages) startupPushed.add(message.messageId)
+    }
+    originalBusSend(channel, payload)
+  }
+  try {
+    services.rest.request = async <T>(path: string, options = {}) => {
+      if (path !== 'chat/history') return requestBeforeStartupSync.call(services.rest, path, options) as Promise<T>
+      const query = (options as { query?: { cursor?: string; since?: number } }).query
+      if (query?.since === 0) return { items: [{ messageId: 'startup-latest', role: 'user', content: '最新对话', timestamp: 2000000000000 }] } as T
+      if (query?.cursor === 'start') {
+        latestPushedBeforePaging = startupPushed.has('startup-latest')
+        return { historySyncVersion: 1, datasetGeneration: 'startup-g', nextCursor: 'startup-page', hasMore: true,
+          items: [{ messageId: 'startup-older', role: 'user', content: '较早对话', timestamp: 100 }] } as T
+      }
+      pagePushedBeforeFailure = startupPushed.has('startup-older')
+      throw new Error('合成的后页断线')
+    }
+    const startupSync = await services.chat.syncHistory(true)
+    check('启动先推最新页，分页中途失败仍展示已同步消息',
+      !startupSync.ok && latestPushedBeforePaging && pagePushedBeforeFailure && msgRepo.getMessage('startup-latest')?.content === '最新对话')
+  } finally {
+    services.rest.request = requestBeforeStartupSync
+    interceptingBus.send = originalBusSend
+  }
+
   const factsInserted = await services.chat.pullFacts()
   check('FR-SYNC-7：用户事实独立游标补拉可用', typeof factsInserted === 'number', factsInserted)
   if (process.env.TKS_SELFTEST_USE_MOCK === '1') {
@@ -1507,6 +1539,18 @@ async function run(): Promise<number> {
       await new Promise<void>((resolve) => proxyServer.close(() => resolve()))
     }
   }
+
+  const proactiveId = randomUUID()
+  const proactiveFrame: WsReplyStreamFrame = { type: 'chat.reply.stream', payload: {
+    done: true, delta: '', messageId: proactiveId, messageKind: 'proactive', finalContent: '早。',
+    requestIds: [], contentType: 'text', modelProvider: 'deepseek', timestamp: Date.now()
+  } }
+  const pendingBeforeProactive = services.chat.pendingState()
+  services.chat.handleReplyStream(proactiveFrame)
+  services.chat.handleReplyStream(proactiveFrame)
+  check('主动消息无需 requestId，重复投递不关联待发送请求',
+    msgRepo.getMessage(proactiveId)?.content === '早。' &&
+    JSON.stringify(services.chat.pendingState()) === JSON.stringify(pendingBeforeProactive))
 
   /* -------------------------------- 收尾 ------------------------------ */
   services.dispose()

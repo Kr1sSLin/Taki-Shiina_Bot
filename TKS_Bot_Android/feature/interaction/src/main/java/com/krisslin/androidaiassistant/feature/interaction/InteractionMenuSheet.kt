@@ -1,6 +1,11 @@
 package com.krisslin.androidaiassistant.feature.interaction
 
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -22,6 +27,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,9 +55,17 @@ fun InteractionMenuSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        // 设计稿：悬浮圆角卡片（左右下留 20，圆角 24），无拖拽条、无分隔线
+        containerColor = Color.Transparent,
+        dragHandle = null
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp)
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp))
+                .padding(vertical = 20.dp)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -62,15 +76,14 @@ fun InteractionMenuSheet(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "积分余额 ${state.balance}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             when {
                 state.error != null -> InteractionErrorBlock(
@@ -89,12 +102,10 @@ fun InteractionMenuSheet(
                             item = item,
                             onClick = { onItemSelected(item) }
                         )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
@@ -110,20 +121,24 @@ private fun InteractionItemRow(
             // US-1：余额不足的物品整体降透明度置灰；enabled=false 保证点击不会触发发送
             .alpha(if (item.affordable) 1f else DISABLED_ALPHA)
             .clickable(enabled = item.affordable, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // iconUrl 非空时应渲染远端图标，但本模块未依赖 coil，统一用服务端下发的 emoji 兜底
-        Text(
-            text = item.icon.ifBlank { FALLBACK_ICON },
-            fontSize = 28.sp,
-            modifier = Modifier.width(40.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
+        val icon = when (item.id) {
+            "coffee" -> R.drawable.gift_coffee
+            "noodles" -> R.drawable.gift_noodles
+            "gamepad" -> R.drawable.gift_controller
+            "white_dragon" -> R.drawable.gift_cigarette
+            "energy_bar" -> R.drawable.gift_chocolate
+            else -> null
+        }
+        if (icon != null) Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(36.dp))
+        else Text(text = item.icon.ifBlank { FALLBACK_ICON }, fontSize = 30.sp, modifier = Modifier.width(36.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.name,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))
@@ -134,7 +149,7 @@ private fun InteractionItemRow(
             )
         }
         if (item.affordable) {
-            TextButton(onClick = onClick) {
+            TextButton(onClick = onClick, colors = ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Text("送出")
             }
         } else {

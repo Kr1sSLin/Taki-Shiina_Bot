@@ -1,9 +1,19 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.kapt)
     alias(libs.plugins.hilt.android)
 }
+
+// Quick Tunnel origins are build inputs, never committed production endpoints.
+val devUri = URI(providers.gradleProperty("tksDevOrigin").orElse("https://staging.takishiinabot.top").get())
+require(devUri.scheme == "https" && devUri.host != null && devUri.userInfo == null &&
+    devUri.rawPath.orEmpty() in listOf("", "/") && devUri.rawQuery == null && devUri.rawFragment == null) {
+    "tksDevOrigin must be an HTTPS origin without credentials, path, query or fragment"
+}
+val devOrigin = "https://${devUri.rawAuthority}"
 
 android {
     namespace = "com.krisslin.androidaiassistant.core.network"
@@ -17,8 +27,8 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("String", "API_BASE_URL", "\"https://staging.takishiinabot.top/api/v1/\"")
-            buildConfigField("String", "WS_BASE_URL", "\"wss://staging.takishiinabot.top\"")
+            buildConfigField("String", "API_BASE_URL", "\"$devOrigin/api/v1/\"")
+            buildConfigField("String", "WS_BASE_URL", "\"wss://${devUri.rawAuthority}\"")
         }
     }
 

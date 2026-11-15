@@ -36,56 +36,66 @@
     <!-- Reveal animation duration (FR-W-UI-4: about 400 ms). -->
     <Duration x:Key="Tks.Duration.ThemeReveal">0:0:0.4</Duration>
 
-    <FontFamily x:Key="Tks.FontFamily">Segoe UI, Microsoft YaHei UI, sans-serif</FontFamily>
+    <FontFamily x:Key="Tks.FontFamily">Noto Sans SC, Microsoft YaHei UI, Segoe UI</FontFamily>
 
     <!-- ===================== Light palette colours ===================== -->
 
-    <Color x:Key="Tks.Light.Background">#FFF5F6F8</Color>
-    <Color x:Key="Tks.Light.Surface">#FFFFFFFF</Color>
-    <Color x:Key="Tks.Light.SurfaceAlt">#FFF0F2F5</Color>
-    <Color x:Key="Tks.Light.Border">#FFDCE0E6</Color>
-    <Color x:Key="Tks.Light.TextPrimary">#FF1B1F24</Color>
-    <Color x:Key="Tks.Light.TextSecondary">#FF5A6472</Color>
-    <Color x:Key="Tks.Light.Accent">#FF37A65C</Color>
-    <Color x:Key="Tks.Light.AccentSoft">#3337A65C</Color>
-    <Color x:Key="Tks.Light.BubbleUser">#FFDCEFD8</Color>
-    <Color x:Key="Tks.Light.BubbleBot">#FFFFFFFF</Color>
+    <Color x:Key="Tks.Light.Sidebar">#9EFBF8FF</Color>
+    <Color x:Key="Tks.Light.BackgroundVeil">#22FFFFFF</Color>
+    <Color x:Key="Tks.Light.Background">#FFF3EDFB</Color>
+    <Color x:Key="Tks.Light.Surface">#FFFBF8FF</Color>
+    <Color x:Key="Tks.Light.SurfaceAlt">#FFE7DFF1</Color>
+    <Color x:Key="Tks.Light.Border">#FFD5CBDF</Color>
+    <Color x:Key="Tks.Light.TextPrimary">#FF1F1B27</Color>
+    <Color x:Key="Tks.Light.TextSecondary">#FF4A4457</Color>
+    <Color x:Key="Tks.Light.Accent">#FF7C5CB0</Color>
+    <Color x:Key="Tks.Light.AccentSoft">#FFE6D9F7</Color>
+    <Color x:Key="Tks.Light.BubbleUser">#FFE6D9F7</Color>
+    <Color x:Key="Tks.Light.BubbleBot">#F5FBF8FF</Color>
     <Color x:Key="Tks.Light.BubbleFailed">#FFFDE7E6</Color>
+    <Color x:Key="Tks.Light.InputFill">#FFDCCFF2</Color>
+    <Color x:Key="Tks.Light.Success">#FF28623C</Color>
     <Color x:Key="Tks.Light.Danger">#FFD64545</Color>
     <Color x:Key="Tks.Light.Gain">#FF2E9E5B</Color>
     <Color x:Key="Tks.Light.Loss">#FFC2413C</Color>
-    <Color x:Key="Tks.Light.Focus">#FF2C5A8C</Color>
+    <Color x:Key="Tks.Light.Focus">#FF7C5CB0</Color>
     <Color x:Key="Tks.Light.Scrim">#66000000</Color>
-    <Color x:Key="Tks.Light.GlassTint">#CCFFFFFF</Color>
-    <Color x:Key="Tks.Light.OpaqueFrom">#FFFDFDFE</Color>
-    <Color x:Key="Tks.Light.OpaqueTo">#FFE7EAEF</Color>
+    <Color x:Key="Tks.Light.GlassTint">#94FBF8FF</Color>
+    <Color x:Key="Tks.Light.OpaqueFrom">#FFFBF8FF</Color>
+    <Color x:Key="Tks.Light.OpaqueTo">#FFF3EDFB</Color>
     <Color x:Key="Tks.Light.Doodle">#1A1B1F24</Color>
 
     <!-- ===================== Dark palette colours ===================== -->
 
-    <Color x:Key="Tks.Dark.Background">#FF0F1218</Color>
-    <Color x:Key="Tks.Dark.Surface">#FF171B22</Color>
-    <Color x:Key="Tks.Dark.SurfaceAlt">#FF1F242D</Color>
-    <Color x:Key="Tks.Dark.Border">#FF2C333E</Color>
-    <Color x:Key="Tks.Dark.TextPrimary">#FFE9EDF2</Color>
-    <Color x:Key="Tks.Dark.TextSecondary">#FF9AA5B4</Color>
-    <Color x:Key="Tks.Dark.Accent">#FF7A4FBF</Color>
-    <Color x:Key="Tks.Dark.AccentSoft">#447A4FBF</Color>
-    <Color x:Key="Tks.Dark.BubbleUser">#FF24313A</Color>
-    <Color x:Key="Tks.Dark.BubbleBot">#FF1B2028</Color>
+    <Color x:Key="Tks.Dark.Sidebar">#AD12121E</Color>
+    <Color x:Key="Tks.Dark.BackgroundVeil">#400A0A14</Color>
+    <Color x:Key="Tks.Dark.Background">#FF0A0A14</Color>
+    <Color x:Key="Tks.Dark.Surface">#FF12121E</Color>
+    <Color x:Key="Tks.Dark.SurfaceAlt">#FF26263A</Color>
+    <Color x:Key="Tks.Dark.Border">#FF303045</Color>
+    <Color x:Key="Tks.Dark.TextPrimary">#FFDCDCE6</Color>
+    <Color x:Key="Tks.Dark.TextSecondary">#FFB4B4CC</Color>
+    <Color x:Key="Tks.Dark.Accent">#FFA0A0E0</Color>
+    <Color x:Key="Tks.Dark.AccentSoft">#FF2E2E5C</Color>
+    <Color x:Key="Tks.Dark.BubbleUser">#FF2E2E5C</Color>
+    <Color x:Key="Tks.Dark.BubbleBot">#F512121E</Color>
     <Color x:Key="Tks.Dark.BubbleFailed">#FF3A2325</Color>
+    <Color x:Key="Tks.Dark.InputFill">#FF0B0B16</Color>
+    <Color x:Key="Tks.Dark.Success">#FFA7D8B0</Color>
     <Color x:Key="Tks.Dark.Danger">#FFFF8079</Color>
     <Color x:Key="Tks.Dark.Gain">#FF6BD08A</Color>
     <Color x:Key="Tks.Dark.Loss">#FFFF8A82</Color>
-    <Color x:Key="Tks.Dark.Focus">#FF9AC7FF</Color>
+    <Color x:Key="Tks.Dark.Focus">#FFB9A4FF</Color>
     <Color x:Key="Tks.Dark.Scrim">#99000000</Color>
-    <Color x:Key="Tks.Dark.GlassTint">#B3171B22</Color>
-    <Color x:Key="Tks.Dark.OpaqueFrom">#FF14181F</Color>
-    <Color x:Key="Tks.Dark.OpaqueTo">#FF0B0E13</Color>
+    <Color x:Key="Tks.Dark.GlassTint">#9912121E</Color>
+    <Color x:Key="Tks.Dark.OpaqueFrom">#FF12121E</Color>
+    <Color x:Key="Tks.Dark.OpaqueTo">#FF0A0A14</Color>
     <Color x:Key="Tks.Dark.Doodle">#33E9EDF2</Color>
 
     <!-- ===================== Brushes (rewritten on theme switch) ===================== -->
 
+    <SolidColorBrush x:Key="Tks.Brush.Sidebar" Color="{StaticResource Tks.Light.Sidebar}" />
+    <SolidColorBrush x:Key="Tks.Brush.BackgroundVeil" Color="{StaticResource Tks.Light.BackgroundVeil}" />
     <SolidColorBrush x:Key="Tks.Brush.Background" Color="{StaticResource Tks.Light.Background}" />
     <SolidColorBrush x:Key="Tks.Brush.Surface" Color="{StaticResource Tks.Light.Surface}" />
     <SolidColorBrush x:Key="Tks.Brush.SurfaceAlt" Color="{StaticResource Tks.Light.SurfaceAlt}" />
@@ -97,6 +107,8 @@
     <SolidColorBrush x:Key="Tks.Brush.BubbleUser" Color="{StaticResource Tks.Light.BubbleUser}" />
     <SolidColorBrush x:Key="Tks.Brush.BubbleBot" Color="{StaticResource Tks.Light.BubbleBot}" />
     <SolidColorBrush x:Key="Tks.Brush.BubbleFailed" Color="{StaticResource Tks.Light.BubbleFailed}" />
+    <SolidColorBrush x:Key="Tks.Brush.InputFill" Color="{StaticResource Tks.Light.InputFill}" />
+    <SolidColorBrush x:Key="Tks.Brush.Success" Color="{StaticResource Tks.Light.Success}" />
     <SolidColorBrush x:Key="Tks.Brush.Danger" Color="{StaticResource Tks.Light.Danger}" />
     <SolidColorBrush x:Key="Tks.Brush.Gain" Color="{StaticResource Tks.Light.Gain}" />
     <SolidColorBrush x:Key="Tks.Brush.Loss" Color="{StaticResource Tks.Light.Loss}" />
@@ -104,6 +116,12 @@
     <SolidColorBrush x:Key="Tks.Brush.Scrim" Color="{StaticResource Tks.Light.Scrim}" />
     <SolidColorBrush x:Key="Tks.Brush.GlassTint" Color="{StaticResource Tks.Light.GlassTint}" />
     <SolidColorBrush x:Key="Tks.Brush.Doodle" Color="{StaticResource Tks.Light.Doodle}" />
+
+    <!-- 页面背景 = 底色 + 背景图半透明叠加（日 0.66 / 夜 0.48），铺满裁切；ThemeApplier 切换时按同结构重建 -->
+    <DrawingBrush x:Key="Tks.Brush.PageBackground" Stretch="UniformToFill"><DrawingBrush.Drawing><DrawingGroup>
+        <GeometryDrawing Brush="#F3EDFB" Geometry="M 0,0 L 1672,0 L 1672,941 L 0,941 Z" />
+        <DrawingGroup Opacity="0.66"><ImageDrawing ImageSource="/TKSDesktop;component/Resources/Assets/background-day.png" Rect="0,0,1672,941" /></DrawingGroup>
+    </DrawingGroup></DrawingBrush.Drawing></DrawingBrush>
 
     <!-- Initial light glass material; ThemeApplier replaces these brushes on each theme switch. -->
     <LinearGradientBrush x:Key="Tks.Brush.GlassSurface" StartPoint="0,0" EndPoint="1,1">

@@ -15,7 +15,21 @@ public partial class ProfileView : UserControl
     {
         InitializeComponent();
     }
-    private void MakeupGuide_Click(object sender, RoutedEventArgs e) => MakeupHeading.BringIntoView();
+    internal void ShowLedger() => ShowSection(LedgerContent);
+
+    private void LedgerGuide_Click(object sender, RoutedEventArgs e) => ShowLedger();
+    private void MakeupGuide_Click(object sender, RoutedEventArgs e) => ShowSection(MakeupContent);
+    private void MakeupHistory_Click(object sender, RoutedEventArgs e) => ShowSection(MakeupHistoryContent);
+    private void Levels_Click(object sender, RoutedEventArgs e) => ShowSection(LevelsContent);
+    private void ProfileBack_Click(object sender, RoutedEventArgs e) => ShowSection(OverviewContent);
+
+    private void ShowSection(FrameworkElement section)
+    {
+        foreach (var item in new[] { OverviewContent, LedgerContent, MakeupContent, MakeupHistoryContent, LevelsContent })
+            item.Visibility = ReferenceEquals(item, section) ? Visibility.Visible : Visibility.Collapsed;
+        ProfileBack.Visibility = ReferenceEquals(section, OverviewContent) ? Visibility.Collapsed : Visibility.Visible;
+        ProfileScroll.ScrollToTop();
+    }
     private void CalendarDate_Selected(object? sender, SelectionChangedEventArgs e)
     {
         if (DataContext is ProfileViewModel profile && MakeupCalendar.SelectedDate is { } selected)

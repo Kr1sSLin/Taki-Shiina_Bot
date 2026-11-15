@@ -18,7 +18,7 @@
         Both sections are shown side by side so the page needs no tab state of its own.
     -->
 
-    <Grid Margin="{DynamicResource Tks.Space.Lg}">
+    <Grid Margin="28,28,28,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -32,7 +32,8 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Orientation="Horizontal">
-                <TextBlock Style="{StaticResource Tks.Text.Title}" Text="{Binding TitleText}" />
+                <Button x:Name="ArchiveBack" Style="{StaticResource Tks.Button.Ghost}" Content="‹" FontSize="22" Click="ArchiveBack_Click" Visibility="Collapsed" AutomationProperties.Name="{local:I18n history.title}" />
+                <TextBlock x:Name="PageTitle" FontSize="24" Style="{StaticResource Tks.Text.Title}" Text="{Binding TitleText}" />
                 <Border Style="{StaticResource Tks.Badge}" Margin="8,0,0,0"
                         Visibility="{Binding HasUnread, Converter={StaticResource Tks.BoolToVisibility}}">
                     <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding UnreadText}" />
@@ -40,6 +41,8 @@
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="ArchiveButton" Style="{StaticResource Tks.Button.Ghost}" Content="{Binding FactsTitle}" Click="Archive_Click" />
+                <Button x:Name="RemindersButton" Style="{StaticResource Tks.Button.Ghost}" Content="{local:I18n reminder.title}" Click="Reminders_Click" Visibility="Collapsed" />
                 <Button Style="{StaticResource Tks.Button.Ghost}"
                         Content="{Binding MarkAllReadText}"
                         Command="{Binding MarkAllReadCommand}"
@@ -54,11 +57,11 @@
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="FactsColumn" Width="*" />
             </Grid.ColumnDefinitions>
 
             <!-- Notifications -->
-            <DockPanel Grid.Column="0" Margin="0,0,16,0">
+            <DockPanel x:Name="NotificationsPane" Grid.Column="0" Margin="0,0,16,0">
                 <TextBlock DockPanel.Dock="Top" Style="{StaticResource Tks.Text.Body}"
                            Margin="0,0,0,8"
                            Text="{Binding NotificationsTitle}" />
@@ -94,7 +97,7 @@
             </DockPanel>
 
             <!-- Facts and server-authoritative permission management -->
-            <DockPanel Grid.Column="1">
+            <DockPanel x:Name="FactsPane" Grid.Column="0" Grid.ColumnSpan="2" Visibility="Collapsed">
                 <TextBlock DockPanel.Dock="Top" Style="{StaticResource Tks.Text.Body}"
                            Margin="0,0,0,8"
                            Text="{Binding FactsTitle}" />
@@ -112,28 +115,7 @@
                            Text="{Binding EmptyText}"
                            Visibility="{Binding IsFactEmpty, Converter={StaticResource Tks.BoolToVisibility}}" />
 
-                <Border DockPanel.Dock="Bottom" Style="{StaticResource Tks.Card}" Margin="0,8,0,0">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding FactDetailText}"
-                                   TextWrapping="Wrap" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding PermissionStatusText}"
-                                   Margin="0,4,0,0" TextWrapping="Wrap" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="0,8,0,0"
-                                Content="{Binding PermissionActionText}" Command="{Binding ChangePermissionCommand}"
-                                IsEnabled="{Binding CanChangePermission}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,0"
-                                   Text="{Binding CorrectionLabelText}" />
-                        <TextBox MaxLength="2000" Text="{Binding CorrectionText, UpdateSourceTrigger=PropertyChanged}"
-                                 IsEnabled="{Binding CanCorrectFact}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
-                                   Text="{Binding CorrectionHintText}" TextWrapping="Wrap" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
-                                   Text="{Binding CorrectionStatusText}" TextWrapping="Wrap" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="0,8,0,0"
-                                Content="{Binding CorrectFactButtonText}" Command="{Binding CorrectFactCommand}"
-                                IsEnabled="{Binding CanCorrectFact}" />
-                    </StackPanel>
-                </Border>
+
 
                 <ItemsControl ItemsSource="{Binding Facts}">
                     <ItemsControl.Template>
@@ -161,6 +143,32 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </DockPanel>
+        </Grid>
+        <Grid Grid.RowSpan="2" Background="{DynamicResource Tks.Brush.Scrim}" Visibility="{Binding SelectedFact, Converter={StaticResource Tks.NullToVisibility}}">
+                <Border Style="{StaticResource Tks.Style.GlassPanel}" Padding="24" MaxWidth="520" Width="480" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Title}" Text="{local:I18n history.detail}" Margin="0,0,0,12" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding FactDetailText}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding PermissionStatusText}"
+                                   Margin="0,4,0,0" TextWrapping="Wrap" />
+                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="0,8,0,0"
+                                Content="{Binding PermissionActionText}" Command="{Binding ChangePermissionCommand}"
+                                IsEnabled="{Binding CanChangePermission}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,0"
+                                   Text="{Binding CorrectionLabelText}" />
+                        <TextBox MaxLength="2000" Text="{Binding CorrectionText, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding CanCorrectFact}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
+                                   Text="{Binding CorrectionHintText}" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
+                                   Text="{Binding CorrectionStatusText}" TextWrapping="Wrap" />
+                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="0,8,0,0"
+                                Content="{Binding CorrectFactButtonText}" Command="{Binding CorrectFactCommand}"
+                                IsEnabled="{Binding CanCorrectFact}" />
+                        <Button Style="{StaticResource Tks.Button.Ghost}" HorizontalAlignment="Right" Content="{Binding CloseText}" Click="CloseDetail_Click" />
+                    </StackPanel>
+                </Border>
         </Grid>
     </Grid>
 </UserControl>

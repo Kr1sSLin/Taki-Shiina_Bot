@@ -13,8 +13,10 @@ import com.krisslin.androidaiassistant.core.database.repository.MessageRole
 import com.krisslin.androidaiassistant.core.database.repository.MessageStatus
 import com.krisslin.androidaiassistant.core.network.api.ChatApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -38,6 +40,7 @@ internal class ChatImageAttachmentManager(
 ) {
     companion object {
         private const val MAX_IMAGE_BYTES = 20 * 1024 * 1024
+        private const val MAX_OUTGOING_IMAGE_BYTES = 14_000_000
         const val MAX_IMAGE_TIPS = "图片超过 20MB 限制"
     }
 
@@ -160,17 +163,20 @@ internal class ChatImageAttachmentManager(
         return "remote_${digest.joinToString("") { "%02x".format(it) }}"
     }
 
-    suspend fun prepare(text: String, selectedImages: List<ChatAttachmentUi>): AttachmentResult<OutgoingPayload> {
+    suspend fun prepare(text: String, selectedImages: List<ChatAttachmentUi>): AttachmentResult<OutgoingPayload> = withContext(Dispatchers.IO) {
         val encoded = mutableListOf<OutgoingImage>()
+        var totalBytes = 0
         for (item in selectedImages.take(3)) {
-            val uri = runCatching { Uri.parse(item.localUri) }.getOrNull() ?: continue
+            val uri = Uri.parse(item.localUri)
             val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-                ?: return AttachmentResult(error = "读取图片失败")
-            if (bytes.size > MAX_IMAGE_BYTES) return AttachmentResult(error = MAX_IMAGE_TIPS)
+                ?: return@withContext AttachmentResult(error = "读取图片失败")
+            totalBytes += bytes.size
+            if (totalBytes > MAX_OUTGOING_IMAGE_BYTES) return@withContext AttachmentResult(error = "图片总大小超过 14 MB，请减少图片或压缩后重试")
+            if (bytes.isEmpty()) return@withContext AttachmentResult(error = "图片文件为空，请重新选择")
             encoded += OutgoingImage(item, Base64.encodeToString(bytes, Base64.NO_WRAP))
         }
-        if (encoded.isEmpty() && text.isBlank()) return AttachmentResult(error = "消息内容不能为空")
-        return AttachmentResult(value = OutgoingPayload(text, encoded))
+        if (encoded.isEmpty() && text.isBlank()) return@withContext AttachmentResult(error = "消息内容不能为空")
+        AttachmentResult(value = OutgoingPayload(text, encoded))
     }
 
     fun createUiAttachment(uri: Uri): AttachmentResult<ChatAttachmentUi> {

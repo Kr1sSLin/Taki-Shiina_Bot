@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -34,6 +35,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.krisslin.androidaiassistant.core.network.auth.TokenState
 import com.krisslin.androidaiassistant.core.push.AppNotifier
+import com.krisslin.androidaiassistant.core.ui.TakiBackground
 import com.krisslin.androidaiassistant.feature.auth.AuthRoute
 import com.krisslin.androidaiassistant.feature.chat.ChatRoute
 import com.krisslin.androidaiassistant.core.ui.theme.ThemeMode
@@ -94,15 +96,17 @@ class MainActivity : FragmentActivity() {
                     ThemeMode.DARK -> true
                 }
             ) { effectiveDark ->
-                Surface {
-                    AppRoot(
-                        isDarkMode = effectiveDark,
-                        targetMessageId = notificationMessageId,
-                        onToggleTheme = {
-                            val nextMode = if (effectiveDark) ThemeMode.LIGHT else ThemeMode.DARK
-                            themeStore.updateThemeMode(nextMode)
-                        }
-                    )
+                TakiBackground(isDark = effectiveDark) {
+                    Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
+                        AppRoot(
+                            isDarkMode = effectiveDark,
+                            targetMessageId = notificationMessageId,
+                            onToggleTheme = {
+                                val nextMode = if (effectiveDark) ThemeMode.LIGHT else ThemeMode.DARK
+                                themeStore.updateThemeMode(nextMode)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -192,6 +196,7 @@ private fun AppRoot(
             MainPage.SETTINGS -> pageStateHolder.SaveableStateProvider(MainPage.SETTINGS) {
                 BackHandler { mainPage = MainPage.CHAT }
                 SettingsRoute(
+                    versionName = BuildConfig.VERSION_NAME,
                     onBack = { mainPage = MainPage.CHAT },
                     onNavigateToWeather = { mainPage = MainPage.WEATHER_SETTINGS },
                     onNavigateToNotificationCenter = { mainPage = MainPage.NOTIFICATION_CENTER }

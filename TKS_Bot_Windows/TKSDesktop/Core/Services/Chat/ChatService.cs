@@ -555,8 +555,18 @@ public sealed class ChatService : IChatService, IInteractionDelivery, IDisposabl
         var requestId = reply.RequestId;
         if (string.IsNullOrWhiteSpace(requestId))
         {
-            // 顶层 requestId 是归属依据（陷阱 1）；缺失时无法安全落库。
-            _logger.LogWarning("chat.reply.stream 缺少顶层 requestId，已忽略");
+            var payload = reply.Payload;
+            if (payload.Done && payload.MessageKind is ("proactive" or "greeting")
+                && payload.RequestIds is null or { Count: 0 } && !string.IsNullOrWhiteSpace(payload.MessageId))
+            {
+                var content = HistoryText.StripTimestampPrefix(payload.FinalContent ?? string.Empty);
+                var written = await PersistBotReplyAsync(payload.MessageId, content,
+                    payload.Timestamp is > 0 ? payload.Timestamp.Value : NowMs, payload).ConfigureAwait(false);
+                if (written.Count > 0)
+                {
+                    await NotifyBotReplyAsync(payload, written[0]).ConfigureAwait(false);
+                }
+            }
             return;
         }
 
@@ -627,8 +637,13 @@ public sealed class ChatService : IChatService, IInteractionDelivery, IDisposabl
         {
             if (!success && response?.RecoveryAction == "resend_new_request")
             {
-                await HandleBotErrorAsync(new(requestId, new() { ErrorCode = errorCode, Message = response.MessageText,
-                    RequestIds = response.RequestIds ?? response.MergedRequestIds, RecoveryAction = response.RecoveryAction })).ConfigureAwait(false);
+                await HandleBotErrorAsync(new(requestId, new()
+                {
+                    ErrorCode = errorCode,
+                    Message = response.MessageText,
+                    RequestIds = response.RequestIds ?? response.MergedRequestIds,
+                    RecoveryAction = response.RecoveryAction
+                })).ConfigureAwait(false);
                 return;
             }
             var existing = await _repository.GetMessageAsync(requestId).ConfigureAwait(false);

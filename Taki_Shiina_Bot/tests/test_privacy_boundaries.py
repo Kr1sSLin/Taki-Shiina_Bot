@@ -3,6 +3,7 @@ from io import BytesIO, StringIO
 import json
 import logging
 import pathlib
+import sqlite3
 import sys
 import unittest
 from unittest.mock import patch
@@ -220,6 +221,15 @@ class PrivacyLoggingBoundaryTests(unittest.TestCase):
         self.assertIn("exception=RuntimeError", self.output.getvalue())
         self.assertNotIn("synthetic-private", self.output.getvalue())
 
+    def test_sqlite_error_code_survives_without_exception_text(self):
+        error = sqlite3.OperationalError("synthetic-private-database")
+        error.sqlite_errorname = "SQLITE_BUSY"
+        self.logger.error("%s", error)
+        text = self.output.getvalue()
+        self.assertIn("exception=OperationalError", text)
+        self.assertIn("sqlite=SQLITE_BUSY", text)
+        self.assertNotIn("synthetic-private", text)
+
     def test_arbitrary_extra_fields_and_preformatted_exception_are_removed(self):
         record = self.logger.makeRecord("synthetic.model", logging.ERROR, "secret-path", 20, "synthetic-private", (), None)
         record.body = "synthetic-private-extra"
@@ -241,6 +251,63 @@ class PrivacyLoggingBoundaryTests(unittest.TestCase):
         for text in (self.output.getvalue(), second_output.getvalue()):
             self.assertIn("exception=OSError", text)
             self.assertNotIn("synthetic-private", text)
+
+    def test_worker_diagnostics_keep_only_whitelisted_metadata(self):
+        logger = logging.Logger("services.durable_worker")
+        args = ("renewal", "StorageBusy", "SQLITE_BUSY", "extract", "a" * 32, 2)
+        record = logger.makeRecord(logger.name, logging.WARNING, "", 1,
+                                   "worker_failure phase=%s exception=%s sqlite=%s kind=%s job=%s attempt=%s", args, None)
+        safe = PrivacyLogFilter().filter(record)
+        text = PrivacyLogFilter().filter(safe).getMessage()
+        for value in ("exception=StorageBusy", "phase=renewal", "sqlite=SQLITE_BUSY", "kind=extract", "job=" + "a" * 32, "attempt=2"):
+            self.assertIn(value, text)
+        record = logger.makeRecord(logger.name, logging.WARNING, "", 1,
+                                   "worker_failure phase=%s exception=%s sqlite=%s kind=%s job=%s attempt=%s",
+                                   ("synthetic-private", "StorageBusy", "synthetic-private", "synthetic-private", "synthetic-private", 99), None)
+        self.assertNotIn("synthetic-private", PrivacyLogFilter().filter(record).getMessage())
+
+    def test_checker_fault_logging_shows_only_fixed_reason_codes(self):
+        for reason, retry, expected in (("invalid_json", True, "invalid_json retry=1"),
+                                        ("private-value", "private-value", "unknown retry=0")):
+            record = logging.LogRecord("services.reply_check", logging.WARNING, "", 1,
+                                       "checker_fault reason=%s retry=%s", (reason, retry), None)
+            text = PrivacyLogFilter().filter(record).getMessage()
+            self.assertIn("checker_fault reason=" + expected, text)
+            self.assertNotIn("private-value", text)
+
+    def test_extraction_logging_shows_only_fixed_fields(self):
+        message = "extract_fault stage=%s reason=%s count=%s ms=%s"
+        for args, expected in (
+            (("commit", "commit_conflict", 12, 34), "stage=commit reason=commit_conflict count=12 ms=34"),
+            (("private", "private", "private", -1), "stage=unknown reason=unknown count=unknown ms=unknown"),
+        ):
+            record = logging.LogRecord("services.chat_runtime", logging.WARNING, "", 1, message, args, None)
+            text = PrivacyLogFilter().filter(record).getMessage()
+            self.assertIn(expected, text)
+            self.assertNotIn("private", text)
+
+    def test_recent_exchanges_logging_keeps_only_fixed_fields(self):
+        message = "recent_exchanges count=%s reason=%s"
+        for count, reason, expected in ((1, "ok", "1 reason=ok"),
+                                        (0, "memory_invalid", "0 reason=memory_invalid"),
+                                        (20, "context_budget", "20 reason=context_budget"),
+                                        ("private-value", "private-value", "unknown reason=unknown")):
+            record = logging.LogRecord("services.reliable_chat_store", logging.INFO, "", 1, message, (count, reason), None)
+            text = PrivacyLogFilter().filter(PrivacyLogFilter().filter(record)).getMessage()
+            self.assertIn("recent_exchanges count=" + expected, text)
+            self.assertNotIn("private-value", text)
+
+    def test_model_usage_logging_never_formats_private_metadata(self):
+        logger = logging.Logger("services.public_policy")
+        message = "model_usage task=%s model=%s prompt=%s completion=%s cache_hit=%s job=%s attempt=%s"
+        record = logger.makeRecord(logger.name, logging.INFO, "", 1, message,
+                                   ("memory_relation_scan", "deepseek-v4-flash", 100, 20, 80, "a" * 32, 1), None)
+        text = PrivacyLogFilter().filter(record).getMessage()
+        for value in ("task=memory_relation_scan", "model=deepseek-v4-flash", "prompt=100", "completion=20", "cache_hit=80"):
+            self.assertIn(value, text)
+        bad = logger.makeRecord(logger.name, logging.INFO, "", 1, message,
+                                ("synthetic-private", "synthetic-private", "synthetic-private", -1, None, "synthetic-private", -1), None)
+        self.assertNotIn("synthetic-private", PrivacyLogFilter().filter(bad).getMessage())
 
     def test_payload_objects_are_never_stringified_and_handler_install_is_idempotent(self):
         class Unformattable:

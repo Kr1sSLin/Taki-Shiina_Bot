@@ -1,20 +1,13 @@
 #!/usr/bin/env node
 /**
- * 程序化生成占位图标资源。
- *
- * 背景（FR-UI-8 / §11.2）：PRD 要求「请设计另出符合 XDG Icon Theme 的
- * 16/32/48/64/128/256/512 多尺寸切图」，但 `视觉资产/` 目录当前仅有 `熊猫图像.txt`，
- * 美术资源尚未交付。因此本脚本按「熊猫」意象生成**占位**图标，
- * 保证托盘、窗口、桌面快捷方式与打包产物不会出现空图标/破图。
- *
- * 交付形式完全符合 XDG Icon Theme 规范（多尺寸 PNG + `index.theme`），
- * 后续美术资源到位后**直接替换同名 PNG** 即可，无需改代码。
+ * 同步正式应用图标到打包目录，生成等级和物品占位图及 XDG 索引。
+ * 应用与托盘图标直接使用 resources/icons 中已交付的头像切图。
  *
  * 依赖：仅 Node 内置 `zlib`。用法：`npm run icons`
  */
 
 import { deflateSync } from 'node:zlib'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -313,32 +306,13 @@ function main() {
   mkdirSync(APPICON_DIR, { recursive: true })
   const written = []
 
-  // 应用图标：多尺寸（FR-UI-8）
+  // 应用与托盘已使用正式头像；只同步打包切图，不再生成占位图覆盖。
   for (const size of SIZES) {
-    const rgba = drawPanda(size, { bg: size >= 48 ? [244, 246, 250, 255] : null })
-    written.push(writeIcon(`tks-${size}.png`, size, rgba))
-    // 同时输出 electron-builder 约定的 `{size}x{size}.png`（仅应用图标）
     const appIcon = join(APPICON_DIR, `${size}x${size}.png`)
-    writeFileSync(appIcon, encodePng(size, size, rgba))
+    copyFileSync(join(ICON_DIR, `tks-${size}.png`), appIcon)
     written.push(appIcon)
   }
-  // 桌面/打包主图标
-  const mainIcon = drawPanda(512, { bg: [244, 246, 250, 255] })
-  written.push(writeIcon('icon.png', 512, mainIcon))
-  writeFileSync(join(APPICON_DIR, 'icon.png'), encodePng(512, 512, mainIcon))
-
-  // 托盘图标（在线 / 离线 / 未读），22px 与 44px（HiDPI）
-  const trayVariants = {
-    'tray-online': [58, 178, 106, 255],
-    'tray-offline': [150, 156, 166, 255],
-    'tray-unread': [232, 88, 96, 255]
-  }
-  for (const [name, color] of Object.entries(trayVariants)) {
-    for (const size of [22, 44]) {
-      const suffix = size === 22 ? '' : '@2x'
-      written.push(writeIcon(`${name}${suffix}.png`, size, drawTrayGlyph(size, color)))
-    }
-  }
+  copyFileSync(join(ICON_DIR, 'icon.png'), join(APPICON_DIR, 'icon.png'))
 
   // 等级徽章占位（FR-LV-2：配色按「视觉资产/熊猫图像.txt」，最终以 /level/config 驱动）
   const levelColors = {
@@ -387,8 +361,7 @@ function main() {
   ].join('\n')
   writeFileSync(join(ICON_DIR, 'index.theme'), indexTheme)
 
-  console.log(`已生成 ${written.length} 个占位图标 → ${ICON_DIR}`)
-  console.log('提示：正式美术资源到位后，直接替换同名 PNG 即可，无需修改代码。')
+  console.log(`已同步应用图标并生成等级、物品占位图 → ${ICON_DIR}`)
 }
 
 main()

@@ -11,6 +11,7 @@ from services.contracts import ChatCommand, Domain
 from services.domain_cipher import DomainCipher
 from services.foundation_store import PermissionDenied, VersionConflict
 from services.reliable_chat_store import ReliableChatStore
+from services.temporal_weight_migration import apply_preview, preview
 
 
 class MemoryStageBTests(unittest.TestCase):
@@ -61,9 +62,9 @@ class MemoryStageBTests(unittest.TestCase):
     def data(self, fact_id):
         return self.store.read_fact("owner", fact_id)["data"]
 
-    def test_a01_temporary_expressions_promote_at_exact_weights(self):
+    def test_a01_temporary_expressions_start_formal_without_repeated_evidence_bonus(self):
         ids = []
-        for expected in (3, 4, 5, 6):
+        for expected in (6, 6, 6, 6):
             result, *_ = self.express(self.temporary(), text="我今天想喝咖啡")
             ids += result
             data = self.data(result[0])
@@ -82,15 +83,13 @@ class MemoryStageBTests(unittest.TestCase):
             job = self.store.claim(kinds={"extract"})
             all_ids += self.store.commit_extraction(job, [self.temporary(), self.temporary()])
         self.assertEqual(len(set(all_ids)), 1)
-        self.assertEqual(self.data(all_ids[0])["weight"], 3)
+        self.assertEqual(self.data(all_ids[0])["weight"], 6)
         self.assertTrue(all(r["duplicate"] for r in self.store.accept(commands)))
         with self.assertRaises(VersionConflict):
             self.store.commit_extraction(job, [self.evidence()])
-        self.assertEqual(self.data(all_ids[0])["weight"], 3)
+        self.assertEqual(self.data(all_ids[0])["weight"], 6)
 
-    def test_a03_promotion_turn_cannot_also_score_usage(self):
-        for _ in range(3):
-            self.express(self.temporary(), text="我今天想喝咖啡")
+    def test_a03_initial_turn_cannot_also_score_usage(self):
         ids, _, _, snapshot = self.express(self.temporary(), text="我今天想喝咖啡", use=True)
         self.assertEqual(len(snapshot["memory_refs"]), 1)
         self.assertEqual(self.data(ids[0])["weight"], 6)
@@ -160,8 +159,9 @@ class MemoryStageBTests(unittest.TestCase):
             self.store.commit_reply(job, snapshot, {"reply": "基于旧事实的草稿"})
 
     def test_a04_candidate_and_raw_chat_history_are_not_reply_context(self):
-        for _ in range(3):
-            ids, *_ = self.express(self.temporary(), text="我今天想喝咖啡")
+        with patch("services.memory_store.initial_weight", return_value=3):
+            for _ in range(3):
+                ids, *_ = self.express(self.temporary(), text="我今天想喝咖啡")
         self.assertEqual(self.data(ids[0])["weight"], 5)
         self.assertEqual(self.store.select_memories("owner", "咖啡"), [])
         self.assertEqual(self.store.history("owner", for_model=True), [])
@@ -220,6 +220,8 @@ class MemoryStageBTests(unittest.TestCase):
             recovered.select_memories("owner", "咖啡")
         with self.assertRaises(PermissionDenied):
             recovered.verify_restored_permissions(self.store.change_head()+1)
+        _, _, _, next_snapshot = self.express(text="换个话题", complete=False)
+        self.assertNotIn("咖啡", str(next_snapshot.get("recent_exchanges", [])))
         self.store.set_permission("owner", fact, enabled=True, expected_revision=revision)
         self.assertEqual(self.data(fact)["weight"], 6)
 
@@ -406,7 +408,8 @@ class MemoryStageBTests(unittest.TestCase):
 
     def test_existing_allowed_candidates_can_strengthen_while_unknown_ids_wait_for_review(self):
         fact = self.formal()
-        ids, *_ = self.express(self.temporary("牛奶"), text="我今天想喝牛奶")
+        with patch("services.memory_store.initial_weight", return_value=3):
+            ids, *_ = self.express(self.temporary("牛奶"), text="我今天想喝牛奶")
         other = ids[0]
         self.store.set_permission("owner", fact, enabled=False, expected_revision=self.store.read_fact("owner", fact)["revision"])
         self.express(self.temporary("牛奶"), text="我今天想喝牛奶")
@@ -436,12 +439,70 @@ class MemoryStageBTests(unittest.TestCase):
             with self.assertRaises(PermissionDenied):
                 self.store.read_fact("owner", fact, for_model=True)
 
-    def test_explicit_remember_request_does_not_skip_temporary_evidence_threshold(self):
+    def test_explicit_plan_starts_formal_but_is_not_yet_current(self):
         statement = "你记住我明天去京都"
         item = self.evidence("用户计划明天去京都", statement, temporal_type="plan", temporal_validity={"from": 1100, "until": 2000, "expression": "明天", "timezone": "Asia/Shanghai", "precision": "day"})
         ids, *_ = self.express(item, text=statement)
-        self.assertEqual(self.data(ids[0])["weight"], 3)
-        self.assertEqual(self.data(ids[0])["stage"], "candidate")
+        self.assertEqual(self.data(ids[0])["weight"], 6)
+        self.assertEqual(self.data(ids[0])["stage"], "formal")
+        self.assertEqual(self.store.select_memories("owner", "京都"), [])
+
+    def test_temporal_history_uses_verified_source_beyond_raw_window(self):
+        location = "我在宿舍"
+        plan = "我明天计划去京都"
+        first, *_ = self.express(self.evidence("用户在宿舍", location, temporal_type="current_state"), text=location)
+        second, *_ = self.express(self.evidence("用户计划去京都", plan, temporal_type="plan",
+            temporal_validity={"from": 1100, "until": 2000, "expression": "明天", "timezone": "Asia/Shanghai",
+                               "precision": "day"}), text=plan)
+        self.now += 25 * 3600
+        query = "我当时在哪？去京都后来怎样？"
+        _, _, job, turn = self.express(text=query, complete=False)
+        self.assertNotIn("recent_exchanges", turn)
+        self.assertEqual(self.store.select_memories("owner", query), [])
+        refs = self.store.prepare_memories(turn, query)
+        self.assertEqual({r["fact_id"] for r in refs}, set(first + second))
+        self.assertTrue(all(r["recall_mode"] == "historical" and r["stated_at"] for r in refs))
+        self.assertEqual(sum(self.data(f)["weight"] for f in first + second), 12)
+        source_id = self.data(first[0])["source"]
+        with self.store._transaction() as conn:
+            conn.execute("DELETE FROM requests WHERE id=?", (source_id,))
+        with self.assertRaises(VersionConflict):
+            self.store.assert_snapshot(turn)
+        with self.assertRaises(VersionConflict):
+            self.store.commit_reply(job, turn, {"reply": "不应提交"})
+
+    def test_legacy_temporal_weight_migration_rechecks_provenance_and_permission(self):
+        with patch("services.memory_store.initial_weight", return_value=3):
+            first, *_ = self.express(self.temporary("茶"), text="我今天想喝茶")
+            second, *_ = self.express(self.temporary("牛奶"), text="我今天想喝牛奶")
+            self.express(self.temporary("牛奶"), text="我今天想喝牛奶")
+            third, *_ = self.express(self.temporary("咖啡"), text="我今天想喝咖啡")
+            self.express(self.temporary("咖啡"), text="我今天想喝咖啡")
+            self.express(self.temporary("咖啡"), text="我今天想喝咖啡")
+        self.store.put_fact("owner", "unverified", Domain.USER_FACT,
+            {"text": "未经验证", "stage": "candidate", "truth_status": "accepted", "subject": "user",
+             "enabled": True, "weight": 3, "temporal_type": "plan"}, expected_revision=0)
+        ids = [first[0], second[0], third[0]]
+        before = {f: self.store.read_fact("owner", f) for f in ids}
+        approved = preview(self.store, "owner")
+        by_id = {row["fact_id"]: row for row in approved}
+        self.assertEqual([by_id[f]["old_score"] for f in ids], [0.3, 0.4, 0.5])
+        self.assertTrue(all(by_id[f]["eligible"] and by_id[f]["explicit_evidence"] for f in ids))
+        self.assertFalse(by_id["unverified"]["eligible"])
+        self.assertEqual({f: self.store.read_fact("owner", f) for f in ids}, before)
+        self.store.set_permission("owner", second[0], enabled=False, expected_revision=before[second[0]]["revision"])
+        changed = apply_preview(self.store, "owner", approved)
+        self.assertCountEqual(changed["updated"], first + third)
+        self.assertEqual(changed["conflicts"], second)
+        keys = ("first_recorded_at", "revision_id", "source", "temporal_validity", "permission_version")
+        for f in first + third:
+            current = self.data(f)
+            self.assertEqual((current["weight"], current["stage"]), (6, "formal"))
+            self.assertEqual({k: current[k] for k in keys}, {k: before[f]["data"][k] for k in keys})
+        second_pass = apply_preview(self.store, "owner", approved)
+        self.assertEqual(second_pass["updated"], [])
+        self.assertCountEqual(second_pass["skipped"], first + third)
+        self.assertEqual(second_pass["conflicts"], second)
 
 
 if __name__ == "__main__":

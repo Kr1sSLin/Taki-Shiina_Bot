@@ -38,5 +38,15 @@ Android AI 对话助手（Kotlin / Compose，多模块）。
 
 Linux 对应命令为 `./gradlew :app:assembleDebug`。
 产物为 `app/build/outputs/apk/debug/app-debug.apk`。
+若测试域名暂时不可达，可在构建时指定已验证的测试入口（仅 HTTPS 域名，不含路径）：
+
+```powershell
+.\gradlew.bat :app:assembleDebug -PtksDevOrigin=https://当前测试入口域名
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+此参数同时设置 REST 和 WebSocket 地址；USB 只负责安装，不会替换包内地址或自动转发网络。
+临时隧道失效或更换域名后，须使用新入口重新构建并覆盖安装；后端健康检查为 `/healthz`。
+
 测试后端需为 staging 域名配置有效 HTTPS 证书，并把 `/api/v1/` 与 `/ws/chat` 代理至测试后端。
 正式 `release` 的包名、版本号和签名配置不受此区分影响。

@@ -67,9 +67,10 @@ export const zhCN = {
 
   /* ------------------------------ 聊天 ------------------------------ */
   'chat.title': '椎名立希',
+  'chat.levelSummary': '陪伴 {days} 天 · {points} 积分',
   'chat.subtitle.online': '在线',
   'chat.subtitle.offline': '离线',
-  'chat.placeholder': '说点什么…',
+  'chat.placeholder': '输入消息…',
   'chat.send': '发送',
   'chat.notConnected': '未连接到服务器',
   'chat.typing.generic': '立希正在输入…',
@@ -152,6 +153,19 @@ export const zhCN = {
   /* ------------------------------ 设置 ------------------------------ */
   'settings.title': '设置',
   'settings.section.appearance': '外观',
+  'settings.overview.appearance': '外观与显示',
+  'settings.overview.notifications': '通知与打扰',
+  'settings.overview.general': '通用',
+  'settings.overview.desktop': '桌面偏好',
+  'settings.overview.messageNotifications': '消息通知',
+  'settings.overview.enabled': '已开启',
+  'settings.overview.disabled': '已关闭',
+  'settings.overview.viewNotifications': '查看通知',
+  'settings.overview.close': '关闭窗口后',
+  'settings.overview.sendKey': '发送方式',
+  'settings.overview.sendEnter': 'Enter 发送',
+  'settings.overview.sendCtrlEnter': 'Ctrl+Enter 发送',
+  'settings.overview.done': '完成',
   'settings.section.connection': '连接',
   'settings.section.behavior': '行为',
   'settings.section.notifications': '通知',
@@ -256,8 +270,9 @@ export const zhCN = {
 
   /* ------------------------------ 导航 ------------------------------ */
   'nav.chat': '聊天',
-  'nav.history': '历史',
-  'nav.profile': '我的',
+  'nav.history': '历史与记忆',
+  'nav.profile': '我的陪伴',
+  'nav.notifications': '通知中心',
   'nav.settings': '设置',
 
   /* ------------------------------ 历史 / 记忆 ------------------------------ */
@@ -299,8 +314,9 @@ export const zhCN = {
   /* ------------------------------ 互动 / 积分 / 等级 ------------------------------ */
   'interaction.open': '互动',
   'interaction.title': '送点东西',
+  'interaction.send': '送出',
   'interaction.balance': '当前积分 {n}',
-  'interaction.cost': '{n} 积分',
+  'interaction.cost': '消耗 {n} 积分',
   'interaction.needMore': '还差 {n} 积分',
   'interaction.disabled.offline': '离线状态下不可送礼',
   'interaction.sending': '立希正在反应…',
@@ -310,8 +326,14 @@ export const zhCN = {
   'interaction.empty': '暂无可用物品',
   'interaction.titleWithText': '附言会一起发给立希',
 
-  'profile.title': '我的',
+  'profile.title': '我的陪伴',
   'profile.level': '当前等级',
+  'profile.growth': '熊猫成长等级',
+  'profile.streakSummary': '已连续陪伴 {n} 天',
+  'profile.availableMakeup': '可用补签卡',
+  'profile.milestones': '成长里程碑',
+  'profile.milestone.reached': '已达成',
+  'profile.milestone.locked': '待解锁',
   'profile.level.none': '刚刚开始',
   'profile.continuousDays': '连续陪伴',
   'profile.days': '{n} 天',
@@ -327,7 +349,7 @@ export const zhCN = {
   'profile.makeupCards': '补签卡',
   'profile.makeupCards.available': '可用 {n} 张',
   'profile.makeupCards.rules': '每月发放 {monthly} 张，可跨月结转，上限 {max} 张',
-  'profile.makeupCards.goCalendar': '去补签',
+  'profile.makeupCards.goCalendar': '使用补签卡',
   'profile.ledger': '积分流水',
   'profile.ledger.filter.reason': '按事由筛选',
   'profile.levelGuide': '等级说明',
@@ -423,7 +445,7 @@ export const zhCN = {
   'points.ledger.noMore': '没有更多了',
   'points.levelGuide.serverHint': '等级阈值由服务端下发，可在不发版的情况下随时调整',
   'points.levelGuide.current': '当前等级',
-  'points.makeup.monthTitle': '{year} 年 {month} 月',
+  'points.makeup.monthTitle': '{year}年{month}月',
   'points.makeup.selectDate': '选择 {date} 补签',
 
   /* -------------------------------------------------------------------------- */

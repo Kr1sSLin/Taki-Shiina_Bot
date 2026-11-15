@@ -11,6 +11,7 @@ import multiprocessing
 import stat
 import time
 import unittest
+from unittest.mock import patch
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PACKAGE_ROOT = os.path.dirname(CURRENT_DIR)
@@ -97,6 +98,20 @@ class TimelineStoreTestCase(unittest.TestCase):
         self.assertEqual(len(snapshot), 3000)
         self.assertEqual(snapshot[0]["messageId"], "50")
         self.assertEqual(snapshot[-1]["messageId"], "3049")
+
+    def test_configured_capacity_preserves_existing_production_history(self):
+        with patch.dict(os.environ, {"TIMELINE_MAX_ITEMS": "10000"}):
+            store = TimelineStore(self.path)
+            store.append([{"messageId": str(i)} for i in range(4226)])
+            snapshot = store.snapshot()
+            self.assertEqual(len(snapshot), 4226)
+            self.assertEqual(snapshot[0]["messageId"], "0")
+            self.assertEqual(TimelineStore(self.path, max_items=10).max_items, 10)
+        for value in ("0", "-1", "bad"):
+            with self.subTest(value=value), patch.dict(os.environ, {"TIMELINE_MAX_ITEMS": value}):
+                with self.assertRaises(ValueError):
+                    TimelineStore(self.path)
+                self.assertEqual(TimelineStore(self.path, max_items=10).max_items, 10)
 
     def test_thread_lock_wait_is_bounded(self):
         store = TimelineStore(self.path, lock_timeout=0.05)

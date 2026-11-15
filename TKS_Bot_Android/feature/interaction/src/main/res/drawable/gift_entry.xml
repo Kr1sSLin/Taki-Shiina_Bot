@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 取自液态玻璃 SVG 设计稿的礼物入口图标 -->
+    <group android:translateX="-366" android:translateY="-876">
+        <path
+            android:pathData="M370 884H386C386.552 884 387 884.448 387 885V887C387 887.552 386.552 888 386 888H370C369.448 888 369 887.552 369 887V885C369 884.448 369.448 884 370 884Z"
+            android:strokeWidth="1.7"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M371 888V897H378M378 897H385V888M378 897V884M378 884C374 884 371 883 371 880.8C371 877 378 879 378 884ZM378 884C382 884 385 883 385 880.8C385 877 378 879 378 884Z"
+            android:strokeWidth="1.7"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

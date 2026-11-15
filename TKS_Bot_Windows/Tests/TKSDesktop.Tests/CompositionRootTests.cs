@@ -120,6 +120,22 @@ public sealed class CompositionRootTests
             await chat.CompleteAsync("gift-1", null, false, "TIMEOUT");
             Assert.Equal(ProtocolConstants.StatusSent, (await repository.GetMessageAsync("gift-1"))?.Status);
 
+            await repository.UpsertMessageAsync(new("unsolicited", "user", "text", "还没确认", ProtocolConstants.StatusSending, 3));
+            var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            chat.MessageChanged += (_, message) =>
+            {
+                if (message.MessageId == "unsolicited_0") received.TrySetResult();
+            };
+            var proactive = WsFrameParser.Parse("""
+                {"type":"chat.reply.stream","payload":{"done":true,"messageId":"unsolicited","messageKind":"proactive","finalContent":"早。","requestIds":[]}}
+                """);
+            var proactiveFrame = Assert.IsType<WsReplyStreamFrame>(proactive.Frame);
+            connection.Raise(proactiveFrame);
+            connection.Raise(proactiveFrame);
+            await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("早。", (await repository.GetMessageAsync("unsolicited_0"))?.Content);
+            Assert.Equal(ProtocolConstants.StatusSending, (await repository.GetMessageAsync("unsolicited"))?.Status);
+
             using var samples = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Gate.GateRepo.Root, "..", "design", "foundation-protocol-samples.json")));
             var recovery = samples.RootElement.GetProperty("recovery");
             var recovered = System.Text.Json.JsonSerializer.Deserialize<ChatHistoryDataDto>(recovery.GetProperty("historyData").GetRawText(), WsFrameParser.Options)!;
@@ -163,11 +179,21 @@ public sealed class CompositionRootTests
                 if (cursor == "page-300" && interrupt) return PortCall<ChatHistoryDataDto>.Fail("TIMEOUT", "error.unknown");
                 var start = cursor == "start" ? 0 : int.Parse(cursor[5..], System.Globalization.CultureInfo.InvariantCulture);
                 var end = Math.Min(start + 300, totalHistory);
-                return PortCall<ChatHistoryDataDto>.Ok(new() { HistorySyncVersion = 1, DatasetGeneration = "g1",
-                    NextCursor = $"page-{end}", HasMore = end < totalHistory,
-                    Items = Enumerable.Range(start, end - start).Select(index => new TimelineItemDto {
-                        MessageId = $"cursor-{index:D5}", Role = "user", Content = $"content {index}", Timestamp = index / 2,
-                        HistorySource = "sql" }).ToList() });
+                return PortCall<ChatHistoryDataDto>.Ok(new()
+                {
+                    HistorySyncVersion = 1,
+                    DatasetGeneration = "g1",
+                    NextCursor = $"page-{end}",
+                    HasMore = end < totalHistory,
+                    Items = Enumerable.Range(start, end - start).Select(index => new TimelineItemDto
+                    {
+                        MessageId = $"cursor-{index:D5}",
+                        Role = "user",
+                        Content = $"content {index}",
+                        Timestamp = index / 2,
+                        HistorySource = "sql"
+                    }).ToList()
+                });
             };
             using var cursorSync = new Core.Services.Sync.SyncService(repository, cursorRest,
                 provider.GetRequiredService<IUiDispatcher>(), NullLogger<Core.Services.Sync.SyncService>.Instance,
@@ -194,8 +220,11 @@ public sealed class CompositionRootTests
             for (var index = 0; index < totalHistory; index++) Assert.Equal($"content {index}", uniqueHistory[$"cursor-{index:D5}"].Content);
             var notices = new List<string>();
             cursorSync.SyncFailed += (_, failure) => notices.Add(failure.I18nKey);
-            cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new() { Items = [new() {
-                MessageId = "legacy-only", Role = "user", Content = "limited", Timestamp = long.MaxValue }] });
+            cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new()
+            {
+                Items = [new() {
+                MessageId = "legacy-only", Role = "user", Content = "limited", Timestamp = long.MaxValue }]
+            });
             await cursorSync.SyncFullAsync();
             Assert.Contains("sync.limited", notices);
             Assert.Equal($"page-{totalHistory}", await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope));
@@ -203,20 +232,35 @@ public sealed class CompositionRootTests
             cursorRest.Page = _ =>
             {
                 if (reset) { reset = false; return PortCall<ChatHistoryDataDto>.Fail("40910", "error.unknown"); }
-                return PortCall<ChatHistoryDataDto>.Ok(new() { HistorySyncVersion = 1, DatasetGeneration = "g2", NextCursor = "reset-done",
-                    Items = [new() { MessageId = "cursor-00000", Role = "user", Content = "SQL authority", Timestamp = 10, HistorySource = "sql" }] });
+                return PortCall<ChatHistoryDataDto>.Ok(new()
+                {
+                    HistorySyncVersion = 1,
+                    DatasetGeneration = "g2",
+                    NextCursor = "reset-done",
+                    Items = [new() { MessageId = "cursor-00000", Role = "user", Content = "SQL authority", Timestamp = 10, HistorySource = "sql" }]
+                });
             };
             await cursorSync.SyncIncrementalAsync();
             Assert.Equal("SQL authority", (await repository.GetMessageAsync("cursor-00000"))?.Content);
-            cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new() { HistorySyncVersion = 1, DatasetGeneration = "g2", NextCursor = "legacy-done",
-                Items = [new() { MessageId = "cursor-00000", Role = "user", Content = "old projection", Timestamp = 0, HistorySource = "legacy" }] });
+            cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new()
+            {
+                HistorySyncVersion = 1,
+                DatasetGeneration = "g2",
+                NextCursor = "legacy-done",
+                Items = [new() { MessageId = "cursor-00000", Role = "user", Content = "old projection", Timestamp = 0, HistorySource = "legacy" }]
+            });
             await cursorSync.SyncFullAsync();
             Assert.Equal("SQL authority", (await repository.GetMessageAsync("cursor-00000"))?.Content);
             cursorRest.ImageBytes = png;
             cursorRest.ImageFails = true;
-            cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new() { HistorySyncVersion = 1, DatasetGeneration = "g2", NextCursor = "image-done",
+            cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new()
+            {
+                HistorySyncVersion = 1,
+                DatasetGeneration = "g2",
+                NextCursor = "image-done",
                 Items = [new() { MessageId = "history-original", Role = "user", Content = "[图片]", ContentType = "image",
-                    RequestId = "history-source", ImageCount = 1, Timestamp = 20, HistorySource = "sql" }] });
+                    RequestId = "history-source", ImageCount = 1, Timestamp = 20, HistorySource = "sql" }]
+            });
             var beforeImage = await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope);
             await cursorSync.SyncIncrementalAsync();
             Assert.Equal(beforeImage, await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope));
@@ -227,11 +271,65 @@ public sealed class CompositionRootTests
             Assert.Equal("image-done", await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope));
             await cursorSync.SyncIncrementalAsync();
             Assert.Single(await attachments.ListByMessageAsync("history-original"));
-            cursorRest.Page = _ => { cursorRest.HistoryScope = "other-account"; return PortCall<ChatHistoryDataDto>.Ok(new() {
-                HistorySyncVersion = 1, DatasetGeneration = "g3", NextCursor = "wrong", Items = [new() { MessageId = "wrong-account", Role = "user", Content = "wrong" }] }); };
+            cursorRest.Page = _ =>
+            {
+                cursorRest.HistoryScope = "other-account"; return PortCall<ChatHistoryDataDto>.Ok(new()
+                {
+                    HistorySyncVersion = 1,
+                    DatasetGeneration = "g3",
+                    NextCursor = "wrong",
+                    Items = [new() { MessageId = "wrong-account", Role = "user", Content = "wrong" }]
+                });
+            };
             await cursorSync.SyncIncrementalAsync();
             Assert.Null(await repository.GetMessageAsync("wrong-account"));
             Assert.Null(await checkpointPort.GetHistoryStateAsync("other-account"));
+
+            // 最新页先可见，完整分页失败也不能把已同步的消息藏在数据库里。
+            cursorRest.HistoryScope = "startup-sync-owner";
+            cursorRest.History = [new() { MessageId = "startup-latest", Role = "user", Content = "最新对话", Timestamp = 2000000000000 }];
+            var latestVisibleBeforePaging = false;
+            var publishedPages = 0;
+            cursorSync.ChatSynchronized += (_, _) => publishedPages++;
+            cursorRest.Page = cursor =>
+            {
+                if (cursor == "start")
+                {
+                    latestVisibleBeforePaging = publishedPages > 0;
+                    return PortCall<ChatHistoryDataDto>.Ok(new()
+                    {
+                        HistorySyncVersion = 1, DatasetGeneration = "startup-g", NextCursor = "startup-page", HasMore = true,
+                        Items = [new() { MessageId = "startup-older", Role = "user", Content = "较早对话", Timestamp = 100 }]
+                    });
+                }
+                Assert.True(publishedPages >= 2);
+                return PortCall<ChatHistoryDataDto>.Fail("TIMEOUT", "error.unknown");
+            };
+            await cursorSync.SyncFullAsync();
+            Assert.True(latestVisibleBeforePaging);
+            Assert.Equal("最新对话", (await repository.GetMessageAsync("startup-latest"))?.Content);
+            Assert.Equal("startup-page", await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope));
+
+            // 同步消息应自动跟随到末尾；正在翻阅历史时保持位置。
+            using var syncedViewModel = new ChatViewModel(chat, media,
+                provider.GetRequiredService<ISettingsService>(), provider.GetRequiredService<IGamificationService>(),
+                historyReader, provider.GetRequiredService<IUserPrompt>(), provider.GetRequiredService<IUiDispatcher>(), cursorSync);
+            var scrolls = 0;
+            syncedViewModel.ScrollToEndRequested += (_, _) => scrolls++;
+            cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new()
+            {
+                HistorySyncVersion = 1, DatasetGeneration = "startup-g", NextCursor = "startup-done",
+                Items = [new() { MessageId = "startup-newest", Role = "user", Content = "后来对话", Timestamp = 2000000000001 }]
+            });
+            await cursorSync.SyncIncrementalAsync();
+            for (var attempt = 0; attempt < 100 && scrolls == 0; attempt++) await Task.Delay(10);
+            Assert.True(scrolls > 0);
+            Assert.Contains(syncedViewModel.Messages, message => message.MessageId == "startup-newest");
+            syncedViewModel.IsFollowingLatest = false;
+            scrolls = 0;
+            await cursorSync.SyncIncrementalAsync();
+            await Task.Delay(100);
+            Assert.Equal(0, scrolls);
 
             var cleared = false;
             chat.ConversationCleared += (_, _) => cleared = true;

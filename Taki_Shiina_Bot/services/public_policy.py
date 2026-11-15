@@ -2,13 +2,16 @@
 import hashlib
 import re
 import asyncio
+import logging
 
 from openai import APIConnectionError, APIStatusError
-from services.input_budget import MODEL_INPUT_BYTES, MODEL_OUTPUT_TOKENS, MODEL_OUTPUT_BYTES, ModelBudgetExceeded, json_bytes, validate_output
+from services.input_budget import MODEL_INPUT_BYTES, MODEL_OUTPUT_TOKENS, MODEL_OUTPUT_BYTES, ModelInputBudgetExceeded, ModelOutputBudgetExceeded, json_bytes, validate_output
+from services.durable_worker import current_job
 
 PUBLIC_POLICY_VERSION = "08-v0.3"
 PERSONA_VERSION = "04-v0.3-persona-1"
 RELATIONSHIP_VERSION = "04-v0.3-relationship-1"
+REPLY_CHECK_VERSION = "p2-v8"
 PROMPT_VERSIONS = {"public": PUBLIC_POLICY_VERSION, "persona": PERSONA_VERSION, "relationship": RELATIONSHIP_VERSION}
 PERSONA = """【固定人设与文字风格】
 椎名立希，MyGO!!!!! 的鼓手；有自己的兴趣、生活和自我要求。
@@ -63,24 +66,36 @@ def require_public_text(text):
         raise ValueError("model call has a missing or changed public contract")
 
 
-async def checked_completion(client, *, messages, **kwargs):
+async def checked_completion(client, *, messages, invoke=None, input_allowance=0, **kwargs):
     if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         raise ValueError("model call requires public constraints as its first system message")
     require_public_text(messages[0].get("content"))
     kwargs["max_tokens"] = min(kwargs.get("max_tokens", MODEL_OUTPUT_TOKENS), MODEL_OUTPUT_TOKENS)
-    if json_bytes({"messages": messages, **kwargs}) > MODEL_INPUT_BYTES:
-        raise ModelBudgetExceeded("模型输入超过完整请求预算")
+    if json_bytes({"messages": messages, **kwargs}) > MODEL_INPUT_BYTES + input_allowance:
+        raise ModelInputBudgetExceeded("模型输入超过完整请求预算")
     # SDK 不叠加重试；上层持久截止时间仍包住退避和每次调用。
     provider = client.with_options(max_retries=0, timeout=20) if callable(getattr(client, "with_options", None)) else client
     for attempt in range(3):
         try:
             async with asyncio.timeout(20):
-                response = await provider.chat.completions.create(messages=messages, **kwargs)
+                factory = lambda: provider.chat.completions.create(messages=messages, **kwargs)
+                response = await invoke(factory) if invoke else await factory()
                 if kwargs.get("stream"):
                     return await _bounded_stream(response)
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                task = re.search(r"^task=([^\r\n]+)$", messages[0]["content"], re.MULTILINE).group(1)
+                job, job_attempt = current_job.get() or (None, None)
+                task = task if task in {"chat", "chat_rewrite", "reply_check", "fact_extraction", "memory_relation_scan", "memory_adjudication", "daily_candidate", "daily_check", "proactive_chat", "proactive_check"} else "unknown"
+                model = kwargs.get("model")
+                model = model if isinstance(model, str) and model in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"} else "unknown"
+                tokens = [value if type(value) is int and 0 <= value <= 1000000000 else "unknown" for value in (getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None), getattr(usage, "prompt_cache_hit_tokens", None))]
+                job = job if isinstance(job, str) and re.fullmatch(r"[0-9a-f]{32}", job) else "unknown"
+                job_attempt = job_attempt if type(job_attempt) is int and 0 <= job_attempt <= 10 else 0
+                logging.getLogger(__name__).info("model_usage task=%s model=%s prompt=%s completion=%s cache_hit=%s job=%s attempt=%s", task, model, *tokens, job, job_attempt)
             for choice in response.choices:
                 if getattr(choice, "finish_reason", None) == "length":
-                    raise ModelBudgetExceeded("模型输出未完整结束")
+                    raise ModelOutputBudgetExceeded("模型输出未完整结束")
                 validate_output((choice.message.content or "") + (getattr(choice.message, "reasoning_content", None) or ""))
             return response
         except (APIConnectionError, APIStatusError) as error:
@@ -97,10 +112,10 @@ async def _bounded_stream(response):
         async for chunk in response:
             for choice in chunk.choices:
                 if getattr(choice, "finish_reason", None) == "length":
-                    raise ModelBudgetExceeded("模型输出未完整结束")
+                    raise ModelOutputBudgetExceeded("模型输出未完整结束")
                 size += len(((choice.delta.content or "") + (getattr(choice.delta, "reasoning_content", None) or "")).encode("utf-8"))
             if size > MODEL_OUTPUT_BYTES or len(chunks) >= MODEL_OUTPUT_TOKENS * 2:
-                raise ModelBudgetExceeded("模型流式返回超过预算")
+                raise ModelOutputBudgetExceeded("模型流式返回超过预算")
             if chunk.choices:
                 chunks.append(chunk)
     finally:

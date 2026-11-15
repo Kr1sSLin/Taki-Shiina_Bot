@@ -131,6 +131,7 @@ data class InteractionSendData(
     val errorCode: String? = null,
     val messageText: String? = null,
     val requestIds: List<String>? = null,
+    val mergedRequestIds: List<String>? = null,
     val retryable: Boolean? = null,
     val recoveryAction: String? = null,
     val refundStatus: String? = null,

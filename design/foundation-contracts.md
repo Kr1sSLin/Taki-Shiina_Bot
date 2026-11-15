@@ -31,7 +31,7 @@ WS 文字与图片进入同一可靠链路。客户端可在 `chat.message.paylo
 | `context_revision` | 内部上下文版本，当前 HTTP/WS 适配器使用默认 `0`，没有新增外部上下文修订协议 |
 | `channel` | `http` 或 `ws`，记录首次接收的上下文策略；互动使用 `ws` |
 | `intent` | `chat` 或 `interaction`；由服务端适配器装配 |
-| `metadata` | 可选内部字典；互动保存物品信息、附言、`render_prompt(item)` 模板快照和 `business_date`；WS 图片保存原图的 `mimeType/dataBase64/sha256`，不保存旧历史、画像或完整 prompt |
+| `metadata` | 可选内部字典；互动保存物品信息、附言、`render_prompt(item)` 模板快照、`business_date` 和 `retry_rules` 预算快照；WS 图片保存原图的 `mimeType/dataBase64/sha256`，不保存旧历史、画像或完整 prompt |
 
 owner、两个请求身份、设备和正文必须为非空字符串，四个身份字段长度分别不超过 200。存储同时约束 `(owner, request_id)` 与 `(owner, client_message_id)` 唯一。首次接收绑定两个 ID：同一认证用户只改其中一个 ID、改变正文或上下文版本会冲突；相同配对跨 HTTP/WS、跨设备重试返回原来源与逻辑轮次。设备和 channel 不会覆盖首次保存的来源。
 
@@ -47,7 +47,7 @@ owner、两个请求身份、设备和正文必须为非空字符串，四个身
 
 ## 3. LogicalTurn 与互动支付恢复
 
-SQL 轮次的实际列为 `id/owner/status/generation/created/deadline/body`。加密 body 保存来源 ID 列表、聊天 job ID、是否允许合并、持久结果，以及互动支付状态。新轮次代次为 `1`，初始截止时间为接收时刻后 120 秒；互动首次进入生成时进一步收紧为首次生成起不超过 15 秒，见第 4 节。UTC Unix 秒用于内部时间，回复/同步对外时间戳使用 UTC Unix 毫秒。业务日期沿用 `time_utils`，默认 UTC+8，可由已有 `BIZ_TZ_OFFSET_HOURS` 配置覆盖。
+SQL 轮次的实际列为 `id/owner/status/generation/created/deadline/body`。加密 body 保存来源 ID 列表、聊天 job ID、是否允许合并、持久结果，以及互动支付状态。新轮次代次为 `1`，初始截止时间为接收时刻后 120 秒；互动首次进入生成时再按请求接受时的配置收紧，默认生成预算为 60 秒，见第 4 节。UTC Unix 秒用于内部时间，回复/同步对外时间戳使用 UTC Unix 毫秒。业务日期沿用 `time_utils`，默认 UTC+8，可由已有 `BIZ_TZ_OFFSET_HOURS` 配置覆盖。
 
 WS 在接收文字或图片时就持久接收，再等待防抖窗口；8/20 是秒数，角色回复后的 40 秒内使用 20 秒，否则 8 秒。`merge_pending=True` 仅合并尚未开始的 pending 轮次，且合并后图片总数及原图总字节数不能超过上限；来源增加时推进代次，超限的新消息开新轮。running/completed 来源不重新回答。`ready` 可提前释放已接收任务的延迟，不重建来源身份。
 
@@ -56,9 +56,9 @@ WS 在接收文字或图片时就持久接收，再等待防抖窗口；8/20 是
 互动的可靠顺序如下：
 
 1. 先持久接收 gift 来源、支付 `pending` 状态及 `interaction_reconcile` 任务；恢复任务最初在 15 秒后可运行。无附言时可延迟聊天 20 秒以合并尚未开始的 WS 文字。
-2. `charge_interaction` 在短 SQL 事务内验证支付门禁，再同步调用原积分账本扣款；不执行模型或网络。原扣分仍使用 `item_send:{owner}:{request_id}`，金额及活动/首卡规则保持既有实现。
+2. `charge_interaction` 在短 SQL 事务内验证支付门禁，再同步调用原积分账本扣款；不执行模型或网络。原扣分仍使用 `item_send:{owner}:{request_id}`。扣款本身不计每日有效对话，不触发每日/连击奖励或陪伴等级变化；首卡发放仍沿用首次出现规则。
 3. 门禁确认后为 `confirmed`，聊天 worker 才能领取。已取消或正在补偿的门禁在执行扣款回调之前拒绝，阻止迟到扣款。若 JSON 已扣而 SQL 确认失败，先前持久化的意图仍可供恢复核账。
-4. 确认支付不会结束恢复监测。聊天还在正常 pending/running/retry_wait 且未过截止时间时，恢复 job 不被领取、不消耗尝试预算；成功完成后可无副作用结束。聊天最终失败、已取消或截止后，恢复事务先取消/隔离整个轮次和旧租约，再核账退款。
+4. 确认支付不会结束恢复监测。聊天还在正常 pending/running/retry_wait 且未过截止时间时，恢复 job 不被领取、不消耗尝试预算；回复提交成功后，按来源 `business_date` 幂等记录有效对话、奖励和等级。在线成功路径立即结算；原等待者断线、进程退出或奖励写入失败时，由同一个恢复 job 补记。聊天最终失败、已取消或截止后，恢复事务先取消/隔离整个轮次和旧租约，再核账退款，不发放活动奖励。
 5. `reconcile_reliable` 核对原 owner、request、物品及真实负扣款；无扣款不退款，已退款不再加钱，实际退款继续使用原 `item_refund:{owner}:{request_id}`。退款后或取消后进程中断，恢复任务仍可继续核对。
 
 这是一组持久补偿流程，不能称为 JSON 积分账本与 SQL 的分布式原子事务。SQL 接收失败时根本不扣款，也不凭空退款。取消 HTTP 等候不自动退款；在线失败需要先原子取消轮次，若取消检查发现回复已经提交，则返回原成功结果，禁止再退款。
@@ -87,7 +87,11 @@ WS 在接收文字或图片时就持久接收，再等待防抖窗口；8/20 是
 
 `commit_reply` 同一事务保存每条用户来源的时间线投影、助手回复、轮次结果、完成事件/outbox 与聊天 job 成功状态。不等客户端 ACK 才保存。返回结果含 `reply/messageId/timestamp/requestIds/eventId/deliveryId`，另有模型 usage、可选计时指令和互动信息；互动结果同时保留物品信息与生成尝试次数。提交失败不发送成功结果，`CommittedJob` 告诉 worker 该业务与任务终态已经在仓储处理，不能二次 finish。
 
-互动生成使用持久累计上限：第一次 `begin_turn` 将 SQL `deadline` 和加密 body 中的 `generation_deadline` 固定为 `min(原截止时间, 首次开始生成时刻 + 15秒)`。防抖等待不计入这 15 秒；失败重试、租约恢复及新进程再次开始生成都沿用原值，不能重新获得 15 秒。模型调用使用剩余时间；超过截止时间后，开始生成和提交旧结果均被拒绝，恢复任务核对真实扣款后退款。在线请求等候和单次生成内部重试也各自受不超过 15 秒限制。
+2026-10-20 用户确认将默认互动预算由 15 秒调整为 60 秒，单次生成默认 20 秒。互动生成使用持久累计上限：第一次 `begin_turn` 将 SQL `deadline` 和加密 body 中的 `generation_deadline` 固定为 `min(原截止时间, 首次开始生成时刻 + metadata.retry_rules.total_timeout_seconds)`；生成、完整回复检查和至多一次重写共享该上限。防抖等待不消耗生成预算，但仍受原接收后 120 秒截止约束。失败重试、租约恢复及新进程沿用原截止时间，配置热更新不延长进行中的请求。无预算快照的旧请求保留原 15 秒规则。
+
+内部生成重试采用快照中的 `attempt_timeout_seconds/max_retries`，不能绕过整个轮次的截止时间。在线等待由持久轮次状态和截止时间结束，不再另设 15 秒取消门槛；125 秒是等待轮询的外层上限。超过持久截止时间后，开始生成和提交旧结果均被拒绝，恢复任务核对真实扣款后退款。已有配置文件不被默认值覆盖；部署时需显式将 `points_rules.deepseek_retry` 更新为总预算 60 秒、单次 20 秒，并更新旧泡面模板。检查调用请求 JSON 对象输出，仍严格验证七个维度、证据来源及最终字节；拒绝后重写也必须再次通过检查。
+
+Android 对 `POST /api/v1/interaction/send` 单独使用 130 秒读取超时，覆盖服务端等待上限，避免 30 秒时客户端误报失败而服务端继续扣款完成；其它 HTTP 请求仍沿用 30 秒读取超时。
 
 ## 5. Fact、修订、时间与权限
 
@@ -163,6 +167,10 @@ HTTP 请求：
 ```json
 {"type":"chat.reply.stream","requestId":"request-synthetic-1","payload":{"delta":"","done":true,"messageId":"66666666666666666666666666666666","finalContent":"味道怎么样？","timestamp":1792110000000,"requestIds":["request-synthetic-1"],"contentType":"text","modelProvider":"deepseek","eventId":"33333333333333333333333333333333","deliveryId":"77777777777777777777777777777777"}}
 ```
+
+可靠主动消息和问候没有用户请求：最终帧带 `messageKind=proactive/greeting`、空 `requestIds`，省略顶层 `requestId`。接收端只按原 `messageId` 落库，不更新用户气泡；未能实时接收时仍可从历史同步。主动轮次不进入失败 `operations`。
+
+`GET /api/v1/chat/requests/{requestId}` 返回原请求状态，`completed` 额外返回 `replyMessageId` 供客户端确认回复已经入库。仅明确的业务码 `40401` 表示未找到原请求；旧服务或网关的裸 HTTP 404 不据此重发。礼物退款文案只使用 `refundStatus`，普通失败的数值错误码不表示退款。
 
 | 差异 | HTTP | WS / 互动 |
 |---|---|---|

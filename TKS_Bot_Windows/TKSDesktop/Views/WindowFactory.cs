@@ -121,9 +121,9 @@ namespace TKSDesktop.Views
     {
         private static readonly string[] Tokens =
         [
-            "Background", "Surface", "SurfaceAlt", "Border", "TextPrimary", "TextSecondary",
+            "Background", "Sidebar", "BackgroundVeil", "Surface", "SurfaceAlt", "Border", "TextPrimary", "TextSecondary",
             "Accent", "AccentSoft", "BubbleUser", "BubbleBot", "BubbleFailed",
-            "Danger", "Gain", "Loss", "Focus", "Scrim", "GlassTint", "Doodle",
+            "Danger", "Success", "InputFill", "Gain", "Loss", "Focus", "Scrim", "GlassTint", "Doodle",
         ];
 
         /// <summary>最近一次成功应用的主题（<c>null</c> 表示尚未应用）。</summary>
@@ -206,6 +206,37 @@ namespace TKSDesktop.Views
                 resources["Tks.Brush.GlassButton"] = button;
             }
 
+            // 底色 + 背景图半透明叠加（PRD 5.1：日 0.66 / 夜 0.48）
+            var pageRect = new Rect(0, 0, 1672, 941);
+            var image = new ImageDrawing(new System.Windows.Media.Imaging.BitmapImage(
+                new Uri($"pack://application:,,,/TKSDesktop;component/Resources/Assets/background-{(dark ? "night" : "day")}.png")), pageRect);
+            var background = new DrawingBrush(new DrawingGroup
+            {
+                Children =
+                {
+                    new GeometryDrawing(dark ? new SolidColorBrush(Color.FromRgb(0x0A, 0x0A, 0x14)) : new SolidColorBrush(Color.FromRgb(0xF3, 0xED, 0xFB)), null, new RectangleGeometry(pageRect)),
+                    new DrawingGroup { Opacity = dark ? 0.48 : 0.66, Children = { image } },
+                },
+            })
+            {
+                Stretch = Stretch.UniformToFill,
+            };
+            background.Freeze();
+            resources["Tks.Brush.PageBackground"] = background;
+
+            if (resources["Tks.Brush.GlassSurface"] is Brush glass
+                && resources["Tks.Brush.Accent"] is Brush accent
+                && resources["Tks.Brush.TextSecondary"] is Brush secondary
+                && resources["Tks.Brush.TextPrimary"] is Brush primary)
+            {
+                resources["Tks.Brush.ComposerSurface"] = glass;
+                resources["Tks.Brush.ComposerRim"] = new SolidColorBrush(dark ? Color.FromRgb(185, 164, 255) : Color.FromRgb(155, 123, 232));
+                resources["Tks.Brush.ComposerButton"] = Brushes.Transparent;
+                resources["Tks.Brush.ComposerSend"] = accent;
+                resources["Tks.Brush.ComposerIcon"] = secondary;
+                resources["Tks.Brush.ComposerPlaceholder"] = secondary;
+                resources["Tks.Brush.ComposerText"] = primary;
+            }
             Current = dark;
         }
     }

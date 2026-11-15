@@ -287,7 +287,58 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
             void CheckAccount() { if (transport is not null && transport.HistoryScope != scope) throw new InvalidOperationException("History account changed"); }
             var checkpoint = full || checkpoints is null || scope is null ? "start"
                 : await checkpoints.GetHistoryStateAsync(scope, ct).ConfigureAwait(false) ?? "start";
+            async Task<int> IngestPageAsync(ChatHistoryDataDto page, bool limited, bool restoreImages)
+            {
+                var items = page.Items;
+                var pageWritten = 0;
+                foreach (var item in items)
+                {
+                    CheckAccount();
+                    var authorityKey = $"{scope}:sql:{item.MessageId}";
+                    if (scope is not null && checkpoints is not null && item.HistorySource == "legacy"
+                        && await checkpoints.GetHistoryStateAsync(authorityKey, ct).ConfigureAwait(false) is not null) continue;
+                    pageWritten += await IngestTimelineItemAsync(item, ct).ConfigureAwait(false);
+                    if (restoreImages) await RestoreHistoryImagesAsync(item, ct, () => transport is null || transport.HistoryScope == scope).ConfigureAwait(false);
+                    CheckAccount();
+                    if (scope is not null && checkpoints is not null && item.HistorySource == "sql")
+                        await checkpoints.SetHistoryStateAsync(authorityKey, "1", ct).ConfigureAwait(false);
+                }
+
+                foreach (var operation in page.Operations.Where(value => value.Status == "failed"))
+                {
+                    foreach (var source in operation.Sources)
+                    {
+                        CheckAccount();
+                        if (await _repository.GetMessageAsync(source.MessageId, ct).ConfigureAwait(false) is null)
+                        {
+                            if (limited && source.Timestamp <= since) continue;
+                            pageWritten += await IngestTimelineItemAsync(source, ct).ConfigureAwait(false);
+                        }
+                        await _repository.UpdateMessageStatusAsync(source.MessageId, ProtocolConstants.StatusError, "RESEND_NEW_REQUEST", ct).ConfigureAwait(false);
+                        if (restoreImages) await RestoreHistoryImagesAsync(source, ct, () => transport is null || transport.HistoryScope == scope).ConfigureAwait(false);
+                    }
+                    foreach (var requestId in operation.RequestIds)
+                    {
+                        await _repository.UpdateMessageStatusAsync(requestId, ProtocolConstants.StatusError, "RESEND_NEW_REQUEST", ct).ConfigureAwait(false);
+                        _ = await _repository.DeleteMessageAsync("pending_" + requestId, ct).ConfigureAwait(false);
+                    }
+                }
+
+                return pageWritten;
+            }
+
             var written = 0;
+            // 先展示最新一页，不用时间戳快照推进分页检查点；完整历史仍从原游标补齐。
+            if (full && transport is not null && checkpoints is not null)
+            {
+                var latest = await _rest.GetChatHistoryPageAsync(0, ProtocolConstants.SyncLimit, ct).ConfigureAwait(false);
+                CheckAccount();
+                if (latest.Success && latest.Value is not null)
+                {
+                    written += await IngestPageAsync(latest.Value, limited: true, restoreImages: false).ConfigureAwait(false);
+                    await _dispatcher.InvokeAsync(() => ChatSynchronized?.Invoke(this, EventArgs.Empty)).ConfigureAwait(false);
+                }
+            }
             var resets = 0;
             while (true)
             {
@@ -312,41 +363,9 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
                 if (!limited && (string.IsNullOrEmpty(call.Value.NextCursor) || string.IsNullOrEmpty(call.Value.DatasetGeneration)))
                     throw new InvalidDataException("Missing history checkpoint");
                 var items = call.Value.Items;
-                var maxTimestamp = since;
+                var maxTimestamp = items.Aggregate(since, (max, item) => Math.Max(max, item.Timestamp));
 
-                foreach (var item in items)
-                {
-                    CheckAccount();
-                    var authorityKey = $"{scope}:sql:{item.MessageId}";
-                    if (scope is not null && checkpoints is not null && item.HistorySource == "legacy"
-                        && await checkpoints.GetHistoryStateAsync(authorityKey, ct).ConfigureAwait(false) is not null) continue;
-                    written += await IngestTimelineItemAsync(item, ct).ConfigureAwait(false);
-                    await RestoreHistoryImagesAsync(item, ct, () => transport is null || transport.HistoryScope == scope).ConfigureAwait(false);
-                    CheckAccount();
-                    if (scope is not null && checkpoints is not null && item.HistorySource == "sql")
-                        await checkpoints.SetHistoryStateAsync(authorityKey, "1", ct).ConfigureAwait(false);
-                    maxTimestamp = Math.Max(maxTimestamp, item.Timestamp);
-                }
-
-                foreach (var operation in call.Value.Operations.Where(value => value.Status == "failed"))
-                {
-                    foreach (var source in operation.Sources)
-                    {
-                        CheckAccount();
-                        if (await _repository.GetMessageAsync(source.MessageId, ct).ConfigureAwait(false) is null)
-                        {
-                            if (limited && source.Timestamp <= since) continue;
-                            written += await IngestTimelineItemAsync(source, ct).ConfigureAwait(false);
-                        }
-                        await _repository.UpdateMessageStatusAsync(source.MessageId, ProtocolConstants.StatusError, "RESEND_NEW_REQUEST", ct).ConfigureAwait(false);
-                        await RestoreHistoryImagesAsync(source, ct, () => transport is null || transport.HistoryScope == scope).ConfigureAwait(false);
-                    }
-                    foreach (var requestId in operation.RequestIds)
-                    {
-                        await _repository.UpdateMessageStatusAsync(requestId, ProtocolConstants.StatusError, "RESEND_NEW_REQUEST", ct).ConfigureAwait(false);
-                        _ = await _repository.DeleteMessageAsync("pending_" + requestId, ct).ConfigureAwait(false);
-                    }
-                }
+                written += await IngestPageAsync(call.Value, limited, restoreImages: true).ConfigureAwait(false);
 
                 // ⚠️ FR-W-SYNC-10：本地**不得**按 300 截断；服务端条数上限只是提示。
                 CheckAccount();
@@ -372,6 +391,7 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
                     continue;
                 }
                 if (!call.Value.HasMore) break;
+                await _dispatcher.InvokeAsync(() => ChatSynchronized?.Invoke(this, EventArgs.Empty)).ConfigureAwait(false);
             }
 
             _logger.LogInformation("历史同步完成 mode={Mode} written={Written}", full ? "full" : "incremental", written);
@@ -457,7 +477,8 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
                     segment.Content,
                     ProtocolConstants.StatusReceived,
                     segment.Timestamp,
-                    ModelProvider: item.ModelProvider) { Authoritative = item.HistorySource == "sql" };
+                    ModelProvider: item.ModelProvider)
+                { Authoritative = item.HistorySource == "sql" };
 
                 var outcome = await _repository.UpsertMessageAsync(record, ct).ConfigureAwait(false);
                 await _repository.MarkDeliveredAsync([segment.MessageId], ct).ConfigureAwait(false);
@@ -480,7 +501,8 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
             ProtocolConstants.StatusSent,
             timestamp,
             ModelProvider: item.ModelProvider,
-            MessageType: item.ImageCount > 0 ? "image" : "text") { Authoritative = item.HistorySource == "sql" };
+            MessageType: item.ImageCount > 0 ? "image" : "text")
+        { Authoritative = item.HistorySource == "sql" };
 
         var userOutcome = await _repository.UpsertMessageAsync(userRecord, ct).ConfigureAwait(false);
         return userOutcome == MessageWriteOutcome.Unchanged ? 0 : 1;

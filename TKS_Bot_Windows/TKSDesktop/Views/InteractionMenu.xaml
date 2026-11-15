@@ -1,7 +1,8 @@
 <UserControl x:Class="TKSDesktop.Views.InteractionMenu"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Width="420"
+             xmlns:local="clr-namespace:TKSDesktop.Views"
+             Width="520"
              MaxHeight="520">
 
     <!--
@@ -16,7 +17,8 @@
         * Offline cache state disables the whole sheet (FR-W-PROG-4).
     -->
 
-    <Border Style="{StaticResource Tks.Style.GlassPanel}" Padding="{DynamicResource Tks.Space.Lg}">
+    <UserControl.Resources><local:GiftImageConverter x:Key="GiftImage" /></UserControl.Resources>
+    <Border Style="{StaticResource Tks.Card}" CornerRadius="24" BorderThickness="0" Padding="20">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -28,6 +30,7 @@
 
             <TextBlock Grid.Row="0"
                        Style="{StaticResource Tks.Text.Title}"
+                       FontSize="20"
                        Text="{Binding TitleText}" />
 
             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,8">
@@ -45,56 +48,36 @@
 
             <ScrollViewer Grid.Row="2" Style="{StaticResource Tks.ScrollViewer}">
                 <ItemsControl ItemsSource="{Binding Items}" IsEnabled="{Binding CanSend}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Width="120" Margin="0,0,8,8">
-                                <Button Style="{StaticResource Tks.Button.Base}"
-                                        Height="84"
-                                        Padding="6"
-                                        CommandParameter="{Binding}"
-                                        Click="Item_Click"
-                                        IsEnabled="{Binding CanSend}"
-                                        ToolTip="{Binding InsufficientText}" ToolTipService.ShowOnDisabled="True"
-                                        AutomationProperties.Name="{Binding Name}">
-                                    <StackPanel>
-                                      <Grid Height="30">
-                                        <!-- Second fallback level: emoji from the server. -->
-                                        <TextBlock FontSize="26"
-                                                   HorizontalAlignment="Center"
-                                                   Text="{Binding DisplayGlyph}"
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <Grid Width="40" Height="40" Margin="0,0,12,0" VerticalAlignment="Center">
+                                    <Grid>
+                                        <Grid.Style><Style TargetType="Grid"><Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasDesignIcon}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                        </Style.Triggers></Style></Grid.Style>
+                                        <TextBlock FontSize="30" HorizontalAlignment="Center" Text="{Binding DisplayGlyph}"
                                                    Visibility="{Binding HasEmoji, Converter={StaticResource Tks.BoolToVisibility}}" />
-                                        <!-- Third fallback level: programmatic placeholder. -->
-                                        <Image Width="28"
-                                               Height="28"
-                                               HorizontalAlignment="Center"
-                                               Source="{Binding Name, Converter={StaticResource Tks.AssetPlaceholder}}"
-                                               Visibility="{Binding UsePlaceholder,
-                                                                    Converter={StaticResource Tks.BoolToVisibility}}" />
-                                        <Image Width="28" Height="28" Source="{Binding IconUrl}" ImageFailed="IconImage_Failed" />
-                                      </Grid>
-                                        <TextBlock Style="{StaticResource Tks.Text.Body}"
-                                                   Margin="0,4,0,0"
-                                                   HorizontalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Text="{Binding Name}" />
-                                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                                   HorizontalAlignment="Center"
-                                                   Text="{Binding CostText}" />
-                                    </StackPanel>
-                                </Button>
-
-                                <!-- Shortfall is shown explicitly, never greyed out silently (FR-W-INT-5). -->
-                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                           HorizontalAlignment="Center"
-                                           Foreground="{DynamicResource Tks.Brush.Danger}"
-                                           Text="{Binding InsufficientText}"
-                                           Visibility="{Binding InsufficientText, Converter={StaticResource Tks.NullToVisibility}}" />
-                            </StackPanel>
+                                        <Image Width="32" Height="32" HorizontalAlignment="Center" Source="{Binding Name, Converter={StaticResource Tks.AssetPlaceholder}}"
+                                               Visibility="{Binding UsePlaceholder, Converter={StaticResource Tks.BoolToVisibility}}" />
+                                        <Image Width="32" Height="32" Source="{Binding IconUrl}" ImageFailed="IconImage_Failed" />
+                                    </Grid>
+                                    <Image Width="40" Height="40" Source="{Binding ItemId, Converter={StaticResource GiftImage}}"
+                                           Visibility="{Binding HasDesignIcon, Converter={StaticResource Tks.BoolToVisibility}}" />
+                                </Grid>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource Tks.Text.Body}" FontSize="16" TextTrimming="CharacterEllipsis" Text="{Binding Name}" />
+                                    <TextBlock Style="{StaticResource Tks.Text.Caption}" FontSize="13" Text="{Binding CostLabel}" />
+                                    <!-- Shortfall is shown explicitly, never greyed out silently (FR-W-INT-5). -->
+                                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Foreground="{DynamicResource Tks.Brush.Danger}" Text="{Binding InsufficientText}"
+                                               Visibility="{Binding InsufficientText, Converter={StaticResource Tks.NullToVisibility}}" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Style="{StaticResource Tks.Button.Base}" VerticalAlignment="Center" MinWidth="64" MinHeight="38" Padding="16,0"
+                                        Background="{DynamicResource Tks.Brush.AccentSoft}" Foreground="{DynamicResource Tks.Brush.Accent}" BorderThickness="0"
+                                        Content="{local:I18n interaction.send}" CommandParameter="{Binding}" Click="Item_Click" IsEnabled="{Binding CanSend}"
+                                        ToolTip="{Binding InsufficientText}" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="{Binding Name}" />
+                            </Grid>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

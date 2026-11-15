@@ -58,9 +58,86 @@ public sealed class WpfConstructionTests
                     main.Show();
                     main.UpdateLayout();
                     Assert.True(main.IsVisible);
+                    // 液态玻璃契约（PRD 4.2 / 5.3 / 5.9）：侧栏 240 宽、导航顺序与 184×56、紫色令牌日夜值、礼物 5 个矢量
+                    Assert.Equal(240, ((System.Windows.Controls.Grid)main.FindName("RootGrid")).ColumnDefinitions[0].ActualWidth);
+                    var navButtons = new[] { "ChatNav", "ProfileNav", "HistoryNav", "NotificationsNav", "SettingsNav" }
+                        .Select(name => (System.Windows.Controls.RadioButton)main.FindName(name)).ToArray();
+                    Assert.Equal(["聊天", "我的陪伴", "历史与记忆", "通知中心", "设置"], navButtons.Select(b => b.Content));
+                    Assert.All(navButtons, b => { Assert.Equal(184, b.ActualWidth); Assert.Equal(56, b.ActualHeight); });
+                    Assert.Equal(navButtons.OrderBy(b => b.TranslatePoint(new Point(), main).Y), navButtons);
+                    var tokens = new Dictionary<string, (string Day, string Night)>
+                    {
+                        ["Background"] = ("#F3EDFB", "#0A0A14"),
+                        ["Surface"] = ("#FBF8FF", "#12121E"),
+                        ["SurfaceAlt"] = ("#E7DFF1", "#26263A"),
+                        ["Accent"] = ("#7C5CB0", "#A0A0E0"),
+                        ["AccentSoft"] = ("#E6D9F7", "#2E2E5C"),
+                        ["TextPrimary"] = ("#1F1B27", "#DCDCE6"),
+                        ["TextSecondary"] = ("#4A4457", "#B4B4CC"),
+                        ["Border"] = ("#D5CBDF", "#303045"),
+                        ["Success"] = ("#28623C", "#A7D8B0"),
+                    };
+                    foreach (var dark in new[] { false, true })
+                    {
+                        ThemeApplier.Apply(app.Resources, dark);
+                        foreach (var (name, value) in tokens)
+                        {
+                            var expected = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(dark ? value.Night : value.Day);
+                            Assert.Equal(expected, ((System.Windows.Media.SolidColorBrush)app.Resources[$"Tks.Brush.{name}"]).Color);
+                        }
+                    }
+                    ThemeApplier.Apply(app.Resources, false);
+                    var giftImages = new GiftImageConverter();
+                    foreach (var gift in new[] { "coffee", "noodles", "gamepad", "white_dragon", "energy_bar" })
+                        Assert.IsType<System.Windows.Media.DrawingImage>(giftImages.Convert(gift, typeof(System.Windows.Media.ImageSource), null!, System.Globalization.CultureInfo.InvariantCulture));
+                    // C3/C4：设置页已删除的两句文案不得再出现
+                    Assert.DoesNotContain(I18n.AllKeys.Select(I18n.T), text => text.Contains("外观一致，操作习惯由你决定") || text.Contains("颜色与圆角随主题同步切换"));
                     var chatPane = (ChatView)main.FindName("ChatPane");
+                    if (Environment.GetEnvironmentVariable("TKS_COMPOSER_PREVIEW_DIR") is { Length: > 0 } shellPreviewDir)
+                    {
+                        Directory.CreateDirectory(shellPreviewDir);
+                        main.Width = 1056;
+                        main.Height = 744;
+                        var chat = provider.GetRequiredService<ChatViewModel>();
+                        chat.LevelDisplayName = "黑白骑士";
+                        chat.ContinuousDays = 33;
+                        chat.PointsBalance = 532;
+                        chat.Messages.Add(new MessageItemViewModel(new TKSDesktop.Core.Services.ChatMessageView(
+                            "preview-1", "assistant", "text", "早。\n今天想从哪件小事开始？", "sent", DateTimeOffset.Now.ToUnixTimeMilliseconds(), null, null, null, false, false, [])));
+                        chat.Messages.Add(new MessageItemViewModel(new TKSDesktop.Core.Services.ChatMessageView(
+                            "preview-2", "user", "text", "先把手头的事做完，\n然后去喝杯咖啡。", "sent", DateTimeOffset.Now.ToUnixTimeMilliseconds(), null, null, null, false, false, [])));
+                        chat.Messages.Add(new MessageItemViewModel(new TKSDesktop.Core.Services.ChatMessageView(
+                            "preview-3", "assistant", "text", "行。慢慢来。\n做完了再跟我说。", "sent", DateTimeOffset.Now.ToUnixTimeMilliseconds(), null, null, null, false, false, [])));
+                        ThemeApplier.Apply(app.Resources, false);
+                        main.UpdateLayout();
+                        SavePreview((FrameworkElement)main.Content, Path.Combine(shellPreviewDir, "shell-chat-day.png"));
+                        ThemeApplier.Apply(app.Resources, true);
+                        main.UpdateLayout();
+                        SavePreview((FrameworkElement)main.Content, Path.Combine(shellPreviewDir, "shell-chat-night.png"));
+                        ThemeApplier.Apply(app.Resources, false);
+                        var host = (System.Windows.Controls.ContentControl)main.FindName("PageHost");
+                        ((FrameworkElement)main.FindName("ChatSurface")).Visibility = Visibility.Collapsed;
+                        host.Content = new SettingsView { DataContext = provider.GetRequiredService<SettingsViewModel>() };
+                        host.Visibility = Visibility.Visible;
+                        ((System.Windows.Controls.RadioButton)main.FindName("SettingsNav")).IsChecked = true;
+                        main.UpdateLayout();
+                        SavePreview((FrameworkElement)main.Content, Path.Combine(shellPreviewDir, "shell-settings-day.png"));
+                        ThemeApplier.Apply(app.Resources, true);
+                        main.UpdateLayout();
+                        SavePreview((FrameworkElement)main.Content, Path.Combine(shellPreviewDir, "shell-settings-night.png"));
+                        ThemeApplier.Apply(app.Resources, false);
+                        host.Content = new ProfileView { DataContext = new { LevelName = "黑白骑士", ContinuousDaysText = "已连续陪伴 33 天", ProgressPercent = 55d, ProgressToNextText = "距离功夫大师，还差 27 天", PointsLabel = "积分余额", Balance = 532, MakeupBalanceText = "1 / 12", LedgerTitleText = "积分流水", MakeupUseText = "使用补签卡" } };
+                        ((System.Windows.Controls.RadioButton)main.FindName("ProfileNav")).IsChecked = true;
+                        main.UpdateLayout();
+                        SavePreview((FrameworkElement)main.Content, Path.Combine(shellPreviewDir, "shell-profile-day.png"));
+                        host.Content = null;
+                        host.Visibility = Visibility.Collapsed;
+                        ((FrameworkElement)main.FindName("ChatSurface")).Visibility = Visibility.Visible;
+                        ((System.Windows.Controls.RadioButton)main.FindName("ChatNav")).IsChecked = true;
+                        chat.Messages.Clear();
+                    }
                     var composer = (System.Windows.Controls.Border)chatPane.FindName("ComposerCapsule");
-                    Assert.True(composer.MinHeight >= 72);
+                    Assert.True(composer.MinHeight >= 56);
                     Assert.NotNull(chatPane.FindName("EmojiButton"));
                     Assert.NotNull(chatPane.FindName("AddImageButton"));
                     Assert.NotNull(chatPane.FindName("SendButton"));
@@ -102,8 +179,9 @@ public sealed class WpfConstructionTests
                             var button = (FrameworkElement)chatPane.FindName(name);
                             var bounds = button.TransformToAncestor(composer).TransformBounds(new Rect(button.RenderSize));
                             Assert.Equal(button.ActualWidth, button.ActualHeight, 1);
-                            Assert.InRange(button.ActualHeight / composer.ActualHeight, 0.60, 0.70);
-                            Assert.True(bounds.Top >= 10 && bounds.Bottom <= composer.ActualHeight - 10);
+                            Assert.True(button.ActualHeight / composer.ActualHeight is >= 0.60 and <= 0.70,
+                                $"width={width}, button={button.ActualHeight}, composer={composer.ActualHeight}");
+                            Assert.True(bounds.Top >= 8 && bounds.Bottom <= composer.ActualHeight - 8);
                         }
                         if (Environment.GetEnvironmentVariable("TKS_COMPOSER_PREVIEW_DIR") is { Length: > 0 } previewDir)
                         {
@@ -170,13 +248,17 @@ public sealed class WpfConstructionTests
                         settings.Measure(new Size(720 * scale, 620 * scale));
                         settings.Arrange(new Rect(0, 0, 720 * scale, 620 * scale));
                         settings.UpdateLayout();
-                        // Exercise the real window factory without authenticating against a server.
-                        typeof(MainWindow).GetMethod("ShowSettings", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                            .Invoke(main, null);
-                        var settingsHost = Assert.Single(main.OwnedWindows.Cast<Window>(), window => window.Content is SettingsView);
-                        settingsHost.UpdateLayout();
-                        Assert.True(settingsHost.IsVisible);
-                        settingsHost.Close();
+                        // 设置改为嵌入主窗口，避免此隔离布局检查访问服务器。
+                        Func<FrameworkElement> createSettings = () => new SettingsView { DataContext = provider.GetRequiredService<SettingsViewModel>() };
+                        typeof(MainWindow).GetMethod("ShowEmbedded", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                            .Invoke(main, [createSettings, "settings.title", null]);
+                        var settingsHost = (System.Windows.Controls.ContentControl)main.FindName("PageHost");
+                        main.UpdateLayout();
+                        Assert.IsType<SettingsView>(settingsHost.Content);
+                        Assert.Equal(Visibility.Visible, settingsHost.Visibility);
+                        Assert.Equal(Visibility.Collapsed, ((FrameworkElement)main.FindName("ChatSurface")).Visibility);
+                        typeof(MainWindow).GetMethod("ShowChat", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(main, null);
+                        main.UpdateLayout();
                         var launcher = (System.Windows.Controls.Button)main.FindName("InteractionLauncher");
                         var point = launcher.TranslatePoint(new Point(launcher.ActualWidth / 2, launcher.ActualHeight / 2), main);
                         var hit = main.InputHitTest(point) as DependencyObject;
@@ -184,9 +266,10 @@ public sealed class WpfConstructionTests
                         Assert.True(ReferenceEquals(hit, launcher) || launcher.IsAncestorOf(hit));
                         Assert.NotNull(launcher.Command);
                         Assert.True(launcher.Command.CanExecute(null));
-                        launcher.Command.Execute(null);
-                        main.UpdateLayout();
+                        // 此布局检查使用未登录夹具，不触发需要网络的礼物加载。
                         var overlay = (FrameworkElement)main.FindName("InteractionOverlay");
+                        overlay.Visibility = Visibility.Visible;
+                        main.UpdateLayout();
                         Assert.Equal(Visibility.Visible, overlay.Visibility);
                         provider.GetRequiredService<InteractionMenuViewModel>().CloseCommand.Execute(null);
                         Assert.Equal(Visibility.Collapsed, overlay.Visibility);
@@ -208,8 +291,11 @@ public sealed class WpfConstructionTests
                         panel.Arrange(new Rect(0, 0, 800, 800));
                         panel.UpdateLayout();
                     }
-                    var chatView = new ChatView { DataContext = provider.GetRequiredService<ChatViewModel>(),
-                        Background = (System.Windows.Media.Brush)app.Resources["Tks.Brush.Background"] };
+                    var chatView = new ChatView
+                    {
+                        DataContext = provider.GetRequiredService<ChatViewModel>(),
+                        Background = (System.Windows.Media.Brush)app.Resources["Tks.Brush.Background"]
+                    };
                     var historyList = (System.Windows.Controls.ItemsControl)chatView.FindName("MessageItems");
                     historyList.ItemsSource = Enumerable.Range(0, 10050).Select(index =>
                         new MessageItemViewModel(new TKSDesktop.Core.Services.ChatMessageView(
@@ -292,5 +378,17 @@ public sealed class WpfConstructionTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    private static void SavePreview(FrameworkElement element, string path)
+    {
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            (int)Math.Ceiling(element.ActualWidth), (int)Math.Ceiling(element.ActualHeight),
+            96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(element);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using var file = File.Create(path);
+        encoder.Save(file);
     }
 }

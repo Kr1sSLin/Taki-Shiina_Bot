@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -17,52 +20,35 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.krisslin.androidaiassistant.core.ui.GlassSurface
 
-/**
- * 等级/积分入口胶囊（PRD FR-15）。
- *
- * 位置：聊天页顶部左上角，紧贴联系人卡下方（由 [ChatTopBarRow] 的左列承载）。
- * 整体可点击，进入「我的陪伴」个人页。
- *
- * EDGE-7：等级默认态（`NONE`）不设专属文案，断签回落与从未升级的新用户共用同一套默认展示，
- * 这里统一显示中性的“还没有等级称号”。
- */
 @Composable
 fun LevelEntryChip(
     levelName: String,
+    continuousDays: Int,
     balance: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(percent = 50),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 3.dp,
-        shadowElevation = 3.dp
-    ) {
+    val shape = RoundedCornerShape(16.dp)
+    GlassSurface(shape, modifier.height(40.dp).clickable(onClick = onClick)) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = "🐼", style = MaterialTheme.typography.labelLarge)
             Text(
                 text = levelName.ifBlank { "还没有等级称号" },
-                style = MaterialTheme.typography.labelLarge,
-                // 既有隐患修复：原先未约束行数，长称号（如以后的词组称号）会换行撑高胶囊。
-                // weight(1f, fill = false) 让称号在空间不足时优先让位并省略，而不是挤压积分。
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Text(
-                text = "$balance 分",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "陪伴 $continuousDays 天  ·  $balance 积分",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
         }

@@ -9,7 +9,7 @@
  * 分类标题一律走 i18n（NFR-10）。
  */
 
-import { Fragment } from 'react'
+import { useState } from 'react'
 import { useTranslation } from '../../i18n'
 
 export interface EmojiCategory {
@@ -66,15 +66,13 @@ export interface EmojiPanelProps {
 
 export function EmojiPanel({ onPick }: EmojiPanelProps): JSX.Element {
   const { t } = useTranslation()
+  const [active, setActive] = useState(EMOJI_CATEGORIES[0].key)
 
   return (
     <div className="emoji-panel" role="group" aria-label={t('chat.emoji.panel')}>
-      {EMOJI_CATEGORIES.map((category) => (
-        <Fragment key={category.key}>
-          <span className="emoji-category-title" id={`emoji_cat_${category.key}`}>
-            {t(category.labelKey)}
-          </span>
-          <div className="emoji-grid" role="group" aria-labelledby={`emoji_cat_${category.key}`}>
+      {EMOJI_CATEGORIES.filter((category) => category.key === active).map((category) => (
+        <div key={category.key}>
+          <div className="emoji-grid" role="group" aria-label={t(category.labelKey)}>
             {category.emojis.map((emoji) => (
               <button
                 key={`${category.key}_${emoji}`}
@@ -94,8 +92,16 @@ export function EmojiPanel({ onPick }: EmojiPanelProps): JSX.Element {
               </button>
             ))}
           </div>
-        </Fragment>
+        </div>
       ))}
+      <div className="emoji-tabs" role="tablist">
+        {EMOJI_CATEGORIES.map((category) => (
+          <button key={category.key} type="button" role="tab" aria-selected={active === category.key}
+            className={active === category.key ? 'is-active' : ''} onClick={() => setActive(category.key)}>
+            {t(category.labelKey)}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }

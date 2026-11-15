@@ -1,6 +1,7 @@
 package com.krisslin.androidaiassistant.core.network.di
 
 import com.krisslin.androidaiassistant.core.network.BuildConfig
+import com.krisslin.androidaiassistant.core.network.InteractionTimeoutInterceptor
 import com.krisslin.androidaiassistant.core.network.api.AuthApi
 import com.krisslin.androidaiassistant.core.network.api.ChatApi
 import com.krisslin.androidaiassistant.core.network.api.GamificationApi
@@ -57,6 +58,7 @@ object NetworkModule {
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .addInterceptor(authInterceptor)
+        .addInterceptor(InteractionTimeoutInterceptor())
         .authenticator(tokenAuthenticator)
         .build()
 

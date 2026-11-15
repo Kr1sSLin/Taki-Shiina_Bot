@@ -99,6 +99,12 @@ class ReliableInteractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.rig.timeline, [])
         self.assertEqual(self.rig.history_store.save_count, 0)
         self.assertEqual(len(self.store.history(TEST_USER)), 2)
+        turn_id = self.store.request(TEST_USER, "gift-1")["turn_id"]
+        self.store.mark_dispatched(TEST_USER, self.store.turn_result(TEST_USER, turn_id)["result"])
+        await asyncio.to_thread(self.store.put_fact, TEST_USER, "unused-fact", Domain.USER_FACT,
+                                {"text": "用户喜欢绘画", "enabled": True}, expected_revision=0, targets=())
+        await asyncio.to_thread(self.store.set_permission, TEST_USER, "unused-fact", enabled=False,
+                                expected_revision=1, targets=())
         self.rig.handler._recent_results.clear()
         # Changes after acceptance cannot alter the original template/item snapshot.
         items = self.rig.gamification.config.get_config()["interaction_items"]
@@ -135,7 +141,7 @@ class ReliableInteractionTests(unittest.IsolatedAsyncioTestCase):
         for index, error in enumerate((InsufficientPointsError("竞争后余额不足"), InteractionLimitError("限次"), LedgerReconciliationError("核账"), ConfigUnavailableError("配置"))):
             with self.subTest(error=type(error).__name__):
                 text_id = f"unpaid-text-{index}"
-                receipt = self.store.accept([ChatCommand(TEST_USER, text_id, text_id, "device", "原文字", channel="ws")], delay=20, merge_pending=True)[0]
+                receipt = (await asyncio.to_thread(self.store.accept, [ChatCommand(TEST_USER, text_id, text_id, "device", "原文字", channel="ws")], delay=20, merge_pending=True))[0]
                 method = "interaction_snapshot" if isinstance(error, ConfigUnavailableError) else "deduct_for_item"
                 target = self.rig.gamification.config if method == "interaction_snapshot" else self.rig.points
                 with patch.object(target, method, side_effect=error):

@@ -40,6 +40,8 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
     private bool _disposed;
     private int _loadedCount;
 
+    public bool IsFollowingLatest { get; set; } = true;
+
     /// <summary>构造。</summary>
     public ChatViewModel(
         IChatService chat,
@@ -176,6 +178,9 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
     /// <summary>当前积分余额（互动菜单与输入条展示）。</summary>
     [ObservableProperty]
     private int _pointsBalance;
+
+    [ObservableProperty]
+    private int _continuousDays;
 
     /// <summary>当前等级称号。</summary>
     [ObservableProperty]
@@ -1002,6 +1007,8 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
 
                 _loadedCount = Messages.Count;
                 RecalculateTimestampVisibility();
+                CanLoadMore = _loadedCount >= ProtocolConstants.LocalFirstPageSize;
+                if (IsFollowingLatest) ScrollToEndRequested?.Invoke(this, EventArgs.Empty);
             }).ConfigureAwait(false);
         }
         catch (Exception)
@@ -1063,6 +1070,7 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
         }
 
         PointsBalance = snapshot.Balance;
+        ContinuousDays = snapshot.ContinuousDays;
         LevelDisplayName = LevelVisuals.ResolveDisplayName(snapshot.LevelCode, snapshot.LevelName);
         IsOfflineCache = snapshot.IsOfflineCache;
         OfflineNoticeText = snapshot.IsOfflineCache

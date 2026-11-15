@@ -240,3 +240,10 @@ export const IconTray = (p: IconProps): JSX.Element => (
     <path d="M5 14 7 5h10l2 9v5H5z" />
   </Base>
 )
+
+export const IconSun = (p: IconProps): JSX.Element => (
+  <Base {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" /></Base>
+)
+export const IconMoon = (p: IconProps): JSX.Element => (
+  <Base {...p}><path d="M20.5 15A8.5 8.5 0 0 1 9 3.5 8.5 8.5 0 1 0 20.5 15z" /></Base>
+)

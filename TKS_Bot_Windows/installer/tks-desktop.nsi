@@ -68,6 +68,8 @@ VIAddVersionKey "ProductVersion"  "${APP_VERSION}"
 VIAddVersionKey "LegalCopyright"  "Copyright (c) 2026 ${APP_PUBLISHER}"
 
 ; ---- 界面 ----
+!define MUI_ICON "${PUBLISH_DIR}\Resources\Assets\tks-desktop.ico"
+!define MUI_UNICON "${PUBLISH_DIR}\Resources\Assets\tks-desktop.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${APP_NAME}"

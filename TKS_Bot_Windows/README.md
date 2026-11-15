@@ -151,7 +151,7 @@ Windows Toast 需要 **AUMID + 开始菜单快捷方式**，两者由**安装包
 | 5 | 单账号、无注册/改密/找回 | 后端为单账号设计（`AUTH_USERNAME` 比对），客户端无法实现 |
 | 6 | 单会话 | `session_id` 固定 `default_session`，与后端单一历史列表一致 |
 | 7 | 便携版无通知中心集成 | 见 §4.1；自动降级为托盘气泡 |
-| 8 | 正式美术资源未交付 | 应用图标 / 等级徽章 / 物品图标当前为**程序化生成的占位图**（OQ-W-8「等后续」）。替换规程见 `TKSDesktop/Resources/Assets/asset-manifest.json`：覆盖同名文件并把 `status` 改为 `final`，**无需改代码或 XAML** |
+| 8 | 部分美术资源待交付 | 应用与托盘已使用用户提供的正式头像；等级徽章、物品图标和界面头像仍为占位图。替换规程见 `TKSDesktop/Resources/Assets/asset-manifest.json`：覆盖同名文件并把 `status` 改为 `final`，**无需改代码或 XAML** |
 | 9 | 仅 x64 | 不需要 arm64（OQ-W-9） |
 | 10 | 发布前置检查（运维侧） | 见 §6 |
 

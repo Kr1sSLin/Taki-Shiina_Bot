@@ -42,8 +42,7 @@ public sealed class AssetManifest
 /// <list type="bullet">
 ///   <item>读 <c>Resources/Assets/asset-manifest.json</c>，把**逻辑名**解析为实际资源；</item>
 ///   <item>⚠️ 资源缺失 / 清单缺失 / 解码失败 → **回退程序化绘制占位**，**不得抛错**；</item>
-///   <item>⚠️ 当前清单 18 项**全部为 `placeholder`**（OQ-W-8 答复「等后续」），
-///         因此本类在占位期一律返回程序化占位图，且 <see cref="IsPlaceholder"/> 如实为 <c>true</c>。</item>
+///   <item>仅 `final` 资源参与加载；占位项由 <see cref="IsPlaceholder"/> 如实标记。</item>
 /// </list>
 /// </summary>
 public static class AssetProvider
@@ -95,8 +94,7 @@ public static class AssetProvider
     }
 
     /// <summary>
-    /// 尝试加载真实资源。当前清单全为 `placeholder` 时直接返回 <c>false</c>
-    /// （避免对不存在的 SVG 做无意义的解码尝试）。
+    /// 尝试加载正式资源；占位项直接返回 <c>false</c>。
     /// </summary>
     public static bool TryLoadImage(string logicalName, out ImageSource image)
     {

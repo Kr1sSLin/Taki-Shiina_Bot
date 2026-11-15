@@ -33,7 +33,7 @@ class DailyEventMixin:
             conn.execute("CREATE TABLE IF NOT EXISTS daily_commits (owner TEXT NOT NULL, day_key TEXT NOT NULL, slot_key TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(owner,day_key,slot_key))")
             conn.execute("CREATE TABLE IF NOT EXISTS daily_references (owner TEXT NOT NULL, turn_id TEXT NOT NULL, event_id TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(owner,turn_id,event_id))")
 
-    def _write_fact(self, conn, owner, fact_id, domain, revision, data):
+    def _write_fact(self, conn, owner, fact_id, domain, revision, data, *, identity_checked=False):
         if domain == Domain.CHARACTER_DAILY:
             # Only the reviewed commit below may change daily content. The
             # generic memory API can still disable/restore an existing event.
@@ -44,11 +44,11 @@ class DailyEventMixin:
             permission_fields = {"enabled", "model_permission", "permission_version"}
             if {k: v for k, v in old.items() if k not in permission_fields} != {k: v for k, v in data.items() if k not in permission_fields}:
                 raise DailyRejected("generic fact writes cannot rewrite daily content")
-        return super()._write_fact(conn, owner, fact_id, domain, revision, data)
+        return super()._write_fact(conn, owner, fact_id, domain, revision, data, identity_checked=identity_checked)
 
-    def _model_eligible(self, conn, owner, row, data):
+    def _model_eligible_snapshot(self, row, data, lore_version):
         if row["domain"] != Domain.CHARACTER_DAILY:
-            return super()._model_eligible(conn, owner, row, data)
+            return super()._model_eligible_snapshot(row, data, lore_version)
         return (data.get("origin") == "authored_daily" and data.get("evidence_type") == "authored_daily"
                 and data.get("subject") == "character" and data.get("enabled") is True
                 and data.get("model_permission") == "allowed" and data.get("truth_status") == "accepted"
@@ -93,7 +93,7 @@ class DailyEventMixin:
     def _assert_daily_snapshot(self, conn, snapshot):
         self._require_ready(conn)
         key = self.cipher.index("owner", snapshot["owner"])
-        epoch, _ = self._permission_snapshot(conn, key)
+        epoch = self._permission_epoch(conn, key)
         if (snapshot["rule_versions"] != RULE_VERSIONS or snapshot["heads"] != self._daily_heads(conn, key)
                 or snapshot["permission_epoch"] != epoch or snapshot["lore_version"] != self._lore_head(conn, key)
                 or snapshot["time"]["character_date"] != time_context(self.clock())["character_date"]):
@@ -176,8 +176,10 @@ class DailyEventMixin:
                 conn.execute("UPDATE jobs SET status='succeeded',lease_token=NULL,lease_until=NULL WHERE id=?", (job["job_id"],))
             return {"event_id": identity, "revision": revision}
 
-    def select_memories(self, owner, query, *, limit=12, domain=None, byte_limit=MEMORY_BYTES):
-        refs = super().select_memories(owner, query, limit=limit, domain=domain, byte_limit=byte_limit)
+    def select_memories(self, owner, query, *, limit=12, domain=None, byte_limit=MEMORY_BYTES,
+                        history_query="", recall_temporal=False):
+        refs = super().select_memories(owner, query, limit=limit, domain=domain, byte_limit=byte_limit,
+                                       history_query=history_query, recall_temporal=recall_temporal)
         if domain is not None and domain != Domain.CHARACTER_DAILY:
             return refs
         # Include the authoritative state and time even when the base lexical
@@ -214,7 +216,7 @@ class DailyEventMixin:
                              "event_state": data["status"], "event": {k: data[k] for k in (
                                  "event_revision", "event_type", "participants", "object", "status", "outcome", "scheduled_at", "occurred_at", "scheduled_at_utc", "scheduled_at_local", "occurred_at_utc", "occurred_at_local", "character_date", "timezone", "previous_refs", "chat_refs", "rule_versions")}})
         selected, size = [], 2
-        for ref in sorted(refs, key=lambda r: (-r["rank"], -r["weight"], r["fact_id"]))[:limit]:
+        for ref in sorted(refs, key=lambda r: (-r["rank"], -r.get("history_rank", 0), -r["weight"], r["fact_id"]))[:limit]:
             cost = json_bytes(ref) + 2
             if byte_limit is None or size + cost <= byte_limit:
                 selected.append(ref)

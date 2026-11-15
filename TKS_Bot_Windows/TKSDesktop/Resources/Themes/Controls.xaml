@@ -16,6 +16,7 @@
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="pack://application:,,,/TKSDesktop;component/Resources/Themes/DesignTokens.xaml" />
         <ResourceDictionary Source="pack://application:,,,/TKSDesktop;component/Resources/Themes/LiquidGlass.xaml" />
+        <ResourceDictionary Source="pack://application:,,,/TKSDesktop;component/Resources/Themes/GiftArtwork.xaml" />
     </ResourceDictionary.MergedDictionaries>
 
     <!-- ===================== Converters (shared instances) ===================== -->
@@ -164,8 +165,8 @@
 
     <!-- Circular glass controls used by the reference composer. -->
     <Style x:Key="Tks.Button.ComposerIcon" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
-        <Setter Property="Width" Value="50" />
-        <Setter Property="Height" Value="50" />
+        <Setter Property="Width" Value="36" />
+        <Setter Property="Height" Value="36" />
         <Setter Property="MinHeight" Value="0" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Margin" Value="4,0" />
@@ -303,6 +304,16 @@
         <Setter Property="Padding" Value="8,6" />
         <Setter Property="MinHeight" Value="30" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="PasswordBox">
+            <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource Tks.Radius.Medium}" SnapsToDevicePixels="True">
+                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" /><Setter TargetName="Root" Property="BorderThickness" Value="2" /></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Root" Property="Opacity" Value="0.5" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
     </Style>
 
     <Style x:Key="Tks.ComboBox" TargetType="ComboBox">
@@ -311,9 +322,27 @@
         <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
         <Setter Property="Background" Value="{DynamicResource Tks.Brush.Surface}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
-        <Setter Property="MinHeight" Value="30" />
-        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="MinHeight" Value="38" />
+        <Setter Property="Padding" Value="12,4" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+            <Grid>
+                <ToggleButton x:Name="Toggle" Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                    <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+                        <Border Background="{DynamicResource Tks.Brush.SurfaceAlt}" CornerRadius="{DynamicResource Tks.Radius.Medium}" BorderThickness="1" BorderBrush="{DynamicResource Tks.Brush.Border}">
+                            <Path Data="M 0,0 L 4,4 L 8,0" Stroke="{DynamicResource Tks.Brush.TextSecondary}" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        </Border>
+                    </ControlTemplate></ToggleButton.Template>
+                </ToggleButton>
+                <ContentPresenter IsHitTestVisible="False" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                  Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
+                <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                    <Border MinWidth="{TemplateBinding ActualWidth}" Background="{DynamicResource Tks.Brush.Surface}" BorderBrush="{DynamicResource Tks.Brush.Border}" BorderThickness="1" CornerRadius="{DynamicResource Tks.Radius.Medium}" Margin="0,4,0,0">
+                        <ScrollViewer MaxHeight="240"><ItemsPresenter /></ScrollViewer>
+                    </Border>
+                </Popup>
+            </Grid>
+        </ControlTemplate></Setter.Value></Setter>
     </Style>
 
     <Style x:Key="Tks.CheckBox" TargetType="CheckBox">
@@ -331,6 +360,13 @@
         <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
         <Setter Property="Margin" Value="0,3" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
+    </Style>
+
+    <Style x:Key="Tks.BackdropBlur" TargetType="Rectangle">
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="views:VisualPreferences.SampleBackdrop" Value="True" />
+        <Setter Property="Effect"><Setter.Value><BlurEffect Radius="12" RenderingBias="Performance" /></Setter.Value></Setter>
+        <Style.Triggers><DataTrigger Binding="{Binding Path=(views:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers>
     </Style>
 
     <!-- ===================== Surfaces ===================== -->

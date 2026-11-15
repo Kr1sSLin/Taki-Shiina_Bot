@@ -117,7 +117,7 @@ data class BotErrorPayload(
     val errorCode: String,
     val message: String,
     val requestIds: List<String>? = null,
-    val timestamp: Long,
+    val timestamp: Long = 0,
     val retryable: Boolean? = null,
     val recoveryAction: String? = null,
     val refundStatus: String? = null,
@@ -223,7 +223,7 @@ class IncomingMessageParser(
                         payload = gson.fromJson(payloadJson, TypingPayload::class.java)
                     )
                 }
-            "points.changed" -> gson.fromJson(raw, IncomingEnvelope::class.java)
+            "points.changed", "points.snapshot" -> gson.fromJson(raw, IncomingEnvelope::class.java)
                 .let {
                     val payloadJson = gson.toJsonTree(it.payload)
                     IncomingMessage.PointsChanged(

@@ -13,6 +13,8 @@ public enum MainPanel
     /// <summary>历史与记忆（**必须有可达入口** —— 工具栏按钮）。</summary>
     History,
 
+    Notifications,
+
     /// <summary>个人中心（含积分流水 / 补签日历 / 等级说明）。</summary>
     Profile,
 
@@ -131,11 +133,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>窗口宽度（不小于 <see cref="MinWindowWidth"/>）。</summary>
     [ObservableProperty]
-    private double _windowWidth = 900d;
+    private double _windowWidth = 1056d;
 
     /// <summary>窗口高度（不小于 <see cref="MinWindowHeight"/>）。</summary>
     [ObservableProperty]
-    private double _windowHeight = 720d;
+    private double _windowHeight = 744d;
 
     /// <summary>窗口左上角 X（已过 <c>EnsureOnScreen</c> 校验）。</summary>
     [ObservableProperty]
@@ -181,7 +183,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /* ---- 静态 UI 文案（XAML 只绑定 —— V-W-S8） ---- */
 
     /// <summary>窗口标题。</summary>
-    public string WindowTitle => I18n.T("app.name");
+    public string WindowTitle => "Taki Shiina Bot";
 
     /// <summary>历史与记忆入口文案（**工具栏按钮** —— 必须可达）。</summary>
     public string HistoryEntryText => I18n.T("history.title");

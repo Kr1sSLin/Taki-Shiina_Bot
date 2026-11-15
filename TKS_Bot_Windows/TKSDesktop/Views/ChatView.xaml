@@ -73,20 +73,19 @@
 
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="54*" />
+                            <ColumnDefinition Width="46*" />
                         </Grid.ColumnDefinitions>
 
                         <!-- Bot side -->
                         <Border Grid.Column="0"
                                 MaxWidth="560"
-                                HorizontalAlignment="Left"
+                                HorizontalAlignment="Stretch"
                                 Background="{DynamicResource Tks.Brush.BubbleBot}"
-                                BorderBrush="{DynamicResource Tks.Brush.Border}"
-                                BorderThickness="1"
+                                BorderThickness="0"
                                 CornerRadius="{DynamicResource Tks.Radius.Large}"
                                 Padding="10,8"
-                                Margin="0,0,60,4"
+                                Margin="0,0,0,4"
                                 Visibility="{Binding IsBot, Converter={StaticResource Tks.BoolToVisibility}}">
                             <StackPanel>
                                 <!-- Interaction header inside the SAME bubble (FR-W-INT-6). -->
@@ -112,7 +111,7 @@
                                               Visibility="{Binding HasAttachments, Converter={StaticResource Tks.BoolToVisibility}}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal" />
+                                            <WrapPanel Orientation="Horizontal" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
@@ -135,15 +134,14 @@
                         </Border>
 
                         <!-- User side -->
-                        <Border Grid.Column="0"
+                        <Border Grid.Column="1"
                                 MaxWidth="560"
-                                HorizontalAlignment="Right"
+                                HorizontalAlignment="Stretch"
                                 Background="{DynamicResource Tks.Brush.BubbleUser}"
-                                BorderBrush="{DynamicResource Tks.Brush.Border}"
-                                BorderThickness="1"
+                                BorderThickness="0"
                                 CornerRadius="{DynamicResource Tks.Radius.Large}"
                                 Padding="10,8"
-                                Margin="60,0,0,4"
+                                Margin="0,0,0,4"
                                 Visibility="{Binding IsUser, Converter={StaticResource Tks.BoolToVisibility}}">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal"
@@ -168,7 +166,7 @@
                                               Visibility="{Binding HasAttachments, Converter={StaticResource Tks.BoolToVisibility}}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal" />
+                                            <WrapPanel Orientation="Horizontal" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
@@ -205,7 +203,7 @@
                         </Border>
 
                         <!-- Failed-message accent (same bubble, failure styling only). -->
-                        <Border Grid.Column="1"
+                        <Border Grid.Column="1" HorizontalAlignment="Right"
                                 Background="{DynamicResource Tks.Brush.BubbleFailed}"
                                 CornerRadius="{DynamicResource Tks.Radius.Small}"
                                 Padding="6,2"
@@ -288,6 +286,7 @@
                     <ItemsControl.Template>
                         <ControlTemplate TargetType="ItemsControl">
                             <ScrollViewer x:Name="MessageScrollViewer" CanContentScroll="True"
+                                          ScrollChanged="MessageScrollViewer_ScrollChanged"
                                           Style="{StaticResource Tks.ScrollViewer}" Padding="8,4">
                                 <ItemsPresenter />
                             </ScrollViewer>
@@ -425,25 +424,20 @@
 
             <!-- Input bar: multiline, Enter sends / Shift+Enter breaks (FR-W-CHAT-1 / FR-W-SET-8). -->
             <Grid Grid.Row="2">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="9.5*" />
-                    <ColumnDefinition Width="81*" />
-                    <ColumnDefinition Width="9.5*" />
-                </Grid.ColumnDefinitions>
-            <Border Grid.Column="1"
+            <Border
                     x:Name="ComposerCapsule"
                     Style="{StaticResource Tks.Style.ReferenceComposer}"
                     BorderBrush="{DynamicResource Tks.Brush.ComposerRim}"
                     BorderThickness="1.4"
                     Effect="{x:Null}"
-                    MinHeight="78"
-                    CornerRadius="39"
+                    MinHeight="56"
+                    CornerRadius="28"
                     SizeChanged="ComposerCapsule_SizeChanged"
-                    Padding="10">
-                <Border.LayoutTransform>
-                    <ScaleTransform ScaleX="0.81" ScaleY="0.81" />
-                </Border.LayoutTransform>
-                <Grid>
+                    Padding="0">
+              <Grid>
+                <Rectangle Style="{StaticResource Tks.BackdropBlur}" RadiusX="28" RadiusY="28" />
+                <Border Background="{DynamicResource Tks.Brush.GlassSurface}" CornerRadius="28" IsHitTestVisible="False" />
+                <Grid Margin="8,4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -458,7 +452,7 @@
                             ToolTip="{Binding EmojiButtonText}"
                             AutomationProperties.Name="{Binding EmojiButtonText}"
                             Command="{Binding ToggleEmojiPanelCommand}">
-                        <Viewbox Width="26" Height="26" IsHitTestVisible="False">
+                        <Viewbox Width="20" Height="20" IsHitTestVisible="False">
                         <Grid Width="30" Height="30">
                             <Ellipse Stroke="{DynamicResource Tks.Brush.ComposerIcon}" StrokeThickness="2.7" />
                             <Ellipse Width="3.4" Height="3.4" Fill="{DynamicResource Tks.Brush.ComposerIcon}"
@@ -477,6 +471,7 @@
                     <Grid Grid.Column="1" Margin="14,0,10,0">
                         <TextBox x:Name="InputBox"
                                  Style="{StaticResource Tks.TextBox.Composer}"
+                                 MinHeight="38" MaxHeight="120" FontSize="14" Padding="2,3"
                                  Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
                                  IsEnabled="{Binding CanInteract}"
                                  PreviewKeyDown="InputBox_PreviewKeyDown"
@@ -485,7 +480,7 @@
                                    Margin="4,0,0,0"
                                    VerticalAlignment="Center"
                                    IsHitTestVisible="False"
-                                   FontSize="20"
+                                   FontSize="14"
                                    Foreground="{DynamicResource Tks.Brush.ComposerPlaceholder}"
                                    Visibility="{Binding InputText, Converter={StaticResource Tks.NullToVisibility}, ConverterParameter=Invert}" />
                     </Grid>
@@ -497,7 +492,7 @@
                             AutomationProperties.Name="{Binding AddImageText}"
                             IsEnabled="{Binding CanInteract}"
                             Click="AddImage_Click">
-                        <Viewbox Width="24" Height="28" IsHitTestVisible="False">
+                        <Viewbox Width="18" Height="22" IsHitTestVisible="False">
                         <Grid Width="30" Height="36">
                             <Path Data="M 24,10 L 24,25 C 24,36 6,36 6,25 L 6,8 C 6,-1 19,-1 19,8 L 19,24 C 19,29 11,29 11,24 L 11,8"
                                   Stroke="{DynamicResource Tks.Brush.ComposerIcon}"
@@ -517,7 +512,7 @@
                             AutomationProperties.Name="{Binding SendText}"
                             Command="{Binding SendCommand}"
                             IsEnabled="{Binding CanInteract}">
-                        <Viewbox Width="26" Height="26" IsHitTestVisible="False">
+                        <Viewbox Width="20" Height="20" IsHitTestVisible="False">
                             <Grid Width="32" Height="32">
                                 <Path Data="M 2,14 L 30,3 L 19,31 L 13,23 L 24,9 L 8,20 Z"
                                       Fill="White" />
@@ -525,6 +520,7 @@
                         </Viewbox>
                     </Button>
                 </Grid>
+              </Grid>
             </Border>
             </Grid>
         </Grid>

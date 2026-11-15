@@ -1,93 +1,34 @@
 <Window x:Class="TKSDesktop.Views.LoginWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="{Binding TitleText}"
-        Width="420"
-        Height="420"
-        SizeToContent="Manual"
-        ResizeMode="NoResize"
-        WindowStartupLocation="CenterScreen"
-        Background="{DynamicResource Tks.Brush.Background}"
-        Foreground="{DynamicResource Tks.Brush.TextPrimary}"
-        FontFamily="{DynamicResource Tks.FontFamily}"
-        FontSize="{DynamicResource Tks.Font.Body}"
-        UseLayoutRounding="True"
-        AutomationProperties.Name="{Binding TitleText}">
-
-    <!--
-        Login page (FR-W-AUTH-1..13 / EDGE-W-2 / EDGE-W-3).
-
-        * Every label comes from the LoginViewModel (which reads App.I18n): no literal
-          UI copy lives in this file.
-        * The notice line is the StartupCoordinator's noticeKey path (expired / corrupted /
-          idle-expired / encryption-unavailable) shown verbatim from I18n.
-        * Accessibility: the fields and the submit button are Tab-reachable and use the
-          shared visible focus style.
-    -->
-
-    <Grid x:Name="RootGrid" Margin="24">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <TextBlock Grid.Row="0"
-                   Style="{StaticResource Tks.Text.Title}"
-                   FontSize="{DynamicResource Tks.Font.Display}"
-                   Text="{Binding AppName}" />
-
-        <StackPanel Grid.Row="1">
-        <TextBlock
-                   Style="{StaticResource Tks.Text.Caption}"
-                   Margin="0,2,0,12"
-                   Text="{Binding TitleText}" />
-        <TextBlock Style="{StaticResource Tks.Text.Caption}" TextWrapping="Wrap" Margin="0,0,0,12"
-                   Text="{Binding UnsignedNoticeText}" />
-        </StackPanel>
-
-        <StackPanel Grid.Row="2">
-            <TextBlock Style="{StaticResource Tks.Text.SectionHeader}"
-                       Text="{Binding UsernameLabel}" />
-            <TextBox x:Name="UsernameBox"
-                     Style="{StaticResource Tks.TextBox.Base}"
-                     Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
-                     AutomationProperties.Name="{Binding UsernameLabel}" />
-        </StackPanel>
-
-        <StackPanel Grid.Row="3" Margin="0,12,0,0">
-            <TextBlock Style="{StaticResource Tks.Text.SectionHeader}"
-                       Text="{Binding PasswordLabel}" />
-            <PasswordBox x:Name="PasswordBox"
-                         Style="{StaticResource Tks.PasswordBox}"
-                         PasswordChanged="PasswordBox_PasswordChanged"
-                         AutomationProperties.Name="{Binding PasswordLabel}" />
-        </StackPanel>
-
-        <StackPanel Grid.Row="4" VerticalAlignment="Top" Margin="0,12,0,0">
-            <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                       Foreground="{DynamicResource Tks.Brush.Danger}"
-                       TextWrapping="Wrap"
-                       Text="{Binding Notice}"
-                       Visibility="{Binding HasNotice, Converter={StaticResource Tks.BoolToVisibility}}" />
-        </StackPanel>
-
-        <StackPanel Grid.Row="5"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right">
-            <Button Style="{StaticResource Tks.Button.Base}"
-                    Margin="0,0,8,0"
-                    Content="{Binding DataContext.CancelText,
-                                      RelativeSource={RelativeSource AncestorType=Window}}"
-                    Click="Cancel_Click" />
-            <Button Style="{StaticResource Tks.Button.Primary}"
-                    Content="{Binding SubmitText}"
-                    IsDefault="True"
-                    Command="{Binding SubmitCommand}"
-                    IsEnabled="{Binding CanSubmit}" />
-        </StackPanel>
+        Title="Taki Shiina Bot" Width="1000" Height="744" SizeToContent="Manual" ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource Tks.Brush.Background}"
+        Foreground="{DynamicResource Tks.Brush.TextPrimary}" FontFamily="{DynamicResource Tks.FontFamily}"
+        FontSize="{DynamicResource Tks.Font.Body}" UseLayoutRounding="True" AutomationProperties.Name="{Binding TitleText}">
+    <Grid x:Name="RootGrid" Background="{DynamicResource Tks.Brush.PageBackground}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid MinHeight="650">
+                <Border MaxWidth="504" Margin="20" Padding="20" CornerRadius="20" Background="{DynamicResource Tks.Brush.Surface}"
+                        HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                    <StackPanel>
+                        <TextBlock Text="Taki Shiina Bot" Style="{StaticResource Tks.Text.Body}" Margin="0,0,0,18" />
+                        <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding UsernameLabel}" Margin="0,0,0,12" />
+                        <TextBox x:Name="UsernameBox" Style="{StaticResource Tks.TextBox.Base}" Height="50"
+                                 Background="{DynamicResource Tks.Brush.InputFill}" BorderBrush="{DynamicResource Tks.Brush.Accent}"
+                                 Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding UsernameLabel}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding PasswordLabel}" Margin="0,18,0,12" />
+                        <PasswordBox x:Name="PasswordBox" Style="{StaticResource Tks.PasswordBox}" Height="50"
+                                     Background="{DynamicResource Tks.Brush.InputFill}" BorderBrush="{DynamicResource Tks.Brush.Accent}"
+                                     PasswordChanged="PasswordBox_PasswordChanged" AutomationProperties.Name="{Binding PasswordLabel}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Foreground="{DynamicResource Tks.Brush.Danger}" TextWrapping="Wrap"
+                                   Margin="0,8,0,0" Text="{Binding Notice}" Visibility="{Binding HasNotice, Converter={StaticResource Tks.BoolToVisibility}}" />
+                        <Button Style="{StaticResource Tks.Button.Base}" Background="{DynamicResource Tks.Brush.AccentSoft}"
+                                Foreground="{DynamicResource Tks.Brush.Accent}" BorderThickness="0" HorizontalAlignment="Left" Margin="0,14,0,0"
+                                Content="{Binding SubmitText}" IsDefault="True" Command="{Binding SubmitCommand}" IsEnabled="{Binding CanSubmit}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}" TextWrapping="Wrap" Margin="0,18,0,0" Text="{Binding UnsignedNoticeText}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </ScrollViewer>
     </Grid>
 </Window>

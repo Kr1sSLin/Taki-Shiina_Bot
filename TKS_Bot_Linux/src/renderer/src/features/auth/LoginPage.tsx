@@ -11,7 +11,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Input } from '../../components/primitives'
+import { Button, Input, Modal } from '../../components/primitives'
 import { IconWarning } from '../../components/Icons'
 import { useAuthStore } from '../../store/auth-store'
 import { describeError, useTranslation } from '../../i18n'
@@ -100,8 +100,8 @@ export function LoginPage(): JSX.Element {
 
   return (
     <div className="page auth-page">
-      <div className="auth-card glass">
-        <h1 className="auth-title">{t('auth.title')}</h1>
+      <div className="auth-card">
+        <h1 className="auth-title">Taki Shiina Bot</h1>
         <p className="auth-subtitle">{t('app.tagline')}</p>
 
         {/* EDGE-L3 / EDGE-L2：被静默顶号优先于「登录已过期」 */}
@@ -113,24 +113,6 @@ export function LoginPage(): JSX.Element {
             <div className="auth-notice-actions">
               <Button variant="ghost" size="sm" onClick={() => setExpiryNotice(null)}>
                 {t('common.close')}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {/* EDGE-L11：非阻塞提示，不遮挡登录表单 */}
-        {showStoragePrompt ? (
-          <div className="auth-notice" role="status">
-            <p className="row-label">
-              <IconWarning size={18} /> {t('auth.error.storageUnavailable.title')}
-            </p>
-            <p className="row-hint">{t('auth.error.storageUnavailable.body')}</p>
-            <div className="auth-notice-actions">
-              <Button variant="primary" size="sm" loading={storageBusy} onClick={() => void acceptPlaintextStorage()}>
-                {t('auth.error.storageUnavailable.accept')}
-              </Button>
-              <Button variant="ghost" size="sm" disabled={storageBusy} onClick={() => void rejectPlaintextStorage()}>
-                {t('auth.error.storageUnavailable.reject')}
               </Button>
             </div>
           </div>
@@ -164,13 +146,32 @@ export function LoginPage(): JSX.Element {
             </p>
           ) : null}
 
-          <Button type="submit" variant="primary" size="lg" block loading={submitting}>
+          <Button type="submit" variant="primary" loading={submitting}>
             {submitting ? t('auth.submitting') : t('auth.submit')}
           </Button>
         </form>
 
         <p className="auth-storage-hint">{storageHint}</p>
       </div>
+
+      {/* EDGE-L11：设计稿 28 为弹窗；关闭（Esc/遮罩）不做选择，保持未保存凭据 */}
+      <Modal
+        open={showStoragePrompt}
+        title={t('auth.error.storageUnavailable.title')}
+        onClose={() => setStoragePromptDismissed(true)}
+        footer={
+          <>
+            <Button loading={storageBusy} onClick={() => void acceptPlaintextStorage()}>
+              {t('auth.error.storageUnavailable.accept')}
+            </Button>
+            <Button disabled={storageBusy} onClick={() => void rejectPlaintextStorage()}>
+              {t('auth.error.storageUnavailable.reject')}
+            </Button>
+          </>
+        }
+      >
+        <p>{t('auth.error.storageUnavailable.body')}</p>
+      </Modal>
     </div>
   )
 }

@@ -1,7 +1,13 @@
 package com.krisslin.androidaiassistant.feature.settings
 
+import com.krisslin.androidaiassistant.core.ui.PillButton
+import com.krisslin.androidaiassistant.core.ui.TakiDialogShape
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,12 +18,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
@@ -35,15 +43,27 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.core.app.NotificationManagerCompat
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.krisslin.androidaiassistant.core.ui.theme.ThemeMode
@@ -51,6 +71,7 @@ import com.krisslin.androidaiassistant.core.ui.theme.ThemeMode
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsRoute(
+    versionName: String,
     viewModel: SettingsViewModel = hiltViewModel(),
     onBack: () -> Unit = {},
     onNavigateToWeather: () -> Unit = {},
@@ -59,10 +80,13 @@ fun SettingsRoute(
     val state by viewModel.uiState.collectAsState()
     var showThemeDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
                 title = { Text("设置") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -76,111 +100,56 @@ fun SettingsRoute(
         }
     ) { padding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            SettingsGroupTitle("通用")
             SettingsGroupCard {
-                SettingsNavRow(
-                    icon = Icons.Outlined.DarkMode,
-                    label = "主题模式",
-                    value = state.themeMode.label(),
-                    onClick = { showThemeDialog = true }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsNavRow(
-                    icon = Icons.Outlined.LocationOn,
-                    label = "天气设置",
-                    value = state.cityInput,
-                    onClick = onNavigateToWeather
-                )
-            }
-
-            SettingsGroupTitle("会话")
-            SettingsGroupCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .clickable { showClearConfirm = true }
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "清空会话记录",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("外观与显示", modifier = Modifier.clickable { showThemeDialog = true }, style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemeChoice(ThemeMode.SYSTEM, state.themeMode, { viewModel.setThemeMode(it) }, Modifier.width(94.dp))
+                        ThemeChoice(ThemeMode.LIGHT, state.themeMode, { viewModel.setThemeMode(it) }, Modifier.width(84.dp))
+                        ThemeChoice(ThemeMode.DARK, state.themeMode, { viewModel.setThemeMode(it) }, Modifier.width(84.dp))
+                    }
                 }
             }
-
-            // 通知中心入口：独立于「会话」（聊天记录）与「关于」（只读信息），
-            // 语义上是「系统通知」，后续新增通知类开关也归这一组
-            SettingsGroupTitle("通知")
+            SettingsGroupCard(navRows = true) {
+                SettingsNavRow(label = "天气城市", value = state.cityInput, onClick = onNavigateToWeather)
+                SettingsNavRow(label = "通知中心", value = "查看通知", badgeCount = state.unreadNotificationCount, onClick = onNavigateToNotificationCenter)
+            }
             SettingsGroupCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+                    Text("通知与打扰", style = MaterialTheme.typography.titleSmall)
+                    NotificationSwitch()
+                }
+            }
+            SettingsGroupCard(navRows = true) {
+                SettingsNavRow(label = "关于 Taki", value = "版本信息", onClick = { showAbout = true })
+            }
+            SettingsGroupCard {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         Text("主动消息", style = MaterialTheme.typography.bodyLarge)
                         Text("关闭后停止新调度，不清零已有配额；开启也不会补发错过的消息。", style = MaterialTheme.typography.bodySmall)
                     }
-                    Switch(
-                        checked = state.proactiveEnabled == true,
-                        enabled = state.proactiveEnabled != null && !state.proactiveSaving,
-                        onCheckedChange = viewModel::setProactive
-                    )
+                    Switch(modifier = Modifier.scale(SwitchScale), checked = state.proactiveEnabled == true, enabled = state.proactiveEnabled != null && !state.proactiveSaving, onCheckedChange = viewModel::setProactive)
                 }
                 if (state.proactiveEnabled == null || state.proactiveMessage != null) {
-                    Text(
-                        state.proactiveMessage ?: "正在读取服务端设置",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Text(state.proactiveMessage ?: "正在读取服务端设置", modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsNavRow(
-                    icon = Icons.Outlined.Notifications,
-                    label = "通知中心",
-                    badgeCount = state.unreadNotificationCount,
-                    onClick = onNavigateToNotificationCenter
-                )
             }
-
-            SettingsGroupTitle("关于")
             SettingsGroupCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "版本",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "1.1.0",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(Modifier.fillMaxWidth().height(56.dp).clickable { showClearConfirm = true }.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("清空会话记录", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
                 }
             }
+            TextButton(onClick = onBack, modifier = Modifier.align(Alignment.End).background(MaterialTheme.colorScheme.primaryContainer, CircleShape)) { Text("完成") }
         }
+    }
+
+    if (showAbout) {
+        AlertDialog(onDismissRequest = { showAbout = false }, title = { Text("关于 Taki") }, text = { Text("版本 $versionName") },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("关闭") } })
     }
 
     if (showThemeDialog) {
@@ -208,15 +177,16 @@ fun SettingsRoute(
                                 }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = mode.label(), style = MaterialTheme.typography.bodyLarge)
+                            if (mode == ThemeMode.SYSTEM) Text(text = mode.label(), style = MaterialTheme.typography.bodyLarge)
+                            else Icon(if (mode == ThemeMode.LIGHT) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, contentDescription = mode.label())
                         }
                     }
                 }
             },
+            shape = TakiDialogShape,
+            containerColor = MaterialTheme.colorScheme.surface,
             confirmButton = {
-                TextButton(onClick = { showThemeDialog = false }) {
-                    Text("取消")
-                }
+                Row(Modifier.fillMaxWidth()) { PillButton("取消") { showThemeDialog = false } }
             }
         )
     }
@@ -226,19 +196,15 @@ fun SettingsRoute(
             onDismissRequest = { showClearConfirm = false },
             title = { Text("清空会话记录") },
             text = { Text("仅清空本地聊天记录，不影响登录状态。是否继续？") },
+            shape = TakiDialogShape,
+            containerColor = MaterialTheme.colorScheme.surface,
             confirmButton = {
-                TextButton(
-                    onClick = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton("取消") { showClearConfirm = false }
+                    PillButton("清空") {
                         showClearConfirm = false
                         viewModel.clearConversation()
                     }
-                ) {
-                    Text("清空", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text("取消")
                 }
             }
         )
@@ -246,28 +212,22 @@ fun SettingsRoute(
 }
 
 @Composable
-private fun SettingsGroupTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-}
-
-@Composable
-private fun SettingsGroupCard(content: @Composable () -> Unit) {
+private fun SettingsGroupCard(navRows: Boolean = false, content: @Composable () -> Unit) {
+    // 设计稿：卡片圆角 24；导航行卡片上下留白 12
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
     ) {
-        content()
+        Column(Modifier.padding(vertical = if (navRows) 12.dp else 0.dp)) { content() }
     }
 }
 
+// 设计稿开关 44×24，Material 默认 52×32
+private const val SwitchScale = 0.82f
+
 @Composable
 private fun SettingsNavRow(
-    icon: ImageVector,
     label: String,
     value: String = "",
     badgeCount: Int = 0,
@@ -276,25 +236,13 @@ private fun SettingsNavRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(48.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+        Text(text = label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurface)
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (badgeCount > 0) {
                 Box(
@@ -315,13 +263,52 @@ private fun SettingsNavRow(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(2.dp))
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun ThemeChoice(mode: ThemeMode, selected: ThemeMode, onSelect: (ThemeMode) -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.height(36.dp).background(if (mode == selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+        .clickable { onSelect(mode) }, contentAlignment = Alignment.Center) {
+        when (mode) {
+            ThemeMode.SYSTEM -> Text("跟随系统", style = MaterialTheme.typography.labelSmall)
+            ThemeMode.LIGHT -> Icon(Icons.Outlined.LightMode, contentDescription = "日间模式", modifier = Modifier.size(20.dp))
+            ThemeMode.DARK -> Icon(Icons.Outlined.DarkMode, contentDescription = "夜间模式", modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun NotificationSwitch() {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    fun isEnabled(): Boolean {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = manager.getNotificationChannel("chat_messages")
+        return NotificationManagerCompat.from(context).areNotificationsEnabled() && (channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE)
+    }
+    var enabled by remember { mutableStateOf(isEnabled()) }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) enabled = isEnabled() }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("消息通知", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp))
+        Switch(modifier = Modifier.scale(SwitchScale), checked = enabled, onCheckedChange = {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, "chat_messages")
+            } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        })
     }
 }

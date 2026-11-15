@@ -56,8 +56,7 @@ electronLanguages:
   - en-US
 
 linux:
-  # FR-UI-8：多尺寸图标目录（16..512），由 scripts/generate-icons.mjs 生成，
-  # 正式美术资源到位后直接替换同名 PNG 即可。
+  # FR-UI-8：正式头像的多尺寸图标（16..512），由 scripts/generate-icons.mjs 同步。
   #
   # ⚠️ 这里**必须**指向只含应用图标的 build/icons。
   #    若指向 resources/icons（还含托盘 22px、等级徽章 64px、物品图 128px），

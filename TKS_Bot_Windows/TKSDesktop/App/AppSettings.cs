@@ -150,10 +150,10 @@ public sealed class DoNotDisturbSettings
 public sealed class WindowSettings
 {
     [JsonPropertyName("width")]
-    public double Width { get; set; } = 900;
+    public double Width { get; set; } = 1056;
 
     [JsonPropertyName("height")]
-    public double Height { get; set; } = 720;
+    public double Height { get; set; } = 744;
 
     /// <summary>为 <c>null</c> 表示未记录（首次启动居中）。</summary>
     [JsonPropertyName("x")]

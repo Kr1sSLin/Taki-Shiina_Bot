@@ -10,8 +10,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../store/chat-store'
 import { useTranslation } from '../../i18n'
-import { IconButton, Input } from '../../components/primitives'
-import { IconClose, IconSearch } from '../../components/Icons'
+import { Button, Input, Modal } from '../../components/primitives'
+import { IconSearch } from '../../components/Icons'
 import { formatDateTime } from '../../lib/format'
 
 const DEBOUNCE_MS = 280
@@ -119,7 +119,17 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps): JSX.Elemen
   }
 
   return (
-    <div className="search-overlay" role="dialog" aria-modal="true" aria-label={t('chat.search')}>
+    <Modal
+      open
+      title={t('chat.search')}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={() => void search(keyword)}>{t('chat.search')}</Button>
+          <Button onClick={onClose}>{t('common.close')}</Button>
+        </>
+      }
+    >
       <div className="search-overlay-head">
         <Input
           ref={inputRef}
@@ -132,9 +142,6 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps): JSX.Elemen
         <span className="muted" role="status" aria-live="polite">
           {results ? t('chat.search.resultCount', { n: results.length }) : ''}
         </span>
-        <IconButton label={t('chat.search.close')} onClick={onClose}>
-          <IconClose size={18} />
-        </IconButton>
       </div>
 
       <div className="search-results">
@@ -161,7 +168,7 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps): JSX.Elemen
           ))
         )}
       </div>
-    </div>
+    </Modal>
   )
 }
 

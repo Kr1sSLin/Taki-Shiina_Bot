@@ -13,7 +13,7 @@
  * 退出码：有「未定义」或重复 key 时为 1；仅有未使用 key 时为 0 但会列出。
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
@@ -139,6 +139,49 @@ if (unused.length > 0) {
   for (const key of unused) console.log(`    ${key}`)
 } else {
   console.log('\x1b[32m✓ 无未使用的 key\x1b[0m')
+}
+
+// UI 契约（液态玻璃改造：PRD 5.1 / 5.3 / 6.3 / G-04）：紫色日夜令牌、已删文案、礼物 5 种图标映射
+{
+  const ui = []
+  const css = readFileSync(join(ROOT, 'src/renderer/src/styles/tokens.css'), 'utf8')
+  const block = (sel) => css.split(sel)[1]?.split('}')[0] ?? ''
+  const expect = {
+    ":root {": { '--ok': '#28623c' },
+    "html[data-theme='light'] {": {
+      '--bg': '#f3edfb', '--bg-elevated': '#fbf8ff', '--bg-sunken': '#e7dff1', '--accent': '#7c5cb0', '--accent-soft': '#e6d9f7',
+      '--text': '#1f1b27', '--text-muted': '#4a4457', '--text-inverse': '#fff', '--divider': '#d5cbdf', '--background-overlay': 'rgba(243, 237, 251, .34)'
+    },
+    "html[data-theme='dark'] {": {
+      '--bg': '#0a0a14', '--bg-elevated': '#12121e', '--bg-sunken': '#26263a', '--accent': '#a0a0e0', '--accent-soft': '#2e2e5c',
+      '--text': '#dcdce6', '--text-muted': '#b4b4cc', '--text-inverse': '#1a1a3a', '--divider': '#303045', '--ok': '#a7d8b0',
+      '--background-overlay': 'rgba(10, 10, 20, .52)'
+    }
+  }
+  for (const [sel, tokens] of Object.entries(expect)) {
+    for (const [name, value] of Object.entries(tokens)) {
+      if (!block(sel).includes(`${name}: ${value};`)) ui.push(`令牌 ${sel} ${name} 应为 ${value}`)
+    }
+  }
+  const all = files.map((f) => readFileSync(f, 'utf8')).join('\n')
+  for (const text of ['外观一致，操作习惯由你决定。', '颜色与圆角随主题同步切换']) {
+    if (all.includes(text)) ui.push(`C3/C4 已删除文案仍存在：${text}`)
+  }
+  const gifts = readFileSync(join(ROOT, 'src/renderer/src/lib/gift-icons.ts'), 'utf8')
+  for (const id of ['coffee', 'noodles', 'gamepad', 'white_dragon', 'energy_bar']) {
+    if (!gifts.includes(id)) ui.push(`礼物 id 未映射图标：${id}`)
+  }
+  for (const emoji of ['☕', '🍜', '🎮', '🚬', '🍫']) if (!gifts.includes(emoji)) ui.push(`礼物 emoji 未映射图标：${emoji}`)
+  for (const name of ['coffee', 'noodles', 'controller', 'cigarette', 'chocolate']) {
+    if (!existsSync(join(ROOT, `src/renderer/src/assets/${name}.svg`))) ui.push(`缺少礼物矢量 ${name}.svg`)
+  }
+  if (ui.length > 0) {
+    failed = true
+    console.log(`[31m✗ UI 契约不符（${ui.length}）：[0m`)
+    for (const line of ui) console.log(`    ${line}`)
+  } else {
+    console.log('[32m✓ UI 契约：紫色日夜令牌 / C3C4 文案已删 / 礼物 5 图标映射齐全[0m')
+  }
 }
 
 console.log()

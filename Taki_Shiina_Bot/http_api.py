@@ -123,6 +123,7 @@ async def _no_live_delivery(_delivery):
 
 
 _no_live_delivery.available = lambda owner: False
+_no_live_delivery.worker_enabled = False
 
 
 def get_reliable_runtime():
@@ -159,6 +160,7 @@ def _missing_required_tokens() -> list[str]:
 
 @app.on_event("startup")
 async def validate_security_config():
+    install_privacy_logging()
     missing = _missing_required_tokens()
     if missing:
         joined = ", ".join(missing)

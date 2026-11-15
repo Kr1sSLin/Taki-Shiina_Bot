@@ -17,6 +17,12 @@ interface ChatMessageDao {
     @Upsert
     suspend fun putHistoryState(state: HistorySyncStateEntity)
 
+    @Query("SELECT * FROM history_sync_state WHERE substr(`key`, 1, length(:prefix)) = :prefix")
+    suspend fun historyStates(prefix: String): List<HistorySyncStateEntity>
+
+    @Query("DELETE FROM history_sync_state WHERE `key` = :key")
+    suspend fun deleteHistoryState(key: String)
+
     // 注意：必须用 @Upsert（INSERT ... ON CONFLICT DO UPDATE）。
     // 若用 @Insert(REPLACE)，SQLite 会先 DELETE 旧行再 INSERT，
     // 触发 chat_attachments 的外键 CASCADE，把消息附件（图片）一并删掉。

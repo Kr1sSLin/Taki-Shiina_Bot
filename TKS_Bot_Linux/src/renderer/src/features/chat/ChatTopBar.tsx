@@ -10,20 +10,14 @@
  * - 搜索（FR-CHAT-17）与设置入口
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAppStore } from '../../store/app-store'
 import { useChatStore } from '../../store/chat-store'
 import { describeError, useTranslation } from '../../i18n'
 import { Button, IconButton, Modal } from '../../components/primitives'
-import { DoodleBackground } from '../../components/visual'
+import { useProfileStore } from '../../store/profile-store'
 import { IconChevronLeft, IconRefresh, IconSearch, IconSettings, IconTrash } from '../../components/Icons'
-
-/** 涂鸦 seed：按当前时段取，既稳定又随早晚变化（避免每帧抖动）。 */
-function doodleSeed(): number {
-  const now = new Date()
-  return (now.getDate() + now.getHours()) % 8
-}
 
 export interface ChatTopBarProps {
   onOpenSearch: () => void
@@ -36,21 +30,15 @@ export function ChatTopBar({ onOpenSearch }: ChatTopBarProps): JSX.Element {
   const pushToast = useAppStore((s) => s.pushToast)
   const [confirmClear, setConfirmClear] = useState(false)
   const [reconnecting, setReconnecting] = useState(false)
-
-  const seed = useMemo(doodleSeed, [])
+  const overview = useProfileStore((s) => s.overview)
+  const cached = useProfileStore((s) => s.cached)
+  const balance = useProfileStore((s) => s.balance)
+  const refreshOverview = useProfileStore((s) => s.refreshOverview)
+  useEffect(() => { void refreshOverview() }, [refreshOverview])
+  const level = overview?.level ?? cached
   const status = connection.status
-  const connected = status === 'connected'
   /** 连接已处于过渡态（连接中/重连中/续签中）：此时再点「重新连接」只会把连接拆了重建。 */
   const connBusy = status === 'connecting' || status === 'reconnecting' || status === 'refreshing'
-
-  // FR-CONN-5：六种状态文案（`unauthenticated` 属于过渡态，也给出明确文案）
-  const statusKey = `conn.status.${status}`
-  const statusClass =
-    status === 'connected'
-      ? 'is-connected'
-      : status === 'disconnected' || status === 'degraded'
-        ? 'is-disconnected'
-        : 'is-pending'
 
   const handleReconnect = async (): Promise<void> => {
     setReconnecting(true)
@@ -78,47 +66,20 @@ export function ChatTopBar({ onOpenSearch }: ChatTopBarProps): JSX.Element {
 
   return (
     <header className="chat-topbar">
-      <DoodleBackground seed={seed} height={120} />
-
-      <div className="chat-topbar-inner">
-        <IconButton label={t('chat.back')} onClick={() => void navigate(-1)}>
-          <IconChevronLeft size={18} />
-        </IconButton>
-
-        <span className="chat-avatar" role="img" aria-label={t('chat.avatar')}>
-          🐼
-        </span>
-
-        <div className="chat-contact">
-          <span className="chat-contact-name">{t('chat.title')}</span>
-          <span className="chat-contact-sub">
-            {connected ? t('chat.subtitle.online') : t('chat.subtitle.offline')}
-          </span>
-        </div>
-
-        <span className={['chat-status-pill', statusClass].join(' ')} role="status" aria-live="polite">
-          {t(statusKey)}
-        </span>
-
+      <div className="chat-topbar-inner glass">
+        <span className="chat-level-name">{level?.levelName || t('profile.level.none')}</span>
+        {level ? <span className="chat-level-summary">{t('chat.levelSummary', {
+          days: level.continuousDays,
+          points: overview?.balance ?? cached?.balance ?? balance
+        })}</span> : null}
         <div className="chat-topbar-actions">
-          {/* FR-CONN-5/6：常驻手动重连。已连接时点它 = 强制重建连接并全量同步一次历史。
-              过渡态（连接中/重连中/续签中）禁用，否则连点会把刚建好的连接反复拆掉。 */}
-          <IconButton
-            label={t('conn.reconnect')}
-            disabled={reconnecting || connBusy}
-            onClick={() => void handleReconnect()}
-          >
-            <IconRefresh size={18} />
+          <IconButton label={t('chat.back')} onClick={() => void navigate(-1)}><IconChevronLeft size={17} /></IconButton>
+          <IconButton label={t('conn.reconnect')} disabled={reconnecting || connBusy} onClick={() => void handleReconnect()}>
+            <IconRefresh size={17} />
           </IconButton>
-          <IconButton label={t('chat.search')} onClick={onOpenSearch}>
-            <IconSearch size={18} />
-          </IconButton>
-          <IconButton label={t('chat.clear')} onClick={() => setConfirmClear(true)}>
-            <IconTrash size={18} />
-          </IconButton>
-          <IconButton label={t('nav.settings')} onClick={() => void navigate('/settings')}>
-            <IconSettings size={18} />
-          </IconButton>
+          <IconButton label={t('chat.search')} onClick={onOpenSearch}><IconSearch size={17} /></IconButton>
+          <IconButton label={t('chat.clear')} onClick={() => setConfirmClear(true)}><IconTrash size={17} /></IconButton>
+          <IconButton label={t('nav.settings')} onClick={() => void navigate('/settings')}><IconSettings size={17} /></IconButton>
         </div>
       </div>
 
@@ -130,7 +91,7 @@ export function ChatTopBar({ onOpenSearch }: ChatTopBarProps): JSX.Element {
 
       <Modal
         open={confirmClear}
-        title={t('chat.clear')}
+        title={t('settings.clearLocal')}
         onClose={() => setConfirmClear(false)}
         footer={
           <>
@@ -138,7 +99,7 @@ export function ChatTopBar({ onOpenSearch }: ChatTopBarProps): JSX.Element {
               {t('common.cancel')}
             </Button>
             <Button variant="danger" onClick={() => void handleClear()}>
-              {t('common.confirm')}
+              {t('settings.clearLocal')}
             </Button>
           </>
         }

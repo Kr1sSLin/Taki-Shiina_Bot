@@ -35,25 +35,23 @@ def timestamp(value):
     return result
 
 
-def initial_weight(temporal_type, validity):
-    """User decision 2026-10-16 supersedes PRD ordinary-first-score 0.3.
+def initial_weight():
+    return 6
 
-    Explicit stable assertions start formal at 0.6; transient states and plans
-    still accumulate 0.3 -> 0.6. Inferences never call this as certification.
-    """
-    temporary = temporal_type == "plan" or (temporal_type == "current_state" and validity.get("precision") != "ongoing")
-    return 3 if temporary else 6
-
-
-def eligible(data, now, *, domain="user_fact", lore_version=None):
+def eligible(data, now, *, domain="user_fact", lore_version=None, historical=False):
+    legacy_approved = (domain == "user_fact" and data.get("legacy_source") == "user_memories.json"
+                       and data.get("legacy_use_approved") is True and data.get("truth_status") == "pending")
     if domain == "user_fact" and data.get("subject") != "user":
         return False
     if not (data.get("enabled") is True and data.get("model_permission") == "allowed"
             and data.get("stage") == "formal" and data.get("weight", 0) >= 6
-            and data.get("truth_status") == "accepted" and data.get("revision_status") == "active"):
+            and (data.get("truth_status") == "accepted" or legacy_approved) and data.get("revision_status") == "active"):
         return False
     if data.get("retention_until") is not None and now >= timestamp(data["retention_until"]):
         return False
+    if historical:
+        return (domain == "user_fact" and data.get("truth_status") == "accepted"
+                and data.get("temporal_type") in ("current_state", "plan"))
     validity = data.get("temporal_validity") or {}
     start, end = timestamp(validity.get("from")), timestamp(validity.get("until"))
     if data.get("temporal_type") in ("current_state", "plan"):
@@ -68,6 +66,17 @@ def eligible(data, now, *, domain="user_fact", lore_version=None):
     if domain == "official_lore" and (not data.get("source_verified") or data.get("lore_version") != lore_version):
         return False
     return True
+
+
+# 仅完整匹配只读的历史追问；同句附带自述或纠正仍按常规提取。
+TEMPORAL_RECALL_QUERY = re.compile(
+    r"(?:那)?我(?:之前说自己|之前说|当时|刚才)(?:在|去了)(?:哪(?:儿|里)?|什么地方)"
+    r"|现在(?:你)?知道我在哪(?:儿|里)?吗"
+    r"|(?:计划日期过了[，,])?我说过(?:自己)?已经(?:拿到|买到|订到)[^。？！？，；\n]{1,12}吗"
+    r"|(?:请)?(?:最后)?把现在(?:和|与)计划分开说"
+)
+def is_temporal_recall_query(text):
+    return TEMPORAL_RECALL_QUERY.fullmatch(text.strip().rstrip("。？！?!")) is not None
 
 
 def relevance(query, text):

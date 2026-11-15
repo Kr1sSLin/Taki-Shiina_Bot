@@ -15,7 +15,7 @@ import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEv
 import { PROTOCOL } from '@shared/levels'
 import { useAppStore } from '../../store/app-store'
 import { describeError, useTranslation } from '../../i18n'
-import { Button, IconButton, Segmented } from '../../components/primitives'
+import { Button, IconButton, Modal, Segmented } from '../../components/primitives'
 import { IconCopy, IconEmoji, IconImage, IconSend } from '../../components/Icons'
 import { AttachStrip, refreshDraftImages, useAttachmentErrorToast } from './AttachStrip'
 import { EmojiPanel } from './EmojiPanel'
@@ -193,7 +193,15 @@ export function Composer({ value, onChange, onSent, textareaRef }: ComposerProps
 
       <AttachStrip disabled={sending} />
 
-      <div className="composer-row">
+      <div className="composer-row glass">
+        <IconButton
+          label={t('chat.emoji.toggle')}
+          active={emojiOpen}
+          aria-expanded={emojiOpen}
+          onClick={() => setEmojiOpen((open) => !open)}
+        >
+          <IconEmoji size={20} />
+        </IconButton>
         <textarea
           ref={textareaRef}
           className="composer-textarea"
@@ -212,19 +220,13 @@ export function Composer({ value, onChange, onSent, textareaRef }: ComposerProps
           <IconButton label={t('chat.image.paste')} disabled={sending} onClick={() => void pasteImage(false)}>
             <IconCopy size={18} />
           </IconButton>
-          <IconButton
-            label={t('chat.emoji.toggle')}
-            active={emojiOpen}
-            aria-expanded={emojiOpen}
-            onClick={() => setEmojiOpen((open) => !open)}
-          >
-            <IconEmoji size={18} />
-          </IconButton>
+
         </div>
 
         <Button
+          className="composer-send"
           variant="primary"
-          icon={<IconSend size={16} />}
+          icon={<IconSend size={20} />}
           loading={sending}
           disabled={sendDisabled}
           title={!canSend ? t('chat.notConnected') : t('chat.send')}
@@ -237,7 +239,7 @@ export function Composer({ value, onChange, onSent, textareaRef }: ComposerProps
 
       <span className="composer-hint">{hint}</span>
 
-      {emojiOpen ? <EmojiPanel onPick={insertEmoji} /> : null}
+      <Modal open={emojiOpen} title={t('chat.emoji.panel')} onClose={() => setEmojiOpen(false)}><EmojiPanel onPick={insertEmoji} /></Modal>
     </div>
   )
 }

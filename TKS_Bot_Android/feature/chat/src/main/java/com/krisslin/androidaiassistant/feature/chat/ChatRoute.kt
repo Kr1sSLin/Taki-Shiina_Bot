@@ -1,10 +1,7 @@
 package com.krisslin.androidaiassistant.feature.chat
 
-import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Build
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
@@ -37,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -46,8 +44,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -63,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,19 +88,25 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import com.krisslin.androidaiassistant.core.database.repository.MessageStatus
+import com.krisslin.androidaiassistant.core.database.repository.ContentType
 import com.krisslin.androidaiassistant.core.ui.theme.LocalThemeRevealState
+import com.krisslin.androidaiassistant.core.ui.R as UiR
+import com.krisslin.androidaiassistant.core.ui.takiBackgroundAlpha
+import com.krisslin.androidaiassistant.core.ui.takiBackgroundBase
 import com.krisslin.androidaiassistant.feature.interaction.InteractionEntry
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -125,12 +128,6 @@ fun ChatRoute(
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
-    LaunchedEffect(targetMessageId, state.messages) {
-        if (targetMessageId != null) {
-            val index = state.messages.indexOfFirst { it.id == targetMessageId || it.id == "${targetMessageId}_0" }
-            if (index >= 0) listState.animateScrollToItem(index)
-        }
-    }
     var showImagePreview by remember { mutableStateOf<String?>(null) }
     var messageMenuTargetId by remember { mutableStateOf<String?>(null) }
     var showAttachMenu by remember { mutableStateOf(false) }
@@ -160,17 +157,11 @@ fun ChatRoute(
     BackHandler(enabled = showAttachMenu) {
         showAttachMenu = false
     }
-    val tempCameraUri = remember { mutableStateOf<Uri?>(null) }
     val revealState = LocalThemeRevealState.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var bgIsDark by remember { mutableStateOf(isDarkMode) }
     var bgScreenSize by remember { mutableStateOf(IntSize.Zero) }
     var inputField by remember { mutableStateOf(TextFieldValue(state.input)) }
-
-    LifecycleResumeEffect(viewModel) {
-        viewModel.onResume()
-        onPauseOrDispose { }
-    }
 
     // 外部输入变化（emoji 插入、发送清空）同步回 TextFieldValue，保留光标位置
     LaunchedEffect(state.input) {
@@ -179,20 +170,17 @@ fun ChatRoute(
             inputField = TextFieldValue(state.input, TextRange(cursor))
         }
     }
-    val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_IMAGES
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
+    fun currentGalleryAccess() = galleryAccessGranted(Build.VERSION.SDK_INT) {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
-    var hasMediaPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, mediaPermission) == PackageManager.PERMISSION_GRANTED
-        )
-    }
+    var hasMediaPermission by remember { mutableStateOf(currentGalleryAccess()) }
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasMediaPermission = granted
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { hasMediaPermission = currentGalleryAccess() }
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onResume()
+        hasMediaPermission = currentGalleryAccess()
+        onPauseOrDispose { }
     }
 
     LaunchedEffect(revealState.progress) {
@@ -204,39 +192,14 @@ fun ChatRoute(
     val bgBitmap = remember(bgIsDark) {
         BitmapFactory.decodeResource(
             context.resources,
-            if (bgIsDark) R.drawable.chat_bg_dark else R.drawable.chat_bg_light
+            if (bgIsDark) UiR.drawable.taki_background_night else UiR.drawable.taki_background_day
         ).asImageBitmap()
     }
     val targetBgBitmap = remember(isDarkMode) {
         BitmapFactory.decodeResource(
             context.resources,
-            if (isDarkMode) R.drawable.chat_bg_dark else R.drawable.chat_bg_light
+            if (isDarkMode) UiR.drawable.taki_background_night else UiR.drawable.taki_background_day
         ).asImageBitmap()
-    }
-
-    val pickImagesLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
-    ) { uris ->
-        viewModel.onPickImages(uris.take(3))
-    }
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val uri = tempCameraUri.value
-        if (success && uri != null) {
-            showAttachMenu = false
-            viewModel.onPickImages(listOf(uri))
-        }
-    }
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            createTempImageUri(context)?.also {
-                tempCameraUri.value = it
-                takePictureLauncher.launch(it)
-            }
-        }
     }
 
     LaunchedEffect(Unit) {
@@ -260,26 +223,33 @@ fun ChatRoute(
         fabHint.animateTo(0f, tween(420, easing = FastOutSlowInEasing))
     }
 
-    var initialScrollSkipped by remember { mutableStateOf(false) }
+    var initialScrollDone by rememberSaveable { mutableStateOf(false) }
+    var previousMessageCount by rememberSaveable { mutableStateOf(0) }
+    var locatedMessageId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(state.messages.size) {
-        if (!initialScrollSkipped) {
-            initialScrollSkipped = true
+    LaunchedEffect(targetMessageId, state.messages.size, state.messages.lastOrNull()?.id, state.messages.lastOrNull()?.content) {
+        if (state.messages.isEmpty()) return@LaunchedEffect
+        val previousCount = previousMessageCount
+        previousMessageCount = state.messages.size
+        if (targetMessageId == null) locatedMessageId = null
+        if (targetMessageId != null && locatedMessageId != targetMessageId) {
+            val index = state.messages.indexOfFirst { it.id == targetMessageId || it.id == "${targetMessageId}_0" }
+            if (index >= 0) {
+                listState.scrollToItem(index)
+                locatedMessageId = targetMessageId
+                initialScrollDone = true
+            }
             return@LaunchedEffect
         }
-        if (state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.size - 1)
-        }
-    }
-
-    val lastMessage = state.messages.lastOrNull()
-    LaunchedEffect(lastMessage?.content) {
-        if (!initialScrollSkipped) {
-            initialScrollSkipped = true
-            return@LaunchedEffect
-        }
-        if (state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.size - 1)
+        if (!initialScrollDone) {
+            listState.scrollToItem(state.messages.lastIndex)
+            initialScrollDone = true
+        } else {
+            // 用更新前的条数判断贴底，避免一次补拉多条后误判为正在翻阅历史。
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
+            if (lastVisible >= (previousCount - 2).coerceAtLeast(0)) {
+                listState.animateScrollToItem(state.messages.lastIndex)
+            }
         }
     }
 
@@ -295,7 +265,6 @@ fun ChatRoute(
             bgIsDark = bgIsDark,
             isDarkMode = isDarkMode
         )
-        TopDoodleBackground(isDarkMode = isDarkMode)
         Scaffold(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -316,9 +285,10 @@ fun ChatRoute(
                     bgBitmap = bgBitmap,
                     bgScreenSize = bgScreenSize,
                     isDarkMode = isDarkMode,
-                    contactName = "Taki",
+                    contactName = "Taki Shiina",
                     statusText = statusText,
                     levelName = state.levelName,
+                    continuousDays = state.continuousDays,
                     balance = state.balance,
                     onToggleTheme = onToggleTheme,
                     onNavigateToSettings = onNavigateToSettings,
@@ -345,12 +315,12 @@ fun ChatRoute(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 20.dp),
                 state = listState,
                 // 变更 3：顶栏因新增等级胶囊从 56dp 长到约 116dp，给首条消息留出视觉避让。
                 // 注意：ChatRoute 的布局是 Column（列表本身在顶栏下方，不存在覆盖），
                 // 所以这 48dp 是呼吸留白而非遮挡修复；若觉得空隙过大，删掉这一行即可。
-                contentPadding = PaddingValues(top = 48.dp),
+                contentPadding = PaddingValues(top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(state.messages, key = { it.id }) { msg ->
@@ -361,29 +331,27 @@ fun ChatRoute(
                             onRetry = { viewModel.retryMessage(msg.id) },
                             onBubbleClick = { messageMenuTargetId = msg.id }
                         )
-                        DropdownMenu(
-                            expanded = messageMenuTargetId == msg.id,
-                            onDismissRequest = { messageMenuTargetId = null },
-                            modifier = if (msg.role == "user") {
-                                Modifier.align(Alignment.TopEnd)
-                            } else {
-                                Modifier.align(Alignment.TopStart)
-                            }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("删除") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
+                        if (messageMenuTargetId == msg.id) {
+                            Popup(
+                                alignment = if (msg.role == "user") Alignment.TopEnd else Alignment.TopStart,
+                                offset = IntOffset(0, -with(density) { 48.dp.roundToPx() }),
+                                onDismissRequest = { messageMenuTargetId = null },
+                                properties = PopupProperties(focusable = true)
+                            ) {
+                                Row(
+                                    modifier = Modifier.width(96.dp).height(48.dp).clip(RoundedCornerShape(24.dp))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .clickable {
                                     messageMenuTargetId = null
                                     viewModel.deleteMessage(msg.id)
+                                        }.padding(horizontal = 18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = null, tint = Color(0xFFEBA6A6), modifier = Modifier.size(18.dp))
+                                    Text("删除", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                                 }
-                            )
+                            }
                         }
                     }
                 }
@@ -423,7 +391,8 @@ fun ChatRoute(
                     showEmojiMenu = !showEmojiMenu
                 },
                 modifier = Modifier
-                    .fillMaxWidth(0.9f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
                     .align(Alignment.CenterHorizontally)
                     // 记录输入条顶边位置：FAB 的 Y 下限 = 输入条顶部 - 16dp，
                     // 表情面板展开会顶起输入条，FAB 会自动跟随上移（缓解「被输入条/表情面板遮挡」）
@@ -439,9 +408,6 @@ fun ChatRoute(
                     fadeOut(animationSpec = tween(180))
             ) {
                 EmojiPickerPanel(
-                    bgDark = bgIsDark,
-                    bgBitmap = bgBitmap,
-                    bgScreenSize = bgScreenSize,
                     onEmojiSelected = { emoji ->
                         val current = inputField
                         val cursor = current.selection.start.coerceIn(0, current.text.length)
@@ -465,6 +431,7 @@ fun ChatRoute(
             InteractionEntry(
                 onSend = { item -> viewModel.sendInteraction(item.id) },
                 modifier = Modifier
+                    .size(48.dp)
                     .align(Alignment.TopStart)
                     .offset {
                         val limits = fabDragLimits(
@@ -523,6 +490,9 @@ fun ChatRoute(
                     }
             )
         }
+        if (messageMenuTargetId != null) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable { messageMenuTargetId = null })
+        }
     }
 
     state.levelCelebration?.let { celebration ->
@@ -535,6 +505,7 @@ fun ChatRoute(
     showImagePreview?.let { uri ->
         AlertDialog(
             onDismissRequest = { showImagePreview = null },
+            title = { Text("图片预览") },
             text = {
                 AsyncImage(
                     model = uri,
@@ -554,20 +525,8 @@ fun ChatRoute(
         MediaPickerSheet(
             isDarkMode = isDarkMode,
             hasPermission = hasMediaPermission,
-            onRequestPermission = { mediaPermissionLauncher.launch(mediaPermission) },
-            onCameraClick = {
-                if (state.selectedImages.size < 3) {
-                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                        createTempImageUri(context)?.also {
-                            tempCameraUri.value = it
-                            takePictureLauncher.launch(it)
-                        }
-                    } else {
-                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                    }
-                }
-            },
+            existingCount = state.selectedImages.size,
+            onRequestPermission = { mediaPermissionLauncher.launch(galleryPermissions(Build.VERSION.SDK_INT)) },
             onDismiss = { showAttachMenu = false },
             onConfirm = { uris ->
                 showAttachMenu = false
@@ -581,7 +540,7 @@ fun ChatRoute(
 
 // ===== 变更 2：「+」按钮拖动范围 =====
 
-private const val FAB_SIZE_DP = 56f
+private const val FAB_SIZE_DP = 48f
 private const val FAB_EDGE_DP = 20f
 private const val FAB_INPUT_GAP_DP = 16f
 private const val FAB_MIN_TOP_DP = 96f
@@ -669,13 +628,15 @@ private fun ChatBackground(
         Image(
             bitmap = bitmap,
             contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
+            modifier = Modifier.fillMaxSize().background(takiBackgroundBase(bgIsDark)),
+            contentScale = ContentScale.Crop,
+            alpha = takiBackgroundAlpha(bgIsDark)
         )
         if (bgIsDark != isDarkMode) {
             Image(
                 bitmap = targetBitmap,
                 contentDescription = null,
+                alpha = takiBackgroundAlpha(isDarkMode),
                 modifier = Modifier
                     .fillMaxSize()
                     .drawWithContent {
@@ -700,6 +661,7 @@ private fun ChatBackground(
                         circlePath.addOval(bounds)
                         clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
                             clipPath(circlePath) {
+                                drawRect(takiBackgroundBase(isDarkMode))
                                 this@drawWithContent.drawContent()
                             }
                         }
@@ -722,27 +684,28 @@ private fun MessageBubble(
     val bubbleColor = if (isUser) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
-        MaterialTheme.colorScheme.secondaryContainer
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
     }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = alignment
     ) {
-        if (isUser && message.status == "error") {
+        if (isUser && message.status in setOf(MessageStatus.ERROR, MessageStatus.NOT_ACCEPTED)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFFFEBEE))
+                        .background(if (message.status == MessageStatus.ERROR) Color(0xFFFFEBEE) else MaterialTheme.colorScheme.surfaceVariant)
                         .clickable(onClick = onRetry),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Refresh,
-                        contentDescription = "重新发送",
-                        tint = Color(0xFFF44336),
+                        contentDescription = if (message.errorCode == "EDIT_INPUT" || message.errorCode in ChatErrorPolicy.imageInputErrors)
+                            "编辑后发送" else "重新发送",
+                        tint = if (message.status == MessageStatus.ERROR) Color(0xFFF44336) else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -752,6 +715,7 @@ private fun MessageBubble(
                     isUser = isUser,
                     onImageClick = onImageClick,
                     onBubbleClick = onBubbleClick,
+                    onRecover = onRetry,
                     bubbleColor = bubbleColor
                 )
             }
@@ -761,6 +725,7 @@ private fun MessageBubble(
                 isUser = isUser,
                 onImageClick = onImageClick,
                 onBubbleClick = onBubbleClick,
+                onRecover = onRetry,
                 bubbleColor = bubbleColor
             )
         }
@@ -773,19 +738,22 @@ private fun MessageContent(
     isUser: Boolean,
     onImageClick: (String) -> Unit,
     onBubbleClick: () -> Unit,
+    onRecover: () -> Unit,
     bubbleColor: Color
 ) {
+    // 设计稿气泡：最大宽 270，圆角 20，尾角 6，实色无阴影
     Card(
-        modifier = Modifier.clickable(onClick = onBubbleClick),
+        modifier = Modifier.widthIn(max = 270.dp).clickable(onClick = onBubbleClick),
         shape = RoundedCornerShape(
-            topStart = 16.dp,
-            topEnd = 16.dp,
-            bottomStart = if (isUser) 16.dp else 4.dp,
-            bottomEnd = if (isUser) 4.dp else 16.dp
+            topStart = 20.dp,
+            topEnd = 20.dp,
+            bottomStart = if (isUser) 20.dp else 6.dp,
+            bottomEnd = if (isUser) 6.dp else 20.dp
         ),
-        colors = CardDefaults.cardColors(containerColor = bubbleColor)
+        colors = CardDefaults.cardColors(containerColor = bubbleColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 17.dp, vertical = 14.dp)) {
             if (message.attachments.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(message.attachments, key = { it.id }) { attachment ->
@@ -804,7 +772,7 @@ private fun MessageContent(
             if (message.content.isNotBlank()) {
                 Text(
                     text = message.content.trimEnd('\n'),
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 23.sp)
                 )
             }
             if (message.isStreaming) {
@@ -815,21 +783,13 @@ private fun MessageContent(
                 )
             }
             Spacer(modifier = Modifier.size(6.dp))
-            if (isUser && message.status != "error") {
+            if (isUser) {
                 Row(
                     modifier = Modifier.align(Alignment.Start),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     when (message.status) {
-                        MessageStatus.SENDING -> {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = "已发送",
-                                tint = Color(0xFF999999),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        MessageStatus.SENT -> {
+                        MessageStatus.SENT, MessageStatus.COMPLETED -> {
                             Icon(
                                 imageVector = Icons.Filled.DoneAll,
                                 contentDescription = "已送达",
@@ -837,6 +797,33 @@ private fun MessageContent(
                                 modifier = Modifier.size(14.dp)
                             )
                         }
+                    }
+                    val deliveryLabel = when (message.status) {
+                        MessageStatus.SENDING -> "发送中"
+                        MessageStatus.CONFIRMING -> "正在确认发送结果"
+                        MessageStatus.AWAITING_REPLY -> "已送达 · 等待回复"
+                        MessageStatus.SYNCING_REPLY -> "回复同步中"
+                        MessageStatus.CONFIRM_ON_RECONNECT -> "连接恢复后继续确认"
+                        MessageStatus.NOT_ACCEPTED -> "尚未确认送达，可重试"
+                        MessageStatus.REFUND_PENDING -> "退款确认中"
+                        MessageStatus.ERROR -> when (message.errorCode) {
+                            "AI_FAILED_REFUNDED", "STORAGE_FAILED_REFUNDED" ->
+                                if (message.contentType == ContentType.INTERACTION) "积分已退回" else "本次回复失败"
+                            "VISION_TIMEOUT" -> "识图超时，可重试"
+                            "VISION_UNAVAILABLE" -> "识图暂不可用，可稍后重试"
+                            in ChatErrorPolicy.imageInputErrors -> "图片未接收，请编辑后重试"
+                            "EDIT_INPUT" -> "消息未接收，请编辑后重试"
+                            else -> "本次回复失败"
+                        }
+                        else -> null
+                    }
+                    deliveryLabel?.let {
+                        Text(
+                            it,
+                            modifier = if (message.status in MessageStatus.awaitingConfirmation) Modifier.clickable(onClick = onRecover) else Modifier,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
@@ -896,14 +883,4 @@ private fun SelectedImageStrip(
             }
         }
     }
-}
-
-private fun createTempImageUri(context: Context): Uri? {
-    val file = runCatching {
-        val dir = java.io.File(context.cacheDir, "camera")
-        if (!dir.exists()) dir.mkdirs()
-        java.io.File.createTempFile("chat_camera_", ".jpg", dir)
-    }.getOrNull() ?: return null
-    val authority = "${context.packageName}.fileprovider"
-    return FileProvider.getUriForFile(context, authority, file)
 }

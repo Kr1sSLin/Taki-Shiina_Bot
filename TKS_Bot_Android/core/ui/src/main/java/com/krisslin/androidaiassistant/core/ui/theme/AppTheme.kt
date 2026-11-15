@@ -33,6 +33,8 @@ private val LightColors = lightColorScheme(
     onSurface = Color(0xFF1F1B27),
     surfaceVariant = Color(0xFFE7DFF1),
     onSurfaceVariant = Color(0xFF4A4457),
+    outline = Color(0xFFD5CBDF),
+    outlineVariant = Color(0xFFD5CBDF),
     error = Color(0xFFB3261E),
     onError = Color.White
 )
@@ -52,6 +54,8 @@ private val DarkColors = darkColorScheme(
     onSurface = Color(0xFFDCDCE6),
     surfaceVariant = Color(0xFF26263A),
     onSurfaceVariant = Color(0xFFB4B4CC),
+    outline = Color(0xFF303045),
+    outlineVariant = Color(0xFF303045),
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410)
 )

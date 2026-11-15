@@ -12,7 +12,7 @@ import { useAuthStore } from './store/auth-store'
 import { useChatStore } from './store/chat-store'
 import { useTranslation } from './i18n'
 import { Celebration, Toaster } from './components/feedback'
-import { IconChat, IconHistory, IconSettings, IconUser } from './components/Icons'
+import avatar from './assets/taki-avatar.jpg'
 import LoginPage from './features/auth/LoginPage'
 import ChatPage from './features/chat/ChatPage'
 import HistoryPage from './features/history/HistoryPage'
@@ -28,7 +28,6 @@ import { Spinner } from './components/primitives'
 interface NavItem {
   to: string
   labelKey: string
-  icon: JSX.Element
 }
 
 function SideNav(): JSX.Element {
@@ -36,22 +35,32 @@ function SideNav(): JSX.Element {
   const navigate = useNavigate()
   const location = useLocation()
   const unread = useAppStore((s) => s.unreadNotifications)
+  const status = useAppStore((s) => s.connection.status)
+  const statusLabels = {
+    connected: t('chat.subtitle.online'), disconnected: t('chat.subtitle.offline'),
+    connecting: t('conn.status.connecting'), reconnecting: t('conn.status.reconnecting'),
+    refreshing: t('conn.status.refreshing'), degraded: t('conn.status.degraded'),
+    unauthenticated: t('conn.status.unauthenticated')
+  }
 
   const items = useMemo<NavItem[]>(
     () => [
-      { to: '/chat', labelKey: 'nav.chat', icon: <IconChat size={19} /> },
-      { to: '/history', labelKey: 'nav.history', icon: <IconHistory size={19} /> },
-      { to: '/profile', labelKey: 'nav.profile', icon: <IconUser size={19} /> },
-      { to: '/settings', labelKey: 'nav.settings', icon: <IconSettings size={19} /> }
+      { to: '/chat', labelKey: 'nav.chat' },
+      { to: '/profile', labelKey: 'nav.profile' },
+      { to: '/history', labelKey: 'nav.history' },
+      { to: '/notifications', labelKey: 'nav.notifications' },
+      { to: '/settings', labelKey: 'nav.settings' }
     ],
     []
   )
 
   return (
     <nav className="side-nav" aria-label={t('app.name')}>
-      <div className="side-nav-brand" aria-hidden="true">
-        <span role="img" aria-label="panda">
-          🐼
+      <div className="side-nav-brand">
+        <img src={avatar} alt={t('chat.avatar')} />
+        <span className="side-nav-name">Taki Shiina</span>
+        <span className={['side-nav-status', status === 'connected' ? 'is-connected' : ''].join(' ')} role="status">
+          {statusLabels[status]}
         </span>
       </div>
       {items.map((item) => {
@@ -65,9 +74,8 @@ function SideNav(): JSX.Element {
             aria-current={active ? 'page' : undefined}
             onClick={() => navigate(item.to)}
           >
-            {item.icon}
             <span className="side-nav-label">{t(item.labelKey)}</span>
-            {item.to === '/history' && unread > 0 ? (
+            {item.to === '/notifications' && unread > 0 ? (
               <span className="side-nav-badge" aria-label={t('history.notifications.unread', { n: unread })}>
                 {unread > 99 ? '99+' : unread}
               </span>
@@ -102,6 +110,7 @@ function Shell(): JSX.Element {
         <Routes>
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/history" element={<HistoryPage />} />
+          <Route path="/notifications" element={<HistoryPage notificationsOnly />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/profile/ledger" element={<PointsHistoryPage />} />
           <Route path="/profile/makeup" element={<MakeupCalendarPage />} />

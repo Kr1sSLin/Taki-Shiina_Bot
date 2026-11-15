@@ -14,6 +14,14 @@ class BotErrorTimestampTest {
     private val parser = IncomingMessageParser(Gson())
 
     @Test
+    fun `points snapshots refresh balances including zero`() {
+        for (balance in listOf(39, 0)) {
+            val message = parser.parse("""{"type":"points.snapshot","payload":{"balance":$balance,"timestamp":1792915047000}}""") as IncomingMessage.PointsChanged
+            assertEquals(balance, message.payload.balance)
+        }
+    }
+
+    @Test
     fun `shared old and terminal frames preserve identity and optional recovery`() {
         val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .first { File(it, "design/foundation-protocol-samples.json").exists() }
@@ -48,4 +56,16 @@ class BotErrorTimestampTest {
         assertFalse(frame.payload.retryable!!)
     }
 
+    @Test
+    fun `millisecond error timestamp survives parsing`() {
+        val message = parser.parse("""{"type":"bot.error","requestId":"r","payload":{"errorCode":"AI_FAILED_REFUNDED","message":"互动失败，积分已退回","timestamp":1792472280000}}""") as IncomingMessage.BotError
+        assertEquals(1792472280000L, message.payload.timestamp)
+        assertEquals("r", message.requestId)
+    }
+
+    @Test
+    fun `older server error without timestamp stays unknown rather than invented`() {
+        val message = parser.parse("""{"type":"bot.error","payload":{"errorCode":"AI_FAILED_REFUNDED","message":"互动失败，积分已退回"}}""") as IncomingMessage.BotError
+        assertEquals(0L, message.payload.timestamp)
+    }
 }

@@ -1,4 +1,9 @@
 using Xunit;
+using Microsoft.Extensions.DependencyInjection;
+using TKSDesktop.App;
+using TKSDesktop.Core.Platform;
+using TKSDesktop.Core.Services;
+using TKSDesktop.ViewModels;
 using TKSDesktop.Contracts;
 using TKSDesktop.Core.Network;
 
@@ -250,4 +255,85 @@ public sealed class NetworkUrlPolicyTests
         Assert.False(middle.IsReachable);
         Assert.True(reachable.IsReachable);
     }
+    [Fact]
+    public async Task SettingsSave_ValidatesChangedAddressesAndKeepsOriginalOnCancel()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tks-url-settings-" + Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root, new Dictionary<string, string?>
+        {
+            [AppPaths.EnvConfigDir] = Path.Combine(root, "config"),
+            [AppPaths.EnvDataDir] = Path.Combine(root, "data"),
+            [AppPaths.EnvStateDir] = Path.Combine(root, "state"),
+        });
+        paths.EnsureDirectories();
+        await using var provider = AppBootstrap.BuildServiceProvider(CliOptions.Parse([]), paths);
+        var settings = new TestSettings();
+        var prompt = new TestPrompt();
+        using var model = new SettingsViewModel(settings, provider.GetRequiredService<IAuthService>(),
+            provider.GetRequiredService<IChatService>(), provider.GetRequiredService<IMediaService>(),
+            provider.GetRequiredService<IConnectivityTest>(), prompt, provider.GetRequiredService<IShellLauncher>(),
+            provider.GetRequiredService<IAutoStartManager>(), provider.GetRequiredService<IGlobalHotkey>(),
+            provider.GetRequiredService<ITrayIcon>(), provider.GetRequiredService<IWindowChrome>(), paths,
+            provider.GetRequiredService<IUiDispatcher>());
+        var originalApi = settings.Current.ApiBaseUrl;
+        var originalWs = settings.Current.WsBaseUrl;
+
+        model.ApiBaseUrl = "";
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(0, settings.SaveCount);
+        Assert.Equal(originalApi, settings.Current.ApiBaseUrl);
+        Assert.NotEmpty(model.ConnectionSaveErrorText);
+
+        model.ApiBaseUrl = "http://example.test/api/v1/";
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(1, prompt.Count);
+        Assert.Equal(0, settings.SaveCount);
+        Assert.Equal(originalApi, settings.Current.ApiBaseUrl);
+        Assert.Equal("http://example.test/api/v1/", model.ApiBaseUrl);
+
+        prompt.Allow = true;
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(1, settings.SaveCount);
+        Assert.Equal("http://example.test/api/v1/", settings.Current.ApiBaseUrl);
+
+        prompt.Allow = false;
+        model.City = "大连";
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(2, settings.SaveCount);
+        Assert.Equal(2, prompt.Count);
+
+        model.WsBaseUrl = "ws://example.test";
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(3, prompt.Count);
+        Assert.Equal(2, settings.SaveCount);
+        Assert.Equal(originalWs, settings.Current.WsBaseUrl);
+
+        model.WsBaseUrl = "ws://localhost:8001";
+        await model.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(3, prompt.Count);
+        Assert.Equal(3, settings.SaveCount);
+    }
+
+    private sealed class TestSettings : ISettingsService
+    {
+        public event EventHandler? SettingsChanged;
+        public AppSettings Current { get; } = new() { ApiBaseUrl = "https://old.example.test/api/v1/", WsBaseUrl = "wss://old.example.test" };
+        public int SaveCount { get; private set; }
+        public bool IsDarkThemeEffective => false;
+        public Task SaveAsync(AppSettings settings, CancellationToken ct = default)
+        {
+            SaveCount++;
+            SettingsChanged?.Invoke(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class TestPrompt : IUserPrompt
+    {
+        public bool Allow { get; set; }
+        public int Count { get; private set; }
+        public bool Confirm(string message) { Count++; return Allow; }
+        public void Alert(string message) { }
+    }
+
 }

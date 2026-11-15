@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import asdict
+import logging
 import os
 import sqlite3
 import tempfile
@@ -17,6 +18,31 @@ from secure_storage import DataCorruptionError
 from services.contracts import ChatCommand, Domain, FactRef, new_id
 from services.domain_cipher import DomainCipher
 from services.privacy import scrub_locations
+
+
+# SQL 超时默认 0.5s；生产可用 FOUNDATION_BUSY_TIMEOUT 调大以吸收 fsync 尖峰。
+DEFAULT_BUSY_TIMEOUT = 0.5
+BUSY_TIMEOUT_ENV = "FOUNDATION_BUSY_TIMEOUT"
+
+
+def _busy_timeout_from_environment() -> float:
+    """Resolve the deployment override, falling back safely on malformed values."""
+    raw = os.getenv(BUSY_TIMEOUT_ENV)
+    if raw is None:
+        return DEFAULT_BUSY_TIMEOUT
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = None
+    if value is None or not 0 < value <= 5:
+        logging.getLogger(__name__).warning(
+            "%s=%r is not a number in (0, 5]; falling back to %.1fs",
+            BUSY_TIMEOUT_ENV,
+            raw,
+            DEFAULT_BUSY_TIMEOUT,
+        )
+        return DEFAULT_BUSY_TIMEOUT
+    return value
 
 
 class VersionConflict(RuntimeError):
@@ -44,8 +70,11 @@ _SCHEMA = (
 
 
 class FoundationStore:
-    def __init__(self, path: str, cipher: DomainCipher, *, busy_timeout: float = 0.5, clock=time.time):
-        if not 0 < busy_timeout <= 5:
+    def __init__(self, path: str, cipher: DomainCipher, *, busy_timeout: float | None = None, clock=time.time):
+        # 显式参数优先；None 时读取部署环境变量（未设置/非法回退 0.5s）。
+        if busy_timeout is None:
+            busy_timeout = _busy_timeout_from_environment()
+        elif not 0 < busy_timeout <= 5:
             raise ValueError("SQL lock wait must be within (0, 5] seconds")
         self.path = os.path.abspath(path)
         if self.path.endswith(".partial"):
@@ -66,28 +95,36 @@ class FoundationStore:
 
     def _connect(self):
         conn = sqlite3.connect(self.path, timeout=self.busy_timeout, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA synchronous=FULL")
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA synchronous=FULL")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     @contextmanager
     def _transaction(self, *, write=True):
-        conn = self._connect()
+        conn = None
         try:
+            conn = self._connect()
             conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield conn
             conn.commit()
         except sqlite3.OperationalError as exc:
-            conn.rollback()
+            if conn is not None:
+                conn.rollback()
             if "locked" in str(exc).lower() or "busy" in str(exc).lower():
                 raise StorageBusy("SQL lock wait exceeded") from exc
             raise
         except BaseException:
-            conn.rollback()
+            if conn is not None:
+                conn.rollback()
             raise
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     def _meta(self, conn):
         try:
@@ -248,7 +285,7 @@ class FoundationStore:
                             return found
             return found
 
-    def claim(self, *, lease_seconds=30, kinds=None):
+    def claim(self, *, lease_seconds=30, kinds=None, can_deliver=None):
         if not 0 < lease_seconds <= 300:
             raise ValueError("invalid lease duration")
         now = self.clock()
@@ -260,6 +297,8 @@ class FoundationStore:
             for row in rows:
                 payload = self.cipher.decrypt(Domain.JOB, row["owner"], row["id"], row["body"])
                 if kinds is not None and payload.get("kind") not in kinds:
+                    continue
+                if payload.get("kind") == "deliver" and can_deliver is not None and not can_deliver(conn, row, payload):
                     continue
                 if not self._claim_allowed(conn, row, payload):
                     continue
@@ -289,6 +328,17 @@ class FoundationStore:
                 status = "succeeded" if succeeded else ("failed" if row["attempts"] >= row["max_attempts"] else "retry_wait")
             conn.execute("UPDATE jobs SET status=?,available=?,lease_token=NULL,lease_until=NULL WHERE id=?", (status, self.clock() + retry_delay, job_id))
             return status
+
+    def defer_delivery(self, job_id: str, lease_token: str, *, retry_delay=1):
+        with self._transaction() as conn:
+            self._require_ready(conn)
+            row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row or row["status"] != "running" or row["lease_token"] != lease_token or row["lease_until"] <= self.clock():
+                raise VersionConflict("worker lease is no longer current")
+            payload = self.cipher.decrypt(Domain.JOB, row["owner"], job_id, row["body"])
+            if payload.get("kind") != "deliver":
+                raise PermissionDenied("only delivery can wait for a recipient")
+            conn.execute("UPDATE jobs SET status='pending',attempts=attempts-1,available=?,lease_token=NULL,lease_until=NULL WHERE id=?", (self.clock() + retry_delay, job_id))
 
     def renew(self, job_id: str, lease_token: str, *, lease_seconds=30):
         if not 0 < lease_seconds <= 300:

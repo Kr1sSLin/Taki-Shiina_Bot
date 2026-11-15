@@ -1,8 +1,8 @@
 /**
  * 图标资源解析（FR-UI-8）。
  *
- * 占位图由 `scripts/generate-icons.mjs` 程序化生成，完全符合 XDG Icon Theme
- * 多尺寸规范；正式美术资源到位后**直接替换同名 PNG** 即可，无需改代码。
+ * 应用与托盘使用正式头像切图；等级和物品占位图由 `scripts/generate-icons.mjs` 生成。
+ * 替换同名 PNG 即可更新资源，无需改代码。
  *
  * ⚠️ FR-UI-8：**不沿用** `Android_AI_Assistant/app/src/main/ic_launcher-playstore.png`
  * ——该文件只是应用商店上架素材，不是 Android 的实际图标资源，且不被任何代码引用。

@@ -1,5 +1,10 @@
 package com.krisslin.androidaiassistant.feature.profile
 
+import com.krisslin.androidaiassistant.core.ui.PillButton
+import com.krisslin.androidaiassistant.core.ui.TakiDialogShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -31,6 +38,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -40,8 +48,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import java.time.YearMonth
 
 /**
  * 补签卡页（PRD FR-19 ~ FR-22）。
@@ -58,6 +68,8 @@ fun MakeupCardRoute(
     val snackbarHostState = remember { SnackbarHostState() }
     // 待确认的补签日期：非空时弹出二次确认
     var pendingDate by remember { mutableStateOf<String?>(null) }
+    var showHistory by remember { mutableStateOf(false) }
+    BackHandler(enabled = showHistory) { showHistory = false }
 
     val message = state.message
     LaunchedEffect(message) {
@@ -68,11 +80,13 @@ fun MakeupCardRoute(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text("补签卡") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
+                title = { Text(if (showHistory) "补签卡记录" else "补签卡") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { if (showHistory) showHistory = false else onBack() }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "返回"
@@ -118,9 +132,11 @@ fun MakeupCardRoute(
                         }
                     }
 
+                showHistory -> MakeupCardHistoryContent(state)
                 else -> MakeupCardContent(
                     state = state,
                     onRequestUse = { date -> pendingDate = date },
+                    onHistory = { showHistory = true },
                     onRetry = viewModel::refresh
                 )
             }
@@ -135,20 +151,16 @@ fun MakeupCardRoute(
             text = {
                 Text("确认为 $confirmTarget 补签吗？将消耗 1 张补签卡（当前可用 ${state.available} 张）。")
             },
+            shape = TakiDialogShape,
+            containerColor = MaterialTheme.colorScheme.surface,
             confirmButton = {
-                TextButton(
-                    onClick = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton("取消") { pendingDate = null }
+                    PillButton("确认补签") {
                         pendingDate = null
                         // FR-20：仅在此用户确认回调里发起补签请求
                         viewModel.useCard(confirmTarget)
                     }
-                ) {
-                    Text("确认补签")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDate = null }) {
-                    Text("取消")
                 }
             }
         )
@@ -159,162 +171,91 @@ fun MakeupCardRoute(
 private fun MakeupCardContent(
     state: MakeupCardUiState,
     onRequestUse: (String) -> Unit,
+    onHistory: () -> Unit,
     onRetry: () -> Unit
 ) {
-    val error = state.error
-
+    var month by remember { mutableStateOf(YearMonth.now()) }
+    var selected by remember { mutableStateOf<String?>(null) }
+    val candidates = state.candidates.map { it.date }.toSet()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        if (error != null) {
-            item(key = "error") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onRetry) {
-                        Text("重试")
-                    }
-                }
+        state.error?.let { error -> item(key = "error") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(error, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = onRetry) { Text("重试") }
             }
-        }
-
+        } }
         item(key = "summary") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = "可用 ${state.available}/${state.maxAvailable} 张",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (state.currentMonthGranted) {
-                            "本月已发放 ${state.monthlyGrant} 张"
-                        } else {
-                            "本月尚未发放，发放后可用张数会自动增加"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "累计获得 ${state.totalGranted} 张 · 已使用 ${state.used} 张",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (state.atLimit) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "已达累积上限，用掉一张后恢复发放",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+            Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("可用 ${state.available}/${state.maxAvailable} 张", style = MaterialTheme.typography.bodyLarge)
+                    Text("每月 1 日发放 1 张，未使用可跨月结转，最多累积 12 张；需手动使用，可为任意历史缺口日期补签", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("累计获得 ${state.totalGranted} 张 · 已使用 ${state.used} 张", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
-
-        item(key = "rule") {
-            Text(
-                text = "每月 1 日发放 1 张，未使用可跨月结转，最多累积 12 张；需手动使用，可为任意历史缺口日期补签",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        item(key = "candidates_title") {
-            Text(
-                text = "可补签日期",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        if (state.candidates.isEmpty()) {
-            item(key = "candidates_empty") {
-                Text(
-                    text = "暂无需要补签的日期",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            items(state.candidates, key = { it.date }) { candidate ->
-                CandidateRow(
-                    candidate = candidate,
-                    enabled = state.available > 0 && !state.using,
-                    onUse = { onRequestUse(candidate.date) }
-                )
-            }
-        }
-
-        item(key = "history_title") {
-            Text(
-                text = "补签卡记录",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        if (state.history.isEmpty()) {
-            item(key = "history_empty") {
-                Text(
-                    text = "还没有补签卡记录",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            items(state.history, key = { it.id }) { card ->
-                HistoryRow(card = card)
+        item(key = "calendar") {
+            Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("可补签日期", style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${month.year}年${month.monthValue}月", style = MaterialTheme.typography.titleSmall)
+                        Row {
+                            TextButton(onClick = { month = month.minusMonths(1) }) { Text("‹") }
+                            TextButton(onClick = { month = month.plusMonths(1) }) { Text("›") }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth()) { listOf("一", "二", "三", "四", "五", "六", "日").forEach { day ->
+                        Box(Modifier.weight(1f).height(32.dp), contentAlignment = Alignment.Center) { Text(day, style = MaterialTheme.typography.labelMedium) }
+                    } }
+                    val first = month.atDay(1).dayOfWeek.value - 1
+                    val weeks = (first + month.lengthOfMonth() + 6) / 7
+                    repeat(weeks) { week ->
+                        Row(Modifier.fillMaxWidth()) {
+                            repeat(7) { column ->
+                                val day = week * 7 + column - first + 1
+                                // 设计稿：日期行距 44，选中为 40×30 小圆角块
+                                Box(Modifier.weight(1f).height(34.dp), contentAlignment = Alignment.Center) {
+                                    if (day in 1..month.lengthOfMonth()) {
+                                        val date = month.atDay(day).toString()
+                                        val canChoose = date in candidates && state.available > 0 && !state.using
+                                        Box(Modifier.size(40.dp, 30.dp).background(if (selected == date) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, RoundedCornerShape(4.dp))
+                                            .clickable(enabled = canChoose) { selected = date }, contentAlignment = Alignment.Center) {
+                                            Text(day.toString(), color = if (canChoose) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = { selected?.let(onRequestUse) }, enabled = selected in candidates && state.available > 0 && !state.using,
+                        modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer, CircleShape)) { Text("补签") }
+                }
             }
         }
+        item(key = "history") { TextButton(onClick = onHistory) { Text("补签卡记录") } }
     }
 }
 
 @Composable
-private fun CandidateRow(
-    candidate: MakeupCardCandidateUi,
-    enabled: Boolean,
-    onUse: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "${candidate.date}（${candidate.daysAgo} 天前）",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            TextButton(onClick = onUse, enabled = enabled) {
-                Text("补签")
+private fun MakeupCardHistoryContent(state: MakeupCardUiState) {
+    // 设计稿：记录与累计汇总同在一张圆角 24 卡片内
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (state.history.isEmpty()) Text("还没有补签卡记录", style = MaterialTheme.typography.bodyMedium)
+                    else state.history.forEach { HistoryRow(it) }
+                    Text("累计获得 ${state.totalGranted} 张 · 已使用 ${state.used} 张", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -322,29 +263,25 @@ private fun CandidateRow(
 
 @Composable
 private fun HistoryRow(card: MakeupCardHistoryItemUi) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+    Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${card.grantedMonth} 发放",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = makeupStatusText(card.status, card.usedForDate),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                // 设计稿未出现“可用”的副说明；已使用时保留补签日期
+                if (card.status == "USED") {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = makeupStatusText(card.status, card.usedForDate),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             Text(
                 text = if (card.status == "USED") "已使用" else "可用",
@@ -356,12 +293,10 @@ private fun HistoryRow(card: MakeupCardHistoryItemUi) {
                 }
             )
         }
-    }
 }
 
 /** 补签卡状态文案（契约 2.8 / 5.4：AVAILABLE / USED）。 */
 private fun makeupStatusText(status: String, usedForDate: String?): String = when (status) {
     "USED" -> if (usedForDate.isNullOrBlank()) "已使用" else "已用于补签 $usedForDate"
-    "AVAILABLE" -> "未使用，可随时补签"
     else -> status
 }

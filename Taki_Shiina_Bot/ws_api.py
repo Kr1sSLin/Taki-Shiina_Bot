@@ -393,12 +393,18 @@ async def deliver_reliable(delivery):
         payload = {"delta": "", "done": True, "messageId": result["messageId"], "finalContent": result["reply"], "timestamp": result["timestamp"], "requestIds": result["requestIds"], "contentType": result.get("contentType", "text"), "modelProvider": "deepseek", "eventId": result["eventId"], "deliveryId": result["deliveryId"], **result.get("interaction", {})}
         if result.get("messageKind") == "proactive":
             payload.update(messageKind="proactive", topicId=result["topicId"], notificationText="立希发来一条消息")
+        if result.get("messageKind") == "greeting":
+            payload.update(messageKind="greeting", greetingScenario=result.get("greetingScenario"), topicId=result["topicId"], notificationText="立希发来一条消息")
         if result.get("interaction"):
             gift = result["interaction"]
             payload.update({"messageKind": "interaction", "interactionItemId": gift.get("itemId"), "interactionItemName": gift.get("itemName"), "interactionItemIcon": gift.get("itemIcon")})
         if "timerInstruction" in result:
             payload["timerInstruction"] = result["timerInstruction"]
-        event = {"type": "chat.reply.stream", "requestId": result["requestIds"][-1], "payload": payload}
+        event = {"type": "chat.reply.stream", "payload": payload}
+        if result["requestIds"]:
+            event["requestId"] = result["requestIds"][-1]
+        elif result.get("messageKind") not in ("proactive", "greeting"):
+            raise ValueError("ordinary reply has no request identity")
     else:
         event = {"type": "memory.changed", "eventId": delivery["event_id"], "payload": delivery["event"]}
     if not await broadcast_json(owner, event):
@@ -411,6 +417,7 @@ def _source_images(images: list[dict]) -> list[dict]:
 
 def get_reliable_runtime():
     deliver_reliable.available = lambda owner: bool(ACTIVE_CONNECTIONS.get(owner))
+    deliver_reliable.claim_available = deliver_reliable.available
     generator = TextGenerator(state, history_store, prompt_service, weather_service, client, parse_timer_instruction, interaction_retry_provider=lambda: gamification.config.get_points_rules().get("deepseek_retry", {}), vision_provider=describe_images)
     runtime = get_chat_runtime(_data_dir, generator, generator.extract, deliver_reliable)
     if runtime:
@@ -571,6 +578,9 @@ async def process_buffered_messages(user_id: str):
         if not buffered:
             return
         request_ids = [item["requestId"] for item in buffered]
+        # 收帧阶段 reliable.accept 已把消息持久化。这里的 accept/ready 只是幂等
+        # 重放，必须与“等待结果”分成两段：接受/就绪失败才可能意味着“没落盘”，
+        # 而等待阶段失败时 turn 已持久化、outbox 仍会投递回复，不能再报失败。
         try:
             commands = [ChatCommand(user_id, item["requestId"], item.get("clientMessageId") or item["requestId"], item.get("deviceId") or "ws", item["content"] or "[图片]", channel="ws", metadata={"images": _source_images(item["images"])} if item.get("images") else None) for item in buffered]
             # Each source has already been accepted at WS receipt. Replaying
@@ -581,21 +591,40 @@ async def process_buffered_messages(user_id: str):
                 receipts.extend(await reliable.accept([command], merge_pending=True))
             turn_ids = list(dict.fromkeys(receipt["turn_id"] for receipt in receipts))
             await reliable.ready(user_id, turn_ids)
+        except VersionConflict:
+            await send_error(user_id, "REQUEST_CONFLICT", "请求标识与已保存内容冲突", request_ids[-1], request_ids)
+            return
+        except PermissionDenied:
+            # 恢复权限尚未核验属真实不可处理；消息确实无法进入业务写入。
+            await send_error(user_id, "SERVICE_UNAVAILABLE", "服务暂时不可用，请稍后重试", request_ids[-1], request_ids)
+            return
+        except StorageBusy:
+            # accept()/ready() 内部已做锁忙重试；重试耗尽说明写仍然粘住。此时该
+            # 批次在此前收帧时已持久化、turn 与 outbox 都已排好，回复会照常由
+            # outbox 投递。这里再发 bot.error 就会造成“先报失败、后到回复”的假
+            # 失败，因此只记日志并交给历史同步/outbox 收尾。
+            logger.warning("[WS] 持久化暂忙，批次已保存，回复交由 outbox 投递: user=%s, requests=%s", user_id, request_ids)
+            return
+        except Exception:
+            logger.exception("reliable ws chat accept failed")
+            await send_error(user_id, "INTERNAL_ERROR", "处理失败，请稍后重试", request_ids[-1], request_ids)
+            return
+        try:
             results = [await reliable.wait(user_id, turn_id) for turn_id in turn_ids]
             # Fresh delivery is owned by the outbox, including after disconnect.
             # A source retry can explicitly replay the same persistent reply ID.
             for result in results:
                 state.last_activity[user_id] = datetime.now(timezone.utc)
                 state.last_bot_response_time[user_id] = datetime.now(timezone.utc)
-        except VersionConflict:
-            await send_error(user_id, "REQUEST_CONFLICT", "请求标识与已保存内容冲突", request_ids[-1], request_ids)
-        except (PermissionDenied, StorageBusy):
-            await send_error(user_id, "SERVICE_UNAVAILABLE", "服务暂时不可用，请稍后重试", request_ids[-1], request_ids)
         except (ChatFailed, TimeoutError):
             existing = await reliable.request(user_id, request_ids[-1])
             operation = existing["operation"] if existing else None
             message = "本批次处理失败，请重新发送" if operation and operation["status"] == "failed" else "仍在处理，请查询原请求状态"
             await send_error(user_id, "CHAT_RETRY", message, request_ids[-1], request_ids, operation)
+        except StorageBusy:
+            # ChatRuntime.wait 已对 turn_result 做锁忙重试；若仍逃逸，说明状态暂时
+            # 读不到，但消息与结果仍由 outbox 负责投递，同样不能报失败。
+            logger.warning("[WS] 等待批次结果时持久化暂忙，交由 outbox 继续投递: user=%s, requests=%s", user_id, request_ids)
         except Exception:
             logger.exception("reliable ws chat failed")
             await send_error(user_id, "INTERNAL_ERROR", "处理失败，请稍后重试", request_ids[-1], request_ids)

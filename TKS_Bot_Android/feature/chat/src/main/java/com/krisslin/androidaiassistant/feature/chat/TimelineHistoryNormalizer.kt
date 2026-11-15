@@ -13,7 +13,8 @@ data class TimelineHistoryItem(
     val requestId: String? = null,
     val imageCount: Int = 0,
     val historySource: String? = null,
-    val sourceMessageId: String = messageId
+    val sourceMessageId: String = messageId,
+    val contentType: String? = null
 )
 
 /** Pure parsing/normalization for incremental history reconciliation. */
@@ -37,7 +38,8 @@ object TimelineHistoryNormalizer {
                         timestamp = timestamp,
                         requestId = item.stringOrNull("requestId"),
                         imageCount = imageCount,
-                        historySource = item.stringOrNull("historySource")
+                        historySource = item.stringOrNull("historySource"),
+                        contentType = item.stringOrNull("contentType")
                     )
                 )
             } else {

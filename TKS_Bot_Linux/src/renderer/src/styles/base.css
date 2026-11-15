@@ -23,7 +23,10 @@ body {
   font-size: 14px;
   line-height: 1.6;
   color: var(--text);
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: linear-gradient(var(--background-overlay), var(--background-overlay)), var(--background-image);
+  background-position: center;
+  background-size: cover;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -97,7 +100,7 @@ ol {
 
 .glass {
   position: relative;
-  background: var(--surface);
+  background: var(--glass-sheen), var(--surface);
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-md);
   box-shadow: var(--surface-shadow);
@@ -115,13 +118,8 @@ ol {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(
-    140deg,
-    color-mix(in srgb, #fff 55%, transparent),
-    transparent 42%,
-    color-mix(in srgb, #fff 20%, transparent)
-  );
+  padding: 1.2px;
+  background: var(--glass-rim);
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
@@ -300,8 +298,9 @@ ol {
   padding: 6px var(--space-3);
   border: 1px solid var(--divider);
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
+  background: var(--glass-sheen), var(--surface);
   color: var(--text);
+  backdrop-filter: blur(var(--glass-blur));
   transition:
     border-color var(--dur-fast) var(--ease),
     background var(--dur-fast) var(--ease);
@@ -551,6 +550,9 @@ ol {
   display: flex;
   flex-direction: column;
   animation: modal-in var(--dur-base) var(--ease);
+  border-radius: 24px;
+  background: var(--surface-strong);
+  box-shadow: var(--surface-shadow);
 }
 
 .modal-head {
@@ -772,13 +774,7 @@ ol {
     scroll-behavior: auto !important;
   }
 
-  /* 减少动画时禁用液态玻璃的模糊开销与升级特效 */
-  .glass,
-  .glass-strong {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-
+  /* 减少动画时停用升级特效 */
   .level-badge.is-legendary,
   .progress-fill.is-legendary {
     animation: none !important;
@@ -787,4 +783,11 @@ ol {
   .theme-reveal {
     display: none;
   }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass, .glass-strong, .side-nav, .input { background: var(--surface-strong); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass, .glass-strong, .side-nav, .input { background: var(--surface-strong); }
 }

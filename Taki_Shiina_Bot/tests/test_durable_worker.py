@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from services.durable_worker import CommittedJob, DurableWorker
 from services.contracts import ChatCommand, Domain
 from services.domain_cipher import DomainCipher
-from services.foundation_store import VersionConflict
+from services.foundation_store import StorageBusy, VersionConflict
 from services.reliable_chat_store import ReliableChatStore
 
 
@@ -216,6 +216,86 @@ class DurableWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await asyncio.wait_for(task, 1))
         self.assertTrue(cancelled.is_set())
         self.assertEqual(self.store.finishes, [])
+
+    async def test_transient_renewal_lock_retries_without_cancelling_work(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        busy = threading.Event()
+        sleeper = ManualSleep()
+        renew = self.store.renew
+        attempts = []
+        def flaky(*args, **kwargs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                busy.set()
+                raise StorageBusy("synthetic lock")
+            return renew(*args, **kwargs)
+        self.store.renew = flaky
+        async def handler(job):
+            started.set()
+            await release.wait()
+        worker = self.worker(handler, lease_seconds=6, renew_interval=2, sleep=sleeper)
+        task = asyncio.create_task(worker.run_once())
+        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(sleeper.waiting.wait(), 1)
+        self.clock.now += 2
+        sleeper.steps.put_nowait(None)
+        self.assertTrue(await asyncio.to_thread(busy.wait, 1))
+        self.assertFalse(task.done())
+        sleeper.steps.put_nowait(None)
+        self.assertTrue(await asyncio.to_thread(self.store.renewed.wait, 1))
+        release.set()
+        self.assertTrue(await asyncio.wait_for(task, 1))
+        self.assertEqual((len(attempts), self.store.jobs[0]["attempt"], self.store.finishes), (2, 1, [True]))
+
+    async def test_renewal_near_lease_expiry_stops_instead_of_extending_unsafe_work(self):
+        sleeper, cancelled = ManualSleep(), asyncio.Event()
+        async def handler(job):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        task = asyncio.create_task(self.worker(handler, lease_seconds=6, renew_interval=2, sleep=sleeper).run_once())
+        await asyncio.wait_for(sleeper.waiting.wait(), 1)
+        self.clock.now += 5.5
+        sleeper.steps.put_nowait(None)
+        self.assertTrue(await asyncio.wait_for(task, 1))
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(self.store.finishes, [])
+
+    async def test_blocked_renewal_cannot_keep_model_running_past_safe_deadline(self):
+        entered, release = threading.Event(), threading.Event()
+        cancelled = asyncio.Event()
+        def blocked(*args, **kwargs):
+            entered.set()
+            release.wait(2)
+        self.store.renew = blocked
+        async def handler(job):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        worker = DurableWorker(self.store, {"extract": handler}, lease_seconds=0.3, renew_interval=0.02)
+        task = asyncio.create_task(worker.run_once())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            self.assertTrue(await asyncio.wait_for(task, 1))
+            self.assertTrue(cancelled.is_set())
+            self.assertEqual(self.store.finishes, [])
+        finally:
+            release.set()
+
+    async def test_slow_claim_cannot_start_work_with_expiring_lease(self):
+        claim, calls = self.store.claim, []
+        def slow_claim(**kwargs):
+            job = claim(**kwargs)
+            self.clock.now += 5.5
+            return job
+        self.store.claim = slow_claim
+        async def handler(job):
+            calls.append(job)
+        worker = self.worker(handler, lease_seconds=6, renew_interval=2)
+        self.assertTrue(await worker.run_once())
+        self.assertEqual((calls, self.store.finishes), ([], []))
 
     async def test_atomic_commit_marker_does_not_finish_a_second_time(self):
         async def handler(job):

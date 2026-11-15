@@ -21,6 +21,15 @@ object MessageStatus {
     const val RECEIVED = "received"
     const val STREAMING = "streaming"
     const val ERROR = "error"
+    const val CONFIRMING = "confirming"
+    const val AWAITING_REPLY = "awaiting_reply"
+    const val SYNCING_REPLY = "syncing_reply"
+    const val CONFIRM_ON_RECONNECT = "confirm_on_reconnect"
+    const val NOT_ACCEPTED = "not_accepted"
+    const val REFUND_PENDING = "refund_pending"
+    const val COMPLETED = "completed"
+
+    val awaitingConfirmation = setOf(CONFIRMING, AWAITING_REPLY, SYNCING_REPLY, CONFIRM_ON_RECONNECT, REFUND_PENDING)
 }
 
 /**
@@ -36,6 +45,7 @@ object ContentType {
     const val TEXT = "text"
     const val IMAGE = "image"
     const val MIXED = "mixed"
+    const val INTERACTION = "interaction"
 }
 
 object ModelProvider {
@@ -69,6 +79,10 @@ class ChatRepository @Inject constructor(
     suspend fun historyState(key: String): String? = chatMessageDao.historyState(key)
 
     suspend fun putHistoryState(key: String, value: String) = chatMessageDao.putHistoryState(HistorySyncStateEntity(key, value))
+
+    suspend fun historyStates(prefix: String) = chatMessageDao.historyStates(prefix)
+
+    suspend fun deleteHistoryState(key: String) = chatMessageDao.deleteHistoryState(key)
 
     suspend fun <T> historyTransaction(block: suspend () -> T): T = database.withTransaction { block() }
     /**
@@ -114,7 +128,8 @@ class ChatRepository @Inject constructor(
         sessionId: String,
         content: String,
         contentType: String = ContentType.TEXT,
-        modelProvider: String = ModelProvider.DEEPSEEK
+        modelProvider: String = ModelProvider.DEEPSEEK,
+        timestamp: Long = System.currentTimeMillis()
     ): ChatMessageEntity {
         val entity = ChatMessageEntity(
             messageId = messageId,
@@ -125,19 +140,35 @@ class ChatRepository @Inject constructor(
             modelProvider = modelProvider,
             content = content,
             status = MessageStatus.SENDING,
-            timestamp = System.currentTimeMillis()
+            timestamp = timestamp
         )
         chatMessageDao.upsert(entity)
         return entity
     }
 
     /**
-     * 标记用户消息已发送成功
+     * 标记用户消息已发送成功。
+     *
+     * 服务端已收到（或已回复）说明此前任何本地错误都不再成立，
+     * 必须同时清掉陈旧的 errorCode，否则气泡会永久停留在「发送失败」。
      */
     suspend fun markUserMessageSent(messageId: String) {
         val existing = chatMessageDao.getById(messageId) ?: return
-        chatMessageDao.upsert(existing.copy(status = MessageStatus.SENT))
+        if (existing.status == MessageStatus.COMPLETED) return
+        chatMessageDao.upsert(existing.copy(status = MessageStatus.SENT, errorCode = null))
     }
+
+    suspend fun setUserRequestStatus(messageId: String, status: String, errorCode: String? = null): Boolean =
+        historyTransaction {
+            val message = chatMessageDao.getById(messageId) ?: return@historyTransaction false
+            if (message.role != MessageRole.USER || message.status == MessageStatus.COMPLETED) return@historyTransaction false
+            if (message.status == MessageStatus.SYNCING_REPLY && status != MessageStatus.COMPLETED) return@historyTransaction false
+            if (message.status in setOf(MessageStatus.AWAITING_REPLY, MessageStatus.REFUND_PENDING) &&
+                status in setOf(MessageStatus.NOT_ACCEPTED, MessageStatus.CONFIRM_ON_RECONNECT, MessageStatus.CONFIRMING)
+            ) return@historyTransaction false
+            chatMessageDao.upsert(message.copy(status = status, errorCode = errorCode))
+            true
+        }
 
     /**
      * 保存 Bot 回复消息
@@ -214,9 +245,11 @@ class ChatRepository @Inject constructor(
 
         // 本地内容为空才用服务端内容补齐；否则保留本地（bot 气泡是拆分后的片段）
         val healedContent = if (authoritative || existing.content.isBlank()) content else existing.content
+        val retainStatus = role == MessageRole.USER &&
+            (existing.status in MessageStatus.awaitingConfirmation || existing.status == MessageStatus.COMPLETED)
         val healed = existing.copy(
-            status = syncedStatus,
-            errorCode = null,
+            status = if (retainStatus) existing.status else syncedStatus,
+            errorCode = if (retainStatus) existing.errorCode else null,
             content = healedContent,
             timestamp = if (authoritative) timestamp else existing.timestamp,
             contentType = if (authoritative || contentType != ContentType.TEXT) contentType else existing.contentType,
@@ -240,8 +273,12 @@ class ChatRepository @Inject constructor(
      * 标记消息为错误状态
      */
     suspend fun markMessageError(messageId: String, errorCode: String? = null) {
-        val existing = chatMessageDao.getById(messageId) ?: return
-        chatMessageDao.upsert(existing.copy(status = MessageStatus.ERROR, errorCode = errorCode))
+        historyTransaction {
+            val existing = chatMessageDao.getById(messageId) ?: return@historyTransaction
+            if (existing.status !in setOf(MessageStatus.COMPLETED, MessageStatus.SYNCING_REPLY)) {
+                chatMessageDao.upsert(existing.copy(status = MessageStatus.ERROR, errorCode = errorCode))
+            }
+        }
     }
 
     /**

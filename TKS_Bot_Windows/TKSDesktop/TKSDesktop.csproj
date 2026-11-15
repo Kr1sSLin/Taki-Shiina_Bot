@@ -17,7 +17,7 @@
     <StartupObject>TKSDesktop.Program</StartupObject>
 
     <!-- PRD §14.2：版本号单一来源。打包脚本读取此值，不得另存一份。 -->
-    <Version>1.0.0</Version>
+    <Version>1.0.2</Version>
     <Product>TKS Desktop</Product>
     <Company>Taki Shiina</Company>
     <Description>TKS Desktop for Windows (WPF + .NET 8)</Description>
@@ -71,6 +71,7 @@
     <None Update="Resources\Assets\Emoji\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- TrayIconManager loads this through a WPF pack URI; ApplicationIcon alone only embeds it in the EXE. -->
     <Resource Include="Resources\Assets\tks-desktop.ico" />
+    <Resource Include="Resources\Assets\background-day.png;Resources\Assets\background-night.png;Resources\Assets\taki-avatar.jpg" />
     <Resource Include="Resources\Assets\**\*.xaml" />
   </ItemGroup>
 

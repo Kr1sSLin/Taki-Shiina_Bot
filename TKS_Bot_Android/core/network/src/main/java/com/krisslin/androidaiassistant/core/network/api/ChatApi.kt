@@ -34,6 +34,15 @@ interface ChatApi {
         @Path("index") index: Int
     ): Response<ResponseBody>
 
+    /**
+     * 请求状态对账：服务端已接受的批次可能仍在处理（processing）或已终态（completed/failed）。
+     * 不存在时返回 HTTP 404 / code 40401；暂不可用时返回 HTTP 503 / code 50301。
+     */
+    @GET("chat/requests/{requestId}")
+    suspend fun requestStatus(
+        @Path("requestId") requestId: String
+    ): JsonObject
+
     @GET("memory/facts")
     suspend fun memoryFacts(
         @Header("Authorization") authorization: String? = null,

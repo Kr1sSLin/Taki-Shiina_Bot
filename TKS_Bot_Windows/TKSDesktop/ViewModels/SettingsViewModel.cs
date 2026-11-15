@@ -126,6 +126,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public event EventHandler? LogoutRequested;
 
     [ObservableProperty]
+    private string _connectionSaveErrorText = string.Empty;
+
+    [ObservableProperty]
     private bool _proactiveAvailable;
 
     [ObservableProperty]
@@ -468,8 +471,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public string StorageNotSavedText => I18n.T("settings.storage.notSaved");
 
     /// <summary>凭据存储状态的实际文案（二选一）。</summary>
-    public string StorageStatusTextValue =>
-        IsCredentialEncrypted ? StorageEncryptedText : StorageNotSavedText;
+    public string StorageStatusTextValue => !IsCredentialEncrypted ? StorageNotSavedText
+        : HasPersistedCredential ? StorageEncryptedText : string.Empty;
 
     /// <summary>凭据文件路径标签。</summary>
     public string StoragePathLabel => I18n.T("settings.storage.path");
@@ -713,11 +716,24 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private async Task SaveAsync(CancellationToken ct = default)
     {
         var settings = _settings.Current;
+        ConnectionSaveErrorText = string.Empty;
+        var apiChanged = !string.Equals(ApiBaseUrl.Trim().TrimEnd('/'), settings.ApiBaseUrl.Trim().TrimEnd('/'), StringComparison.Ordinal);
+        var wsChanged = !string.Equals(WsBaseUrl.Trim().TrimEnd('/'), settings.WsBaseUrl.Trim().TrimEnd('/'), StringComparison.Ordinal);
+        var api = apiChanged ? UrlPolicy.ValidateApiBaseUrl(ApiBaseUrl) : UrlValidationResult.Valid();
+        var ws = wsChanged ? UrlPolicy.ValidateWsBaseUrl(WsBaseUrl) : UrlValidationResult.Valid();
+        var error = !api.IsValid ? api.MessageKey : !ws.IsValid ? ws.MessageKey : null;
+        if (error is not null)
+        {
+            ConnectionSaveErrorText = I18n.T(error);
+            return;
+        }
+        if ((api.RequiresPlaintextConfirmation || ws.RequiresPlaintextConfirmation)
+            && !_prompt.Confirm(I18n.T("settings.url.warning.plaintext"))) return;
 
         settings.Theme = NormalizeTheme(Theme);
         settings.City = TruncateCity(City);
         settings.ApiBaseUrl = UrlPolicy.NormalizeApiBaseUrl(ApiBaseUrl);
-        settings.WsBaseUrl = WsBaseUrl.TrimEnd('/');
+        settings.WsBaseUrl = WsBaseUrl.Trim().TrimEnd('/');
 
         // EDGE-W-9：托盘不可用时**临时强制**「直接退出」，并如实提示。
         settings.CloseBehavior = IsTrayAvailable ? CloseBehavior : CloseBehaviorQuit;
@@ -970,6 +986,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     partial void OnAutostartTargetChanged(string? value) => OnPropertyChanged(nameof(AutostartCurrentText));
 
+    partial void OnIsCredentialEncryptedChanged(bool value) => OnPropertyChanged(nameof(StorageStatusTextValue));
+    partial void OnHasPersistedCredentialChanged(bool value) => OnPropertyChanged(nameof(StorageStatusTextValue));
+
     partial void OnAttachmentsSizeTextChanged(string value) => OnPropertyChanged(nameof(AttachmentsLabel));
 
     partial void OnTestOutcomeChanged(ConnectionTestOutcome value)
@@ -993,5 +1012,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     partial void OnGlobalShortcutEnabledChanged(bool value) => RefreshHotkeyStatusFromPlatform();
 
-    partial void OnApiBaseUrlChanged(string value) => OnPropertyChanged(nameof(BackendText));
+    partial void OnApiBaseUrlChanged(string value)
+    {
+        ConnectionSaveErrorText = string.Empty;
+        OnPropertyChanged(nameof(BackendText));
+    }
+
+    partial void OnWsBaseUrlChanged(string value) => ConnectionSaveErrorText = string.Empty;
 }

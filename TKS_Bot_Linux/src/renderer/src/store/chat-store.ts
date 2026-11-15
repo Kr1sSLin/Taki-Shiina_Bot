@@ -24,6 +24,8 @@ export interface QueuedState {
 
 export interface ChatState {
   loaded: boolean
+  draftText: string
+  scrollPosition: { top: number; atBottom: boolean } | null
   messages: ChatMessage[]
   /** `pending_{requestId}` → 累积内容（流式占位）。 */
   streaming: Record<string, string>
@@ -37,6 +39,8 @@ export interface ChatState {
   searchKeyword: string
   searchResults: ChatMessage[] | null
 
+  setDraftText: (value: string) => void
+  setScrollPosition: (position: { top: number; atBottom: boolean }) => void
   load: () => Promise<void>
   loadOlder: () => Promise<void>
   upsert: (messages: ChatMessage[]) => void
@@ -71,6 +75,8 @@ function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMes
 
 export const useChatStore = create<ChatState>()((set, get) => ({
   loaded: false,
+  draftText: '',
+  scrollPosition: null,
   messages: [],
   streaming: {},
   typing: { typing: false },
@@ -83,14 +89,21 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   searchResults: null,
   scrollTarget: null,
 
+  setDraftText(draftText) { set({ draftText }) },
+
+  setScrollPosition(scrollPosition) { set({ scrollPosition }) },
+
   async load() {
     // FR-SYNC-1：启动即从本地 SQLite 加载历史并上屏，**不阻塞等待网络**
     const messages = await window.tks.chat.listMessages({ limit: PAGE_SIZE })
-    set({
-      messages,
-      loaded: true,
-      hasMore: messages.length >= PAGE_SIZE,
-      oldestTimestamp: messages.length ? messages[0].timestamp : null
+    set((state) => {
+      const merged = mergeMessages(messages, state.messages)
+      return {
+        messages: merged,
+        loaded: true,
+        hasMore: messages.length >= PAGE_SIZE,
+        oldestTimestamp: merged.length ? merged[0].timestamp : null
+      }
     })
   },
 
@@ -105,7 +118,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         return
       }
       set({
-        messages: mergeMessages(messages, older),
+        messages: mergeMessages(get().messages, older),
         hasMore: older.length >= OLDER_PAGE_SIZE,
         oldestTimestamp: older[0].timestamp
       })
@@ -168,6 +181,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   reset() {
     set({
       loaded: false,
+      draftText: '',
+      scrollPosition: null,
       messages: [],
       streaming: {},
       typing: { typing: false },

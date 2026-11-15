@@ -14,8 +14,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True)
     parser.add_argument("--destination", required=True)
+    parser.add_argument("--allow-unverified", action="store_true", help="经用户授权，将未核验的旧记忆以 0.6 权重提供给模型")
     args = parser.parse_args()
-    report = migrate_file(args.source, args.destination, load_encryption_config().key)
+    report = migrate_file(args.source, args.destination, load_encryption_config().key, allow_unverified=args.allow_unverified)
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
 
 

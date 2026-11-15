@@ -1,7 +1,6 @@
 package com.krisslin.androidaiassistant.feature.interaction
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.hilt.navigation.compose.hiltViewModel
 
 /**
@@ -35,10 +35,11 @@ fun InteractionEntry(
             expanded = true
         },
         modifier = modifier,
+        shape = CircleShape,
         containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
     ) {
-        Icon(imageVector = Icons.Filled.Add, contentDescription = "互动菜单")
+        Icon(painter = painterResource(R.drawable.gift_entry), contentDescription = "互动菜单")
     }
 
     if (expanded) {

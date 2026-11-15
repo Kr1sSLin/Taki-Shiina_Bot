@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router-dom'
 import type { AppSettings, ProactiveStatus } from '@shared/protocol'
 import type { AttachmentUsage } from '@shared/ipc'
 import { Button, IconButton, Input, Modal, Segmented, Spinner, Switch } from '../../components/primitives'
-import { IconCopy, IconDownload, IconFolder, IconLogout, IconRefresh, IconTrash } from '../../components/Icons'
+import { IconChevronLeft, IconCopy, IconDownload, IconFolder, IconLogout, IconMoon, IconRefresh, IconSun, IconTrash } from '../../components/Icons'
 import { ThemeReveal, useReducedMotion } from '../../components/visual'
 import { useAppStore } from '../../store/app-store'
 import { useAuthStore } from '../../store/auth-store'
@@ -106,6 +106,7 @@ export function SettingsPage(): JSX.Element {
   const deviceId = useAuthStore((s) => s.deviceId)
   const storageMode = useAuthStore((s) => s.storageMode)
 
+  const [section, setSection] = useState<'overview' | 'connection' | 'behavior' | 'notifications' | 'data' | 'about'>('overview')
   const [apiUrl, setApiUrl] = useState('')
   const [wsUrl, setWsUrl] = useState('')
   const [city, setCity] = useState('')
@@ -494,39 +495,56 @@ export function SettingsPage(): JSX.Element {
   return (
     <div className="page settings-page">
       <header className="page-head">
-        <h1 className="page-title">{t('settings.title')}</h1>
+        {section !== 'overview' ? <IconButton label={t('chat.back')} onClick={() => setSection('overview')}><IconChevronLeft size={20} /></IconButton> : null}
+        <h1 className="page-title">{section === 'overview' ? t('settings.title') : section === 'connection' ? t('settings.section.connection') : section === 'behavior' ? t('settings.section.behavior') : section === 'notifications' ? t('settings.section.notifications') : section === 'data' ? t('settings.section.data') : t('settings.section.about')}</h1>
       </header>
 
       <div className="page-body">
-        {/* ------------------------------ 外观 ------------------------------ */}
-        <section className="section">
-          <h2 className="section-title">{t('settings.section.appearance')}</h2>
-          <div className="row">
-            <span className="row-label">{t('settings.theme')}</span>
-            <div className="row-control">
-              {/* FR-SET-1：三选一；用显式按钮以便捕获点击坐标播放 ThemeReveal（FR-UI-4） */}
-              <div className="segmented" role="radiogroup" aria-label={t('settings.theme')}>
-                {THEME_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={settings.theme === option.value}
-                    className={['segmented-item', settings.theme === option.value ? 'is-active' : '']
-                      .filter(Boolean)
-                      .join(' ')}
-                    onClick={(event) => void chooseTheme(option.value, event)}
-                  >
-                    {t(option.labelKey)}
-                  </button>
-                ))}
+        {section === 'overview' ? <>
+          <div className="settings-overview">
+            <section className="settings-summary-card">
+              <h2>{t('settings.overview.appearance')}</h2>
+              <div className="settings-theme-options" role="radiogroup" aria-label={t('settings.theme')}>
+                {THEME_OPTIONS.map((option) => <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-label={t(option.labelKey)}
+                  aria-checked={settings.theme === option.value}
+                  className={settings.theme === option.value ? 'is-active' : ''}
+                  onClick={(event) => void chooseTheme(option.value, event)}
+                >{option.value === 'light' ? <IconSun size={21} /> : option.value === 'dark' ? <IconMoon size={21} /> : t(option.labelKey)}</button>)}
               </div>
-            </div>
+            </section>
+            <section className="settings-summary-card">
+              <h2>{t('settings.overview.notifications')}</h2>
+              <button className="settings-summary-row" onClick={() => setSection('notifications')}>
+                <span>{t('settings.overview.messageNotifications')}</span><span>{settings.notifications.chat ? t('settings.overview.enabled') : t('settings.overview.disabled')}</span>
+              </button>
+            </section>
+            <section className="settings-summary-card">
+              <h2>{t('settings.overview.general')}</h2>
+              <button className="settings-summary-row" onClick={() => setSection('connection')}><span>{t('settings.city')}</span><span>{settings.city === 'auto_ip' ? t('settings.city.auto') : settings.city} ›</span></button>
+              <button className="settings-summary-row" onClick={() => navigate('/notifications')}><span>{t('nav.notifications')}</span><span>{t('settings.overview.viewNotifications')} ›</span></button>
+            </section>
+            <section className="settings-summary-card">
+              <h2>{t('settings.overview.desktop')}</h2>
+              <button className="settings-summary-row" onClick={() => setSection('behavior')}><span>{t('settings.overview.close')}</span><span>{settings.closeBehavior === 'tray' ? t('settings.closeBehavior.tray') : t('settings.closeBehavior.quit')}</span></button>
+              <button className="settings-summary-row" onClick={() => setSection('behavior')}><span>{t('settings.overview.sendKey')}</span><span>{settings.sendKey === 'enter' ? t('settings.overview.sendEnter') : t('settings.overview.sendCtrlEnter')}</span></button>
+            </section>
           </div>
-        </section>
+          <nav className="settings-detail-links" aria-label={t('settings.title')}>
+            <button onClick={() => setSection('connection')}>{t('settings.section.connection')}</button>
+            <button onClick={() => setSection('behavior')}>{t('settings.section.behavior')}</button>
+            <button onClick={() => setSection('notifications')}>{t('settings.section.notifications')}</button>
+            <button onClick={() => setSection('data')}>{t('settings.section.data')}</button>
+            <button onClick={() => setSection('about')}>{t('settings.section.about')}</button>
+          </nav>
+          <Button className="settings-done" onClick={() => navigate(-1)}>{t('settings.overview.done')}</Button>
+        </> : null}
 
         {/* ------------------------------ 连接 ------------------------------ */}
-        <section className="section">
+        <section className="section" hidden={section !== 'connection'}>
           <h2 className="section-title">{t('settings.section.connection')}</h2>
           <div className="row">
             <div className="row-control">
@@ -570,11 +588,6 @@ export function SettingsPage(): JSX.Element {
               {testResult}
             </p>
           ) : null}
-        </section>
-
-        {/* ------------------------------ 行为 ------------------------------ */}
-        <section className="section">
-          <h2 className="section-title">{t('settings.section.behavior')}</h2>
 
           {/* FR-SET-2：天气城市 */}
           <div className="row">
@@ -591,6 +604,12 @@ export function SettingsPage(): JSX.Element {
             </div>
           </div>
           {city === 'auto_ip' ? <p className="row-hint">{t('settings.city.auto')}</p> : null}
+
+        </section>
+
+        {/* ------------------------------ 行为 ------------------------------ */}
+        <section className="section" hidden={section !== 'behavior'}>
+          <h2 className="section-title">{t('settings.section.behavior')}</h2>
 
           {/* FR-SET-5：开机自启 */}
           <Switch
@@ -671,7 +690,7 @@ export function SettingsPage(): JSX.Element {
         </section>
 
         {/* ------------------------------ 通知 ------------------------------ */}
-        <section className="section">
+        <section className="section" hidden={section !== 'notifications'}>
           <h2 className="section-title">{t('settings.section.notifications')}</h2>
           <Switch
             checked={proactive?.enabled ?? false}
@@ -727,7 +746,7 @@ export function SettingsPage(): JSX.Element {
         </section>
 
         {/* ------------------------------ 数据 ------------------------------ */}
-        <section className="section">
+        <section className="section" hidden={section !== 'data'}>
           <h2 className="section-title">{t('settings.section.data')}</h2>
 
           {/* FR-SET-4 / FR-CHAT-12 */}
@@ -796,7 +815,7 @@ export function SettingsPage(): JSX.Element {
         </section>
 
         {/* ------------------------------ 关于 ------------------------------ */}
-        <section className="section">
+        <section className="section" hidden={section !== 'about'}>
           <h2 className="section-title">{t('settings.section.about')}</h2>
 
           <div className="list">
@@ -837,11 +856,6 @@ export function SettingsPage(): JSX.Element {
           <p className="row-hint">{t('settings.about.updateHint')}</p>
 
           {/* FR-AUTH-7：退出登录（本地聊天记录默认保留） */}
-          <Switch
-            checked={logoutClearData}
-            onChange={setLogoutClearData}
-            label={t('auth.logout.clearData')}
-          />
           <div className="row">
             <div className="row-control">
               <Button variant="danger" icon={<IconLogout size={16} />} onClick={() => setLogoutConfirm(true)}>
@@ -869,7 +883,7 @@ export function SettingsPage(): JSX.Element {
           <>
             <Button onClick={() => setClearConfirm(false)}>{t('common.cancel')}</Button>
             <Button variant="danger" onClick={() => void clearLocalConversation()}>
-              {t('common.confirm')}
+              {t('settings.clearLocal')}
             </Button>
           </>
         }
@@ -905,12 +919,13 @@ export function SettingsPage(): JSX.Element {
           <>
             <Button onClick={() => setLogoutConfirm(false)}>{t('common.cancel')}</Button>
             <Button variant="danger" onClick={() => void doLogout()}>
-              {t('common.confirm')}
+              {t('auth.logout')}
             </Button>
           </>
         }
       >
         <p>{t('auth.logout.confirm')}</p>
+        <Switch checked={logoutClearData} onChange={setLogoutClearData} label={t('auth.logout.clearData')} />
       </Modal>
     </div>
   )

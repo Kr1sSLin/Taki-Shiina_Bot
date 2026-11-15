@@ -18,6 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from services.contracts import ChatCommand, Domain
 from services.domain_cipher import DomainCipher
 from services.foundation_store import PermissionDenied, VersionConflict
+from services.input_budget import RECENT_EXCHANGE_BYTES, json_bytes
 from services.reliable_chat_store import ReliableChatStore
 
 
@@ -54,6 +55,146 @@ class ReliableChatStoreTests(unittest.TestCase):
         result = self.store.commit_reply(job, snapshot, {"reply": f"synthetic reply {identity}"})
         self.store.mark_dispatched(owner, result)
         return receipt, result
+
+    def test_recent_exchanges_preserve_turn_and_text_sources(self):
+        self.store.accept([self.command("a", text="错过一节课"), self.command("image", text="[图片]")])
+        job = self.store.claim(kinds={"chat"})
+        previous = self.store.begin_turn(job)
+        result = self.store.commit_reply(job, previous, {"reply": "哪节？\n说来听听。"})
+        self.store.mark_dispatched("owner", result)
+        self.now += 3 * 3600
+        self.store.accept([self.command("next", text="人文地理学")])
+        job = self.store.claim(kinds={"chat"})
+        with self.assertLogs("services.reliable_chat_store", level="INFO") as logs:
+            current = self.store.begin_turn(job)
+        self.assertIn("recent_exchanges count=1", logs.output[0])
+        self.assertEqual(current["recent_exchanges"], [{
+            "turn_id": previous["turn_id"],
+            "user": [
+                {"source_id": "prev:client-a", "text": "错过一节课", "received_at": "1970-01-01T00:16:40+00:00"},
+                {"source_id": "prev:client-image", "text": "[图片]", "received_at": "1970-01-01T00:16:40+00:00"},
+            ],
+            "bot_reply": "哪节？\n说来听听。",
+            "bot_replied_at": "1970-01-01T00:16:40+00:00",
+        }])
+        with self.store._transaction(write=False) as conn:
+            _, body = self.store._turn(conn, current["turn_id"])
+        self.assertEqual(body["recent_turn_ids"], [previous["turn_id"]])
+        self.assertNotIn("错过一节课", str(body))
+        self.assertNotIn("哪节？", str(body))
+
+    def test_previous_exchange_ineligibility_reasons(self):
+        for case in ("none", "superseded", "proactive", "revoked", "expired", "date_tokyo", "date_beijing", "epoch_disabled", "epoch_restored", "epoch_updated", "memory_invalid", "source_missing"):
+            with self.subTest(case=case):
+                self.now = 15 * 3600 - 1 if case == "date_tokyo" else 16 * 3600 - 1 if case == "date_beijing" else 1000
+                self.store = self.reopen(str(pathlib.Path(self.temp.name) / (case + ".db")))
+                if case.startswith("epoch_") or case == "memory_invalid":
+                    self.store.put_fact("owner", "fact", Domain.USER_FACT,
+                                        {"text": "用户喜欢咖啡", "enabled": case != "epoch_restored", "subject": "user", "weight": 6,
+                                         "stage": "formal", "truth_status": "accepted", "retention_until": self.now + 2 if case == "memory_invalid" else None},
+                                        expected_revision=0, targets=())
+                if case != "none":
+                    receipt, job, snapshot = self.begin("prior")
+                    if case == "memory_invalid":
+                        self.assertEqual(len(self.store.prepare_memories(snapshot, "咖啡")), 1)
+                    reply = {"reply": "哪节？"}
+                    if case == "memory_invalid":
+                        reply["check"] = {"used_memory_ids": []}
+                    result = self.store.commit_reply(job, snapshot, reply)
+                    if case == "revoked":
+                        with self.store._transaction() as conn:
+                            row, body = self.store._turn(conn, receipt["turn_id"])
+                            self.store._revoke_reply(conn, row, body, "synthetic")
+                            self.store._save_turn(conn, row, body, status="cancelled")
+                    else:
+                        self.store.mark_dispatched("owner", result)
+                    if case in ("superseded", "proactive"):
+                        key = self.cipher.index("owner", "owner")
+                        with self.store._transaction() as conn:
+                            if case == "proactive":
+                                body = {"proactive": True}
+                                conn.execute("INSERT INTO chat_turns VALUES (?,?,'completed',1,?,?,?)",
+                                             ("proactive", key, self.now, self.now, self.cipher.encrypt(Domain.DERIVED, key, "proactive", body)))
+                                conn.execute("INSERT INTO proactive_topics VALUES (?,?,?,?,?,?)",
+                                             ("proactive", key, "candidate", "date", "week", b"isolated"))
+                            item = {"role": "bot", "content": "主动消息"}
+                            conn.execute("INSERT INTO chat_messages(id,owner,turn_id,body) VALUES (?,?,?,?)",
+                                         ("later", key, case, self.cipher.encrypt(Domain.SOURCE_MESSAGE, key, "later", item)))
+                    elif case in ("epoch_disabled", "epoch_restored"):
+                        self.store.set_permission("owner", "fact", enabled=case == "epoch_restored", expected_revision=1, targets=())
+                    elif case == "epoch_updated":
+                        self.store.put_fact("owner", "fact", Domain.USER_FACT,
+                                            {"text": "用户喜欢茶", "enabled": True, "subject": "user", "weight": 6,
+                                             "stage": "formal", "truth_status": "accepted"}, expected_revision=1, targets=())
+                    elif case == "source_missing":
+                        with self.store._transaction() as conn:
+                            conn.execute("DELETE FROM requests WHERE turn_id=?", (receipt["turn_id"],))
+                    elif case == "expired":
+                        self.now += 24 * 3600 + 1
+                    elif case in ("date_tokyo", "date_beijing"):
+                        self.now += 2
+                    elif case == "memory_invalid":
+                        self.now += 3
+                self.store.accept([self.command("next")])
+                job = self.store.claim(kinds={"chat"})
+                with self.assertLogs("services.reliable_chat_store", level="INFO") as logs:
+                    current = self.store.begin_turn(job)
+                if case in ("superseded", "proactive", "date_tokyo", "date_beijing"):
+                    self.assertEqual([r["turn_id"] for r in current["recent_exchanges"]], [receipt["turn_id"]])
+                    continue
+                expected = "epoch_changed" if case.startswith("epoch_") else "none" if case in ("expired", "revoked") else case
+                self.assertNotIn("recent_exchanges", current)
+                self.assertIn("recent_exchanges count=0 reason=" + expected, logs.output[0])
+
+    def test_recent_exchanges_bound_candidates_and_drop_whole_turns(self):
+        for idx in range(21):
+            if idx in (19, 20):
+                receipt = self.store.accept([self.command(str(idx), text="猫" * 7200)])[0]
+                job = self.store.claim(kinds={"chat"})
+                snapshot = self.store.begin_turn(job)
+                result = self.store.commit_reply(job, snapshot, {"reply": "知道了"})
+                self.store.mark_dispatched("owner", result)
+            else:
+                receipt, _ = self.complete(str(idx))
+            self.now += 1
+        with self.assertLogs("services.reliable_chat_store", level="INFO") as logs:
+            _, _, current = self.begin("next")
+        recent = current["recent_exchanges"]
+        self.assertLessEqual(json_bytes({"recent_exchanges": recent}), RECENT_EXCHANGE_BYTES)
+        ids = [source["source_id"] for row in recent for source in row["user"]]
+        self.assertEqual(ids, [f"prev:client-{i}" for i in [*range(1, 19), 20]])
+        self.assertEqual(recent[-1]["turn_id"], receipt["turn_id"])
+        self.assertEqual(len(recent[-1]["user"][0]["text"]), 7200)
+        self.assertIn("reason=context_budget", logs.output[0])
+
+    def test_first_delivery_rechecks_recent_source(self):
+        previous, _ = self.complete("prior")
+        _, job, snapshot = self.begin("next")
+        result = self.store.commit_reply(job, snapshot, {"reply": "接着说"})
+        with self.store._transaction() as conn:
+            conn.execute("DELETE FROM requests WHERE turn_id=?", (previous["turn_id"],))
+        with self.assertRaises(PermissionDenied):
+            self.store.mark_dispatched("owner", result)
+
+    def test_previous_memory_expiry_rechecks_and_restarts_without_it(self):
+        self.store.put_fact("owner", "fact", Domain.USER_FACT,
+                            {"text": "用户喜欢咖啡", "enabled": True, "subject": "user", "weight": 6,
+                             "stage": "formal", "truth_status": "accepted", "retention_until": self.now + 2},
+                            expected_revision=0, targets=())
+        _, job, previous = self.begin("prior")
+        self.store.prepare_memories(previous, "咖啡")
+        result = self.store.commit_reply(job, previous, {"reply": "咖啡？"})
+        self.store.mark_dispatched("owner", result)
+        _, job, current = self.begin("next")
+        self.assertIn("recent_exchanges", current)
+        self.now += 3
+        with self.assertRaises(VersionConflict):
+            self.store.assert_snapshot(current)
+        with self.assertRaises(VersionConflict):
+            self.store.commit_reply(job, current, {"reply": "不能提交"})
+        self.assertTrue(self.store.restart_changed_turn(job, current))
+        restarted = self.store.begin_turn(self.store.claim(kinds={"chat"}))
+        self.assertNotIn("recent_exchanges", restarted)
 
     def crash_reply_process(self, mode):
         script = """
@@ -130,6 +271,53 @@ os._exit(78)
             with self.subTest(changed=changed):
                 with self.assertRaises(VersionConflict):
                     self.reopen().accept([changed])
+
+    def test_extract_leases_are_serialized_across_processes_per_owner(self):
+        first = self.store.accept([self.command("extract-first")])[0]
+        self.now += 1
+        second = self.store.accept([self.command("extract-second")])[0]
+        self.now += 1
+        other = self.store.accept([self.command("extract-other", owner="other")])[0]
+        job = self.store.claim(kinds={"extract"})
+        self.assertEqual(job["payload"]["turn_id"], first["turn_id"])
+        script = """
+import sys
+sys.path.insert(0, sys.argv[2])
+from services.domain_cipher import DomainCipher
+from services.reliable_chat_store import ReliableChatStore
+store = ReliableChatStore(sys.argv[1], DomainCipher(b's' * 32), clock=lambda: 1002.0)
+job = store.claim(kinds={'extract'})
+print(job['payload']['turn_id'] if job else 'none')
+"""
+        process = subprocess.run([sys.executable, "-B", "-c", script, self.path, str(pathlib.Path(__file__).resolve().parents[1])], capture_output=True, text=True, timeout=15)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout.strip(), other["turn_id"])
+        self.assertIsNone(self.store.claim(kinds={"extract"}))
+        self.store.finish(job["job_id"], job["lease_token"], succeeded=False, retry_delay=5)
+        self.assertIsNone(self.store.claim(kinds={"extract"}))
+        self.now += 5
+        retried = self.store.claim(kinds={"extract"})
+        self.assertEqual((retried["payload"]["turn_id"], retried["attempt"]), (first["turn_id"], 2))
+        self.store.finish(retried["job_id"], retried["lease_token"], succeeded=True)
+        following = self.store.claim(kinds={"extract"})
+        self.assertEqual((following["payload"]["turn_id"], following["attempt"]), (second["turn_id"], 1))
+
+    def test_offline_delivery_waits_without_spending_attempts_and_keeps_id(self):
+        _, result = self.complete("offline")
+        can_deliver = lambda conn, row, payload: self.store.can_claim_delivery(conn, row, lambda owner: False)
+        self.assertIsNone(self.store.claim(kinds={"deliver"}, can_deliver=can_deliver))
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("SELECT status, attempts FROM jobs WHERE id=(SELECT job_id FROM outbox WHERE event_id=?)", (result["eventId"],)).fetchone(), ("pending", 0))
+        can_deliver = lambda conn, row, payload: self.store.can_claim_delivery(conn, row, lambda owner: True)
+        first = self.store.claim(kinds={"deliver"}, can_deliver=can_deliver)
+        self.store.defer_delivery(first["job_id"], first["lease_token"], retry_delay=1)
+        with self.assertRaises(VersionConflict):
+            self.store.defer_delivery(first["job_id"], first["lease_token"], retry_delay=1)
+        self.now += 1
+        second = self.store.claim(kinds={"deliver"}, can_deliver=can_deliver)
+        self.assertEqual((second["job_id"], second["attempt"]), (first["job_id"], 1))
+        self.assertEqual(self.store.delivery(second)["result"]["messageId"], result["messageId"])
+        self.store.finish(second["job_id"], second["lease_token"], succeeded=True)
 
     def test_image_source_round_trips_exact_bytes_without_leaking_into_history_or_delivery(self):
         raw = b"\xff\xd8\xff\xe1Exif\x00\x00GPSLatitude=31.2304;GPSLongitude=121.4737\xff\xd9"

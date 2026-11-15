@@ -1,39 +1,39 @@
 {
   "$comment": "TKS Desktop for Windows —— 美术资源单一清单（PRD FR-W-UI-12 / V-W-S12）。代码只引用 logicalName，不得写死文件名。替换正式资源时：覆盖同名文件并把 status 改为 final，无需改代码或 XAML。",
   "schemaVersion": 1,
-  "generatedAt": "2026-01-01T00:00:00+08:00",
+  "generatedAt": "2026-10-25T00:00:00+08:00",
   "assets": [
     {
       "logicalName": "app.icon",
       "fileName": "tks-desktop.ico",
       "expectedSizes": [16, 24, 32, 48, 64, 128, 256],
       "kind": "icon",
-      "status": "placeholder",
-      "note": "程序化生成的占位图标（熊猫意象 + PANDA_LV4 配色）。OQ-W-8 答复「等后续」，正式 .ico 属后置交付物（FR-W-UI-8 已由 P0 降为 P1）。"
+      "status": "final",
+      "note": "用户提供的头像，等比缩放为多尺寸图标。"
     },
     {
       "logicalName": "tray.online",
       "fileName": "tray-online.ico",
       "expectedSizes": [16, 32],
       "kind": "icon",
-      "status": "placeholder",
-      "note": "在线态托盘图标；正式资源到位前由程序化生成（复用 app.icon 叠加绿色指示）。"
+      "status": "final",
+      "note": "用户头像叠加连接或未读状态圆点。"
     },
     {
       "logicalName": "tray.offline",
       "fileName": "tray-offline.ico",
       "expectedSizes": [16, 32],
       "kind": "icon",
-      "status": "placeholder",
-      "note": "离线态托盘图标。"
+      "status": "final",
+      "note": "用户头像叠加连接或未读状态圆点。"
     },
     {
       "logicalName": "tray.unread",
       "fileName": "tray-unread.ico",
       "expectedSizes": [16, 32],
       "kind": "icon",
-      "status": "placeholder",
-      "note": "有未读消息的托盘图标（FR-W-DSK-1 未读标记）。"
+      "status": "final",
+      "note": "用户头像叠加连接或未读状态圆点。"
     },
     {
       "logicalName": "level.PANDA_LV1.badge",
@@ -141,8 +141,8 @@
   ],
   "summary": {
     "total": 18,
-    "final": 0,
-    "placeholder": 18,
-    "note": "全部为 placeholder（OQ-W-8 答复「等后续」）。V-W-S12 要求如实计数，不得标记为 final；发布构建的「正式资源检查」不得把这些列入通过清单。"
+    "final": 4,
+    "placeholder": 14,
+    "note": "应用及托盘图标使用正式头像；等级、物品和界面头像仍为占位资源。"
   }
 }

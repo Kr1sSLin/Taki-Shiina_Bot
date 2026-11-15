@@ -93,6 +93,7 @@ public partial class ChatView : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         Attach();
+        if (_viewModel is { IsFollowingLatest: true, Messages.Count: > 0 }) OnScrollToEnd(this, EventArgs.Empty);
         InputBox.Focus();
     }
 
@@ -134,9 +135,20 @@ public partial class ChatView : UserControl
 
     private ScrollViewer? MessageScrollViewer => MessageItems.Template?.FindName("MessageScrollViewer", MessageItems) as ScrollViewer;
 
+    private void MessageScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (_viewModel is { } chat && sender is ScrollViewer viewer
+            && e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0)
+        {
+            chat.IsFollowingLatest = viewer.ScrollableHeight - viewer.VerticalOffset <= 1;
+        }
+    }
+
     private void OnScrollToEnd(object? sender, EventArgs e)
     {
+        if (_viewModel is { } chat) chat.IsFollowingLatest = true;
         MessageItems.ApplyTemplate();
+        MessageItems.UpdateLayout();
         MessageScrollViewer?.ScrollToEnd();
     }
 
@@ -157,6 +169,7 @@ public partial class ChatView : UserControl
             return;
         }
 
+        if (_viewModel is { } chat) chat.IsFollowingLatest = false;
         MessageItems.UpdateLayout();
         // A virtualized target may not have a container yet. Realize it by index first.
         var presenter = FindVirtualizingPanel(MessageItems);
