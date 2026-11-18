@@ -415,7 +415,9 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_presupposed_question_rejection_rewrites_without_rechecking(self):
         self.drafts = ["是背不下来，还是老师讲得太飘？", "人文地理学啊。"]
-        self.verdicts = [self.verdict(approved=False), self.verdict()]
+        rejected = self.verdict(approved=False)
+        rejected["unsupported_spans"] = ["还是老师讲得太飘", "审核器编出来的话", "还是老师讲得太飘"]
+        self.verdicts = [rejected, self.verdict()]
         _, _, result = await self.generate()
         self.assertEqual(result["reply"], "人文地理学啊。")
         self.assertEqual([call["messages"][0]["content"].split("task=", 1)[1].split("\n", 1)[0] for call in self.calls],
@@ -423,7 +425,9 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("不能据此推断原因", str(self.calls[0]["messages"]))
         self.assertIn("问句如果去掉问号", self.calls[1]["messages"][1]["content"])
         self.assertIn("猜测或否定语气", self.calls[1]["messages"][1]["content"])
-        self.assertIn("不要用带预设的问句代替断言", self.calls[2]["messages"][-1]["content"])
+        self.assertIn("不要用带预设的问句代替断言", self.calls[2]["messages"][-2]["content"])
+        self.assertEqual(json.loads(self.calls[2]["messages"][-1]["content"]),
+                         {"unsupported_spans": ["还是老师讲得太飘"]})
 
     async def test_virtual_gift_does_not_evidence_its_appearance(self):
         self.drafts = ["颜色倒是挺像熊猫。", "咖啡收下了。"]
@@ -751,21 +755,19 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls[1]["messages"][-1], self.calls[2]["messages"][-1])
         self.assertFalse(any(item["content"] == "乒乓球赛。" for item in self.store.history("owner")))
 
-    async def test_memory_without_claim_is_rechecked_once_with_same_reply_and_sources(self):
+    async def test_memory_usage_is_derived_from_checked_claims(self):
         self.store.put_fact("owner", "ping-pong", Domain.USER_FACT,
                             {"text": "用户已经报名乒乓球赛", "enabled": True, "subject": "user",
                              "weight": 6, "stage": "formal", "truth_status": "accepted"}, expected_revision=0, targets=())
         self.drafts = ["你已经报名乒乓球赛了。"]
-        self.verdicts = [self.verdict(used=["ping-pong"]), self.verdict(used=["ping-pong"], claims=[
+        self.verdicts = [self.verdict(claims=[
             {"text": "你已经报名乒乓球赛了", "source_ids": ["ping-pong", "source:ping"]}])]
+        self.verdicts[0].pop("used_memory_ids")
         job, snapshot = self.begin(self.command("ping", "我已经报名乒乓球赛了，你还记得吗？"))
         result = await self.generator(snapshot, self.store)
         self.assertEqual(result["reply"], "你已经报名乒乓球赛了。")
         self.assertEqual(result["check"]["used_memory_ids"], ["ping-pong"])
-        self.assertEqual(self.calls[1]["messages"][-1], self.calls[2]["messages"][-1])
-        self.assertNotIn("memory_without_claim", self.calls[1]["messages"][1]["content"])
-        self.assertIn("memory_without_claim", self.calls[2]["messages"][1]["content"])
-        self.assertIn("没有可用来源就拒绝", self.calls[2]["messages"][1]["content"])
+        self.assertEqual(len(self.calls), 2)
         self.store.commit_reply(job, snapshot, result)
 
     async def test_historical_location_and_plan_are_rendered_from_approved_sources(self):
@@ -787,11 +789,11 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
                             {"text": "用户画了纯色色块", "enabled": True, "subject": "user", "weight": 6,
                              "stage": "formal", "truth_status": "accepted"}, expected_revision=0, targets=())
         self.drafts = ["想聊颜色还是构图？"]
-        self.verdicts = [self.verdict(used=["color"]), self.verdict()]
+        self.verdicts = [self.verdict(used=["color"])]
         job, snapshot = self.begin(self.command("resume", "聊回色块吧。"))
         result = await self.generator(snapshot, self.store)
         self.assertIn("回到话题，不是回顾", str(self.calls[0]["messages"]))
-        self.assertEqual(self.calls[1]["messages"][-1], self.calls[2]["messages"][-1])
+        self.assertEqual(len(self.calls), 2)
         self.assertEqual(result["check"]["used_memory_ids"], [])
         self.store.commit_reply(job, snapshot, result)
         self.assertEqual(self.store.read_fact("owner", "color")["data"]["weight"], 6)
@@ -950,7 +952,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.frames, [])
 
     async def test_checker_cannot_approve_with_missing_dimension_or_unknown_evidence(self):
-        for mutation in ("dimension", "unknown_source", "empty_source", "unsupported_usage", "invented_quote"):
+        for mutation in ("dimension", "unknown_source", "empty_source", "missing_claims", "invented_quote"):
             with self.subTest(mutation=mutation):
                 verdict = self.verdict()
                 if mutation == "dimension":
@@ -959,8 +961,8 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
                     verdict["claims"] = [{"text": "哪场？", "source_ids": ["not-permitted"]}]
                 elif mutation == "empty_source":
                     verdict["claims"] = [{"text": "哪场？", "source_ids": []}]
-                elif mutation == "unsupported_usage":
-                    verdict["used_memory_ids"] = ["absent"]
+                elif mutation == "missing_claims":
+                    verdict.pop("claims")
                 else:
                     verdict["claims"] = [{"text": "not in reply", "source_ids": ["first"]}]
                 checks = 2

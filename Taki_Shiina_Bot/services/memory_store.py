@@ -286,7 +286,7 @@ class MemoryStore(FoundationStore):
         return source["received_at"]
 
     def select_memories(self, owner, query, *, limit=12, domain=None, byte_limit=MEMORY_BYTES,
-                        history_query="", recall_temporal=False):
+                        history_query="", recall_temporal=False, exclude_fact_ids=()):
         if not 1 <= limit <= 1000:
             raise ValueError("invalid context memory limit")
         key = self.cipher.index("owner", owner)
@@ -300,6 +300,8 @@ class MemoryStore(FoundationStore):
 
         def candidates():
             for row in rows:
+                if row["id"] in exclude_fact_ids:
+                    continue
                 if domain is not None and row["domain"] != domain:
                     continue
                 data = self.cipher.decrypt(Domain(row["domain"]), key, f"{row['id']}:{row['revision']}", row["body"])

@@ -34,7 +34,7 @@ class MemoryExtractionContractTests(unittest.TestCase):
         relations = [{"fact_id": "coffee", "operation": "dispute", "evidence": text}]
         facts = [{"text": "用户喜欢茶", "evidence": text, "subject": "user", "assertion": "explicit", "temporal_type": "preference"}]
         verdict = {"links": [{"fact_id": "coffee", "operation": "unrelated", "new_id": None}], "new": [{"new_id": 0, "action": "retain"}]}
-        self.assertEqual(adjudicated_facts(verdict, old, relations, facts, text, {}), facts)
+        self.assertEqual(adjudicated_facts(verdict, old, relations, facts, text, {}), (facts, []))
         verdict["links"][0]["new_id"] = 0
         with self.assertRaises(ModelBudgetExceeded):
             adjudicated_facts(verdict, old, relations, facts, text, {})
@@ -51,7 +51,8 @@ class MemoryExtractionContractTests(unittest.TestCase):
                     old[0]["text"] = facts[0]["text"]
                 matches = [{"fact_id": "coffee", "operation": operation, "evidence": text.split("；")[0]}]
                 payload = {"links": [{"fact_id": "coffee", "operation": operation, "new_id": 0}], "new": [{"new_id": 1, "action": "retain"}]}
-                result = adjudicated_facts(payload, old, matches, facts, text, {})
+                result, deferred = adjudicated_facts(payload, old, matches, facts, text, {})
+                self.assertEqual(deferred, [])
                 self.assertEqual(result[0]["text"], facts[0]["text"])
                 self.assertEqual(result[0]["expected_revision"], 7)
                 self.assertEqual(result[1], facts[1])
@@ -75,7 +76,8 @@ class MemoryExtractionContractTests(unittest.TestCase):
         matches = [{"fact_id": "coffee", "operation": "dispute", "evidence": "咖啡也就那样"}]
         facts = [{"text": "用户喜欢茶", "evidence": "我喜欢茶", "subject": "user", "assertion": "explicit", "temporal_type": "preference"}]
         payload = {"links": [{"fact_id": "coffee", "operation": "dispute", "new_id": None}], "new": [{"new_id": 0, "action": "retain"}]}
-        result = adjudicated_facts(payload, old, matches, facts, text, {})
+        result, deferred = adjudicated_facts(payload, old, matches, facts, text, {})
+        self.assertEqual(deferred, [])
         self.assertEqual(result[0]["operation"], "dispute")
         self.assertEqual(result[0]["expected_revision"], 4)
         self.assertEqual(result[1], facts[0])
@@ -84,11 +86,13 @@ class MemoryExtractionContractTests(unittest.TestCase):
             {**payload, "new": payload["new"] * 2},
             {**payload, "links": [{"fact_id": "other", "operation": "dispute"}]},
             {**payload, "links": [{"fact_id": "coffee", "operation": "correct", "new_id": 0}], "new": []},
-            {**payload, "links": [{"fact_id": "coffee", "operation": "defer"}]},
+            {**payload, "links": [{"fact_id": "coffee", "operation": "defer", "new_id": 0}]},
         ]
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ModelBudgetExceeded):
                 adjudicated_facts(value, old, matches, facts, text, {})
+        deferred = {**payload, "links": [{"fact_id": "coffee", "operation": "defer", "new_id": None}]}
+        self.assertEqual(adjudicated_facts(deferred, old, matches, facts, text, {}), (facts, ["coffee"]))
         for value in ({}, {"matches": [{**matches[0], "fact_id": "other"}]}, {"matches": matches * 2},
                       {"matches": [{**matches[0], "evidence": "不是原话"}]}):
             with self.subTest(value=value), self.assertRaises(ModelBudgetExceeded):
@@ -155,6 +159,40 @@ class MemoryExtractionContractTests(unittest.TestCase):
 
 
 class MemoryExtractionModelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deferred_relation_keeps_unrelated_memory_and_new_fact_available(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ReliableChatStore(str(Path(directory) / "scan.sqlite3"), DomainCipher(b"e" * 32))
+            for identity, text in (("coffee", "用户喜欢咖啡"), ("tea", "用户喜欢茶")):
+                store.put_fact("owner", identity, Domain.USER_FACT, {"text": text, "enabled": True, "subject": "user",
+                               "weight": 6, "stage": "formal", "truth_status": "accepted"}, expected_revision=0, targets=())
+            text = "咖啡也就那样，我还是喜欢茶。我报名了乒乓球赛"
+            store.accept([ChatCommand("owner", "r", "c", "d", text)], memory_first=True)
+            generator, create = self.generator({})
+
+            async def model(**kwargs):
+                task = kwargs["messages"][0]["content"]
+                if "task=memory_relation_scan\n" in task:
+                    payload = {"matches": [{"fact_id": "coffee", "operation": "dispute", "evidence": "咖啡也就那样"}]}
+                elif "task=fact_extraction\n" in task:
+                    payload = {"facts": [{"text": "用户报名了乒乓球赛", "evidence": "我报名了乒乓球赛",
+                                          "subject": "user", "assertion": "explicit", "temporal_type": "past_event"}]}
+                else:
+                    payload = {"links": [{"fact_id": "coffee", "operation": "defer", "new_id": None}],
+                               "new": [{"new_id": 0, "action": "retain"}]}
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+            create.side_effect = model
+            runtime = ChatRuntime(store, generator, generator.extract, AsyncMock())
+            await runtime._extract(store.claim(kinds={"extract"}))
+            job = store.claim(kinds={"chat"})
+            snapshot = store.begin_turn(job)
+            self.assertFalse(snapshot["memory_extraction_incomplete"])
+            self.assertIn("coffee", {item["fact_id"] for item in store.select_memories("owner", text)})
+            refs = store.prepare_memories(snapshot, text)
+            self.assertSetEqual({item["text"] for item in refs}, {"用户喜欢茶", "用户报名了乒乓球赛"})
+            self.assertEqual(store.read_fact("owner", "coffee")["data"]["truth_status"], "accepted")
+            self.assertEqual([item["fact_id"] for item in store.select_memories("owner", "咖啡")], ["coffee"])
+
     async def test_scanned_conflict_and_independent_fact_commit_together(self):
         with tempfile.TemporaryDirectory() as directory:
             store = ReliableChatStore(str(Path(directory) / "scan.sqlite3"), DomainCipher(b"e" * 32))

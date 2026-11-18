@@ -586,11 +586,11 @@ async def process_buffered_messages(user_id: str):
             # Each source has already been accepted at WS receipt. Replaying
             # them individually also lets the store split a pending turn when
             # another image would exceed the vision model's per-turn limit.
-            receipts = []
+            turn_requests = {}
             for command in commands:
-                receipts.extend(await reliable.accept([command], merge_pending=True))
-            turn_ids = list(dict.fromkeys(receipt["turn_id"] for receipt in receipts))
-            await reliable.ready(user_id, turn_ids)
+                receipt, = await reliable.accept([command], merge_pending=True)
+                turn_requests.setdefault(receipt["turn_id"], []).append(command.request_id)
+            await reliable.ready(user_id, list(turn_requests))
         except VersionConflict:
             await send_error(user_id, "REQUEST_CONFLICT", "请求标识与已保存内容冲突", request_ids[-1], request_ids)
             return
@@ -609,28 +609,31 @@ async def process_buffered_messages(user_id: str):
             logger.exception("reliable ws chat accept failed")
             await send_error(user_id, "INTERNAL_ERROR", "处理失败，请稍后重试", request_ids[-1], request_ids)
             return
-        try:
-            results = [await reliable.wait(user_id, turn_id) for turn_id in turn_ids]
-            # Fresh delivery is owned by the outbox, including after disconnect.
-            # A source retry can explicitly replay the same persistent reply ID.
-            for result in results:
-                state.last_activity[user_id] = datetime.now(timezone.utc)
-                state.last_bot_response_time[user_id] = datetime.now(timezone.utc)
-        except (ChatFailed, TimeoutError):
-            existing = await reliable.request(user_id, request_ids[-1])
-            operation = existing["operation"] if existing else None
-            message = "本批次处理失败，请重新发送" if operation and operation["status"] == "failed" else "仍在处理，请查询原请求状态"
-            await send_error(user_id, "CHAT_RETRY", message, request_ids[-1], request_ids, operation)
-        except StorageBusy:
-            # ChatRuntime.wait 已对 turn_result 做锁忙重试；若仍逃逸，说明状态暂时
-            # 读不到，但消息与结果仍由 outbox 负责投递，同样不能报失败。
-            logger.warning("[WS] 等待批次结果时持久化暂忙，交由 outbox 继续投递: user=%s, requests=%s", user_id, request_ids)
-        except Exception:
-            logger.exception("reliable ws chat failed")
-            await send_error(user_id, "INTERNAL_ERROR", "处理失败，请稍后重试", request_ids[-1], request_ids)
+        await asyncio.gather(*(_wait_for_ws_turn(reliable, user_id, turn_id, ids) for turn_id, ids in turn_requests.items()))
         return
     async with state.sessions.session(user_id):
         await _process_buffered_messages(user_id)
+
+
+async def _wait_for_ws_turn(reliable, user_id, turn_id, request_ids):
+    try:
+        try:
+            await reliable.wait(user_id, turn_id)
+        except (ChatFailed, TimeoutError):
+            existing = await reliable.request(user_id, request_ids[-1])
+            operation = existing["operation"] if existing else None
+            if operation and operation["status"] == "failed":
+                await send_error(user_id, "CHAT_RETRY", "本批次处理失败，请重新发送",
+                                 request_ids[-1], operation["requestIds"], operation)
+            if not operation or operation["status"] != "completed":
+                return
+        # 连接中断后也由 outbox 投递，避免对同一成功回复重复发送。
+        state.last_activity[user_id] = datetime.now(timezone.utc)
+        state.last_bot_response_time[user_id] = datetime.now(timezone.utc)
+    except StorageBusy:
+        logger.warning("[WS] 等待批次结果时持久化暂忙，交由 outbox 继续投递")
+    except Exception:
+        logger.exception("reliable ws chat status unavailable")
 
 
 async def _process_buffered_messages(user_id: str):

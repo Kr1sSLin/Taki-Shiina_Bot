@@ -177,9 +177,9 @@ class DailyEventMixin:
             return {"event_id": identity, "revision": revision}
 
     def select_memories(self, owner, query, *, limit=12, domain=None, byte_limit=MEMORY_BYTES,
-                        history_query="", recall_temporal=False):
+                        history_query="", recall_temporal=False, exclude_fact_ids=()):
         refs = super().select_memories(owner, query, limit=limit, domain=domain, byte_limit=byte_limit,
-                                       history_query=history_query, recall_temporal=recall_temporal)
+                                       history_query=history_query, recall_temporal=recall_temporal, exclude_fact_ids=exclude_fact_ids)
         if domain is not None and domain != Domain.CHARACTER_DAILY:
             return refs
         # Include the authoritative state and time even when the base lexical

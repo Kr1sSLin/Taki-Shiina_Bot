@@ -246,7 +246,8 @@ class ChatRuntime:
             contextual = getattr(extractor_owner, "extract_with_context", None)
             scanned = getattr(extractor_owner, "extract_scanned", None)
 
-            candidates = []
+            candidates, deferred = [], []
+            use_scan = bool(text.strip() and contextual and scanned)
             snapshot = None
 
             async def validate():
@@ -258,12 +259,12 @@ class ChatRuntime:
 
             if text.strip() and contextual:
                 phase = "candidates"
-                candidates = await store_call(self.store.extraction_candidates, job, full_scan=bool(scanned))
+                candidates = await store_call(self.store.extraction_candidates, job, full_scan=use_scan)
                 count = len(candidates)
                 if not candidates.complete:
                     raise ExtractionFault("input_budget")
                 snapshot = candidates
-                if scanned:
+                if use_scan:
                     factory = lambda: scanned(text, candidates, source.get("received_at"), invoke=invoke)
                 else:
                     factory = lambda: invoke(lambda: contextual(text, candidates, source.get("received_at")))
@@ -274,13 +275,15 @@ class ChatRuntime:
             if remaining <= 0:
                 raise TimeoutError("extraction deadline elapsed")
             facts = await asyncio.wait_for(factory(), timeout=min(60, remaining)) if text.strip() else []
+            if use_scan:
+                facts, deferred = facts
             if not isinstance(facts, list):
                 raise ExtractionFault("invalid_fields")
             if len(facts) > 20:
                 raise ExtractionFault("output_budget")
             phase = "commit"
             return CommittedJob(await retry_store_call(self.store.commit_extraction, job, facts,
-                                                        candidates=snapshot, retry_seconds=deadline - self.store.clock()))
+                                                        candidates=snapshot, deferred=deferred, retry_seconds=deadline - self.store.clock()))
         except ExtractionFault as error:
             reason = error.args[0]
         except ModelInputBudgetExceeded:

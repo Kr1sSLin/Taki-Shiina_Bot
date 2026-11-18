@@ -108,7 +108,7 @@ class WsLockErrorTest(unittest.IsolatedAsyncioTestCase):
         self.errors.assert_awaited_once()
         self.assertEqual(self.errors.await_args.args[1], "REQUEST_CONFLICT")
 
-    async def test_wait_timeout_still_reports_chat_retry(self):
+    async def test_wait_timeout_keeps_processing_turn_pending(self):
         runtime = SimpleNamespace(
             accept=AsyncMock(return_value=[{"turn_id": "turn-1"}]),
             ready=AsyncMock(),
@@ -117,10 +117,22 @@ class WsLockErrorTest(unittest.IsolatedAsyncioTestCase):
         )
         self.use_runtime(runtime)
         await ws_api.process_buffered_messages(self.user)
-        self.errors.assert_awaited_once()
-        args = self.errors.await_args.args
-        self.assertEqual(args[1], "CHAT_RETRY")
-        self.assertIn("仍在处理", args[2])
+        self.errors.assert_not_awaited()
+        runtime.request.assert_awaited_once_with(self.user, "req")
+
+    async def test_split_batch_only_reports_failure_for_the_failed_turn(self):
+        self.buffer[self.user].append({"requestId": "other", "content": "还有一条"})
+        operation = {"status": "failed", "requestIds": ["req"], "recoveryAction": "resend_new_request"}
+        runtime = SimpleNamespace(
+            accept=AsyncMock(side_effect=[[{"turn_id": "turn-1"}], [{"turn_id": "turn-2"}]]),
+            ready=AsyncMock(),
+            wait=AsyncMock(side_effect=[TimeoutError("late"), None]),
+            request=AsyncMock(return_value={"operation": operation}),
+        )
+        self.use_runtime(runtime)
+        await ws_api.process_buffered_messages(self.user)
+        runtime.request.assert_awaited_once_with(self.user, "req")
+        self.errors.assert_awaited_once_with(self.user, "CHAT_RETRY", "本批次处理失败，请重新发送", "req", ["req"], operation)
 
 
 class WsTransientLockRecoveryTest(unittest.IsolatedAsyncioTestCase):

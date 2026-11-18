@@ -501,6 +501,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             body.setdefault("phases", []).append({"phase": "batched", "at": self.clock(), "generation": row["generation"]})
             self._save_turn(conn, row, body, status="running")
             snapshot = {"turn_id": row["id"], "generation": row["generation"], "deadline": deadline, "owner": body["owner"], "sources": sources, "permission_epoch": epoch, "lore_version": body["lore_version"], "time_state": body["time_state"], "legacy_allowed": False, "memory_refs": [], "memory_clarification": body.get("memory_clarification", False), "memory_extraction_incomplete": body.get("memory_extraction_incomplete", False)}
+            snapshot["deferred_memory_ids"] = body.get("deferred_memory_ids", ())
             if recent:
                 snapshot["recent_exchanges"] = recent
         logging.getLogger(__name__).info("recent_exchanges count=%s reason=%s", len(recent), reason)
@@ -530,7 +531,8 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 original = "\n".join(source["text"] for source in exchange["user"])
                 if len("\n".join([*supplemental, original]).encode("utf-8")) <= 2 * 1024:
                     supplemental.append(original)
-        refs = self.select_memories(snapshot["owner"], query, history_query="\n".join(supplemental), recall_temporal=True)
+        refs = self.select_memories(snapshot["owner"], query, history_query="\n".join(supplemental), recall_temporal=True,
+                                   exclude_fact_ids=snapshot.get("deferred_memory_ids", ()))
         with self._transaction() as conn:
             self._require_ready(conn)
             row, body = self._turn(conn, snapshot["turn_id"])
@@ -963,7 +965,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 raise VersionConflict("extraction candidate changed before outbound call")
 
     @serialized_owner("job")
-    def commit_extraction(self, job, facts, *, candidates=None):
+    def commit_extraction(self, job, facts, *, candidates=None, deferred=()):
         with self._transaction() as conn:
             self._require_ready(conn)
             row = self._lease(conn, job)
@@ -988,6 +990,10 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             source = self.cipher.decrypt(Domain.SOURCE_MESSAGE, row["owner"], source_id, source_row["body"])
             text = (source.get("metadata") or {}).get("attachment", "") if source.get("intent") == "interaction" else source["text"]
             if os.getenv("MEMORY_COLLECTION_ENABLED", "0") == "1":
+                if deferred:
+                    turn, body = self._turn(conn, source_row["turn_id"])
+                    body["deferred_memory_ids"] = sorted(set(body.get("deferred_memory_ids", ())).union(deferred))
+                    self._save_turn(conn, turn, body)
                 for item in facts[:20]:
                     identity = self._apply_evidence(conn, row["owner"], source_id, source_row["turn_id"], text, item, permission_state)
                     if identity and identity not in identities:

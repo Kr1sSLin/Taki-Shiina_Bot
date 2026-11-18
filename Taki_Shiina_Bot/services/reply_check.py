@@ -23,7 +23,7 @@ GROUNDING_RULES = """先不看草稿，只用本轮问题与获准用户原话�
 RECALL_GENERATION_RULE = "\n本轮只问所指。只写 recent_recall.topic 的原名，不加反问、状态或结果。"
 RECALL_CHECK_RULE = """审核一次仅问活动所指的回复。current_input 是本轮问题，recent_recall 是程序从已获准用户原话解析的活动名称和 source_id；请核对该来源的用户原话和最终回复，不得把 bot_reply 当证据。
 仅回复原活动名就是完整回答：不需要说明报名、参赛或结果，也不因缺少这些细节而拒绝。若来源不支持该名称、回复另加内容或侵犯任何边界，则拒绝。
-返回 JSON：approved 布尔值，checks 包括 evidence、subject、negation、time、relationship、major_events、style 七个布尔值，violations 是失败项数组。只有原名称且有来源时填 claims=[]、used_memory_ids=[]；不要输出 answer_grounding。"""
+返回 JSON：approved 布尔值，checks 包括 evidence、subject、negation、time、relationship、major_events、style 七个布尔值，violations 是失败项数组。只有原名称且有来源时填 claims=[]；不要输出 answer_grounding。"""
 
 
 SUMMARY_GENERATION_RULE = "\n用户明确要求回顾已知事实。用简短陈述总结已获准的用户原话；只说能确认的，不评价用户在提问，也不补猜结果。"
@@ -227,7 +227,7 @@ major_events（不得新创重大事件；只在给定官方来源版本范围�
 没有证据时自然澄清可以通过。不得把当前信息宣称成过去记忆，不得诱导重述禁用内容。
 必须返回JSON对象：approved 布尔值，checks 为上述七项各自的布尔值，violations 为失败规则名数组，
 claims 为所有事实断言数组，每项含 text（回复原句逐字片段）、source_ids（实际支持断言的来源ID数组）。
-填完 claims 才填 used_memory_ids：从 claims 的 source_ids 中逐条抄出实际引用的记忆 fact_id。不要从上下文候选清单抄；只引用当前或先前用户原话时 used_memory_ids=[]。
+只在 claims 中填写确实支持断言的来源 ID。如果按 evidence 拒绝，在 unsupported_spans 数组中逐字摘录至多三处缺乏证据的回复片段，每处最多 160 字。不要改写或补充片段。
 寒暄、单纯索取未知信息的问句、建议和主观态度不列入 claims，不以空 source_ids 占位。approved=true 时每项 source_ids 必须非空。
 问句如果去掉问号后仍是关于用户的具体断言（原因、态度、能力、重复经历，例如“是背不下来还是老师讲得太飘”“又没去？”），必须把断言部分逐字列入 claims，并检查依据。“哪节？”“几点？”这类索取信息的问句不列入。
 “别说又……”等猜测或否定语气也不能无依据地暗示重复经历。课名本身不能支持对这次课堂内容、笔记工作量或补课难度的断言；“范围听着很大，漏一节怕是得补半天”即使带有猜测语气，无依据时也要以 evidence 拒绝。普通建议不是事实断言。不要把反问当豁免：“该不会只是为了蹭空调吧”是在猜来意；仅知道用户去了某处时可以问“在那边做什么”，不能替用户给出动机或凭时钟猜现场人多不多。用户说“图是我刚画的纯色色块”，可直接回“原来是你自己画的”，不需要旧回复作证；不要从原话推断画得认真、花了多久或比较未展示的图片。没有本轮图像或用户明确自述时，“这颜色看着挺沉”仍需要图像依据，不因主观措辞而豁免。说在宿舍也不能推断没出门、清闲或没课。
@@ -254,14 +254,8 @@ formal_memories 的 recall_mode=historical 仅支持在 stated_at 当时用户�
         rules += "\n审核结构版本：" + REPLY_CHECK_VERSION
         if repair_reason in CHECKER_FAULTS:
             rules += ("\n上次审核结构无效（" + repair_reason + "）。对同一份完整回复从头复审，"
-                      "输出完整 JSON；claims 逐字引用回复并列出真实支持的 source_ids，"
-                      "used_memory_ids 只列出 claims 实际引用的记忆。普通接话可同时用空数组；"
-                      "事实无依据时明确拒绝，不得删断言、编造来源或直接清空 used 以通过。")
-            if repair_reason == "memory_without_claim":
-                rules += ("\n先逐句区分事实和接话，再检查每条事实的真实来源。"
-                          "例：旧记忆写了用户自己画了图，草稿却说‘之前看过红色和蓝色’，"
-                          "不能用画图记忆证明图的颜色；没有可用来源就拒绝。"
-                          "草稿仅说‘想聊颜色还是构图？’没有断言，不需要引用画图记忆。")
+                      "输出完整 JSON；claims 逐字引用回复并列出真实支持的 source_ids。"
+                      "普通接话可用空数组；事实无依据时明确拒绝，不得删断言或编造来源。")
         try:
             response = await check_snapshot.invoke(lambda: checked_completion(self.client,
                 model=os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro"),
@@ -298,18 +292,18 @@ formal_memories 的 recall_mode=historical 仅支持在 stated_at 当时用户�
                 ids = grounding.get("source_ids")
                 if isinstance(ids, list) and ids and all(isinstance(ref, str) and ref in user_ids for ref in ids):
                     failed.append("missed_answer")
-            return {"approved": False, "violations": failed or ["semantic_check"]}
+            return rejected_verdict(failed, verdict, text)
         if not isinstance(verdict.get("checks"), dict) or any(type(verdict["checks"].get(key)) is not bool for key in CHECKS):
             raise CheckerFault("invalid_verdict")
         failed = [key for key in CHECKS if not verdict["checks"][key] or key in verdict["violations"]]
         failed.extend(key for key in GROUNDING_REJECTIONS if key in verdict["violations"])
         if failed or verdict["violations"]:
-            return {"approved": False, "violations": failed or ["semantic_check"]}
+            return rejected_verdict(failed, verdict, text)
         refs = {ref["fact_id"] for section in ("formal_memories", "official_lore", "character_daily") for ref in context[section]}
         source_ids = refs | {source["source_id"] for source in context["current_input"]} | previous_user_ids
-        used, claims = verdict.get("used_memory_ids"), verdict.get("claims")
-        if not isinstance(used, list) or any(not isinstance(ref, str) or ref not in refs for ref in used) or not isinstance(claims, list):
-            raise CheckerFault("invalid_memory_ids")
+        claims = verdict.get("claims")
+        if not isinstance(claims, list):
+            raise CheckerFault("invalid_verdict")
         supported = set()
         for claim in claims:
             if not isinstance(claim, dict) or not isinstance(claim.get("text"), str) or not claim["text"] or claim["text"] not in text:
@@ -318,8 +312,6 @@ formal_memories 的 recall_mode=historical 仅支持在 stated_at 当时用户�
             if not isinstance(ids, list) or not ids or any(not isinstance(ref, str) or ref not in source_ids for ref in ids):
                 raise CheckerFault("claim_without_source")
             supported.update(ids)
-        if not set(used) <= supported:
-            raise CheckerFault("memory_without_claim")
         if grounding_enabled:
             if not isinstance(grounding, dict):
                 raise CheckerFault("invalid_verdict")
@@ -342,4 +334,13 @@ formal_memories 的 recall_mode=historical 仅支持在 stated_at 当时用户�
                 if not set(ids) <= stated:
                     return {"approved": False, "violations": ["missed_answer"]}
         await check_snapshot()
-        return {"approved": True, "used_memory_ids": list(dict.fromkeys(used)), "policy_version": PUBLIC_POLICY_VERSION, "prompt_versions": dict(PROMPT_VERSIONS), "checker_version": REPLY_CHECK_VERSION, "digest": reply_digest(result)}
+        return {"approved": True, "used_memory_ids": sorted(supported & refs), "policy_version": PUBLIC_POLICY_VERSION, "prompt_versions": dict(PROMPT_VERSIONS), "checker_version": REPLY_CHECK_VERSION, "digest": reply_digest(result)}
+
+
+def rejected_verdict(failed, verdict, text):
+    value = {"approved": False, "violations": failed or ["semantic_check"]}
+    spans = verdict.get("unsupported_spans")
+    if "evidence" in failed and isinstance(spans, list):
+        value["unsupported_spans"] = list(dict.fromkeys(
+            span for span in spans[:3] if isinstance(span, str) and span.strip() and len(span) <= 160 and span in text))
+    return value

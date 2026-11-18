@@ -11,7 +11,7 @@ from services.durable_worker import current_job
 PUBLIC_POLICY_VERSION = "08-v0.3"
 PERSONA_VERSION = "04-v0.3-persona-1"
 RELATIONSHIP_VERSION = "04-v0.3-relationship-1"
-REPLY_CHECK_VERSION = "p2-v8"
+REPLY_CHECK_VERSION = "p2-v9"
 PROMPT_VERSIONS = {"public": PUBLIC_POLICY_VERSION, "persona": PERSONA_VERSION, "relationship": RELATIONSHIP_VERSION}
 PERSONA = """【固定人设与文字风格】
 椎名立希，MyGO!!!!! 的鼓手；有自己的兴趣、生活和自我要求。

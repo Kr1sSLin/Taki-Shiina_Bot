@@ -19,7 +19,7 @@ ADJUDICATION_RULES = """根据当前原话、完整扫描找到的旧记忆关�
 独立复核扫描关系：如果原话和旧记忆不同对象、不同事件且没有明确联系，扫描误报用 unrelated 且 new_id=null；不能因为喜欢茶就认为喜欢咖啡的旧记忆有冲突。原话确实涉及旧对象且含糊冲突时仍用 dispute，不能当作无关。
 新事实编号从0开始。没有对应新事实的 dispute/confirm 使用 new_id=null。不要用无关的新事实填充纠错。
 correct/change/evidence 必须配对对应的新事实编号；同一新事实不能分配给多个旧ID，身份不唯一时 defer，不任选旧ID。
-不得将扫描中的 dispute 升级为确定修改；可把不确定的其他关系降为 dispute。无法裁决则 defer。
+不得将扫描中的 dispute 升级为确定修改；可把不确定的其他关系降为 dispute。无法裁决则 defer，不修改旧事实。若暂缓的同时明确关联某条新事实，用 new_id 指定该事实，未关联则填 null。
 dispute 只隔离旧说法，不采纳新猜测；其 new_id 仅可消耗同一主题的猜测，不能消耗独立的新事实。
 例如旧记忆为喜欢咖啡，输入“咖啡也就那样；另外我喜欢茶”：咖啡 dispute/new_id=null，喜欢茶 retain。
 correct/change 的新事实必须是明确自述；evidence 必须保持主体、否定、事件及时间一致；confirm 只用于明确确认已有争议。
@@ -78,7 +78,7 @@ def adjudicated_facts(payload, candidates, matches, facts, text, windows):
         raise ExtractionFault("invalid_fields")
     old = {item["fact_id"]: item for item in candidates}
     relations = {item["fact_id"]: item for item in matches}
-    seen_old, seen_new, result = set(), set(), []
+    seen_old, seen_new, result, deferred = set(), set(), [], []
 
     def consume(index):
         if type(index) is not int or not 0 <= index < len(facts) or index in seen_new:
@@ -106,6 +106,11 @@ def adjudicated_facts(payload, candidates, matches, facts, text, windows):
             if index is not None:
                 raise ExtractionFault("relation_coverage")
             continue
+        if operation == "defer":
+            if index is not None:
+                consume(index)
+            deferred.append(identity)
+            continue
         if operation not in (relation["operation"], "dispute"):
             raise ExtractionFault("relation_coverage")
         new = consume(index) if index is not None else None
@@ -131,7 +136,8 @@ def adjudicated_facts(payload, candidates, matches, facts, text, windows):
             previous_validity = previous.get("temporal_validity") or {}
             if (item.get("temporal_type") != previous["temporal_type"]
                     or any(timestamp(validity.get(key)) != timestamp(previous_validity.get(key)) for key in ("from", "until"))):
-                raise ExtractionFault("time_relation")
+                deferred.append(identity)
+                continue
         result.append(item)
     for decision in payload["new"]:
         if not isinstance(decision, dict) or decision.get("action") not in ("retain", "defer"):
@@ -146,7 +152,7 @@ def adjudicated_facts(payload, candidates, matches, facts, text, windows):
         raise ExtractionFault("output_budget")
     if seen_old != set(relations) or seen_new != set(range(len(facts))):
         raise ExtractionFault("relation_coverage")
-    return bind_extractions(result, candidates, text, windows)
+    return bind_extractions(result, candidates, text, windows), deferred
 
 
 def relative_day_windows(text, now):
