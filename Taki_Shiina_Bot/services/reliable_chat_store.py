@@ -1069,7 +1069,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                 "failureCategory": failure.get("failureCategory", payload.get("failure_category", "generation")) if status == "failed" else None,
                 "failureCode": failure.get("errorCode", 40204) if status == "failed" else None,
                 "refundStatus": failure.get("refundStatus", "pending" if body.get("payments") else "none") if status == "failed" else "none",
-                "retryable": status == "processing", "recoveryAction": "resend_new_request" if status == "failed" else "poll_status" if status == "processing" else "none"}
+                "retryable": status in ("processing", "failed"), "recoveryAction": "resend_new_request" if status == "failed" else "poll_status" if status == "processing" else "none"}
 
     def record_interaction_failure(self, owner, request_id, category, refund_status, error_code=40204):
         with self._transaction() as conn:

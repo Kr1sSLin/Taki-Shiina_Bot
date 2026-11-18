@@ -66,6 +66,10 @@ class MemoryExtractionContractTests(unittest.TestCase):
         pages = candidate_pages(candidates)
         self.assertEqual([item for page in pages for item in page], candidates)
         self.assertTrue(all(len(page) <= 64 and json_bytes(page) <= CANDIDATE_BYTES for page in pages))
+        scan_pages = candidate_pages(candidates, page_bytes=48 * 1024, page_count=256)
+        self.assertEqual([item for page in scan_pages for item in page], candidates)
+        self.assertLessEqual(len(scan_pages), (len(pages) + 1) // 2)
+        self.assertTrue(all(len(page) <= 256 and json_bytes(page) <= 48 * 1024 for page in scan_pages))
         for candidates in ([{"text": "x" * CANDIDATE_BYTES}], [{"text": "x" * 9000}] * 65):
             with self.assertRaises(ModelBudgetExceeded):
                 candidate_pages(candidates)
@@ -224,7 +228,7 @@ class MemoryExtractionModelTests(unittest.IsolatedAsyncioTestCase):
                 return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
             create.side_effect = model
             runtime = ChatRuntime(store, generator, generator.extract, AsyncMock())
-            page_count = len(candidate_pages(store.extraction_candidates(job, full_scan=True)))
+            page_count = len(candidate_pages(store.extraction_candidates(job, full_scan=True), page_bytes=48 * 1024, page_count=256))
             await runtime._extract(job)
             self.assertEqual(len(set(scanned)), 65)
             self.assertEqual(len(calls), page_count + 2)

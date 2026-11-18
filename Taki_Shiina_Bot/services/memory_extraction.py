@@ -36,13 +36,13 @@ class ExtractionRepair:
         self.used = False
 
 
-def candidate_pages(candidates):
+def candidate_pages(candidates, *, page_bytes=CANDIDATE_BYTES, page_count=CANDIDATE_COUNT):
     pages, page, size = [], [], 2
     for candidate in candidates:
         cost = json_bytes(candidate) + 2
         if cost + 2 > CANDIDATE_BYTES:
             raise ExtractionFault("input_budget")
-        if len(page) == CANDIDATE_COUNT or size + cost > CANDIDATE_BYTES:
+        if len(page) == page_count or size + cost > page_bytes:
             pages.append(page)
             page, size = [], 2
         page.append(candidate)

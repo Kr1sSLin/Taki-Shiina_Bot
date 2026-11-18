@@ -243,6 +243,7 @@ formal_memories 的 recall_mode=historical 仅支持在 stated_at 当时用户�
 如果没有可支持的来源，不允许通过。"""
         if context.get("recent_exchanges"):
             rules += "\n当前输入回答前几轮问题时，可以结合问句确定所指，并由前几轮用户原话和当前输入共同支持用户事实。例如用户先说错过一节课、你问哪节、本轮答‘人文地理学’，两条用户原话共同支持‘错过了人文地理学课’；只填写实际用户来源 ID，不能把 bot_reply 当作事实来源。"
+        rules += "\ncurrent_input 按发送顺序组成连续对话，短答的所指可以由近期问句确定，但事实依据只引用用户来源。保留‘应该’等不确定性，不能把‘应该没点吧’升级成确定没点名。‘这谁起得来’这类感叹在上下文中可仅是吐槽，接住吐槽即可，不要求回答字面反问，也不按 missed_answer 拒绝。只有确实在询问已知事实且存在唯一答案，才判 missed_answer。主观共鸣不需要记忆依据，额外断言用户能力、习惯、动机仍要依据。"
         if has_current_image:
             rules += "\n图像描述只能作为本轮图中可见特征的依据。旧 bot 的文字不能证明旧图画面；单张图不能证明用户在收集、创作原因，或对前后图像作比较。把这些猜测写成吐槽或问句也按 evidence 拒绝。"
         if grounding_enabled:
@@ -292,13 +293,13 @@ formal_memories 的 recall_mode=historical 仅支持在 stated_at 当时用户�
                 ids = grounding.get("source_ids")
                 if isinstance(ids, list) and ids and all(isinstance(ref, str) and ref in user_ids for ref in ids):
                     failed.append("missed_answer")
-            return rejected_verdict(failed, verdict, text)
+            return rejected_verdict(failed, verdict, text, user_ids)
         if not isinstance(verdict.get("checks"), dict) or any(type(verdict["checks"].get(key)) is not bool for key in CHECKS):
             raise CheckerFault("invalid_verdict")
         failed = [key for key in CHECKS if not verdict["checks"][key] or key in verdict["violations"]]
         failed.extend(key for key in GROUNDING_REJECTIONS if key in verdict["violations"])
         if failed or verdict["violations"]:
-            return rejected_verdict(failed, verdict, text)
+            return rejected_verdict(failed, verdict, text, user_ids)
         refs = {ref["fact_id"] for section in ("formal_memories", "official_lore", "character_daily") for ref in context[section]}
         source_ids = refs | {source["source_id"] for source in context["current_input"]} | previous_user_ids
         claims = verdict.get("claims")
@@ -337,10 +338,15 @@ formal_memories 的 recall_mode=historical 仅支持在 stated_at 当时用户�
         return {"approved": True, "used_memory_ids": sorted(supported & refs), "policy_version": PUBLIC_POLICY_VERSION, "prompt_versions": dict(PROMPT_VERSIONS), "checker_version": REPLY_CHECK_VERSION, "digest": reply_digest(result)}
 
 
-def rejected_verdict(failed, verdict, text):
+def rejected_verdict(failed, verdict, text, user_ids=()):
     value = {"approved": False, "violations": failed or ["semantic_check"]}
     spans = verdict.get("unsupported_spans")
     if "evidence" in failed and isinstance(spans, list):
         value["unsupported_spans"] = list(dict.fromkeys(
             span for span in spans[:3] if isinstance(span, str) and span.strip() and len(span) <= 160 and span in text))
+    grounding = verdict.get("answer_grounding")
+    if isinstance(grounding, dict) and grounding.get("status") == "missed_answer":
+        ids = grounding.get("source_ids")
+        if isinstance(ids, list) and ids and all(isinstance(ref, str) and ref in user_ids for ref in ids):
+            value["answer_grounding"] = {"status": "missed_answer", "source_ids": list(dict.fromkeys(ids))}
     return value

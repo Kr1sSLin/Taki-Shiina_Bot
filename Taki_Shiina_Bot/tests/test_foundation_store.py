@@ -165,6 +165,18 @@ class FoundationTests(unittest.TestCase):
                     self.fail("connection setup must finish first")
         conn.close.assert_called_once_with()
 
+    def test_meta_read_lock_stays_retryable_and_recovers_after_unlock(self):
+        with closing(sqlite3.connect(self.path, isolation_level=None)) as blocker:
+            try:
+                with self.assertRaises(StorageBusy):
+                    with self.store._transaction(write=False) as reader:
+                        blocker.execute("BEGIN EXCLUSIVE")
+                        self.store._meta(reader)
+            finally:
+                blocker.rollback()
+        with self.store._transaction(write=False) as reader:
+            self.assertTrue(self.store._meta(reader)["permissions_ready"])
+
     def test_backup_new_environment_stays_closed_when_newer_disable_is_missing(self):
         self.add_fact()
         backup = str(pathlib.Path(self.temp.name) / "backup.db")

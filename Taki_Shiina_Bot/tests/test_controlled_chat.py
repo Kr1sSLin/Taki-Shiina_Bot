@@ -341,8 +341,10 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(requests), 1)
 
     async def test_queued_scan_pages_do_not_send_after_permission_revocation(self):
-        for index in range(270):
-            self.fact(f"page-{index:03}")
+        for index in range(128):
+            self.store.put_fact("owner", f"page-{index:03}", Domain.USER_FACT,
+                                {"text": "用户喜欢" + "合成填充" * 120, "enabled": True, "subject": "user",
+                                 "weight": 6, "stage": "formal", "truth_status": "accepted"}, expected_revision=0, targets=())
         self.store.accept([self.command("queued-permission", "我喜欢茶")], memory_first=True)
         job = self.store.claim(kinds={"extract"})
         started, revoked = asyncio.Event(), asyncio.Event()
@@ -412,6 +414,34 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
             await runtime.submit([self.command()], timeout=3)
         self.assertEqual(len(self.calls), 4)
         self.assertEqual(self.frames, [])
+        operation = (await runtime.request("owner", "first"))["operation"]
+        self.assertTrue(operation["retryable"])
+        self.assertEqual(operation["recoveryAction"], "resend_new_request")
+
+    async def test_merged_reply_rewrite_keeps_draft_and_verified_answer_sources(self):
+        commands = [self.command(f"merged-{i}", text) for i, text in enumerate(
+            ("应该没点吧 hh", "我也没问", "还是早八", "这谁起得来"))]
+        self.store.accept(commands, merge_pending=True)
+        job = self.store.claim(kinds={"chat"})
+        snapshot = self.store.begin_turn(job)
+        self.drafts = ["你每天都起不来。", "早八啊，难怪你这么吐槽。"]
+        rejected = self.verdict(approved=False, grounding="missed_answer", answer_ids=["source:merged-2"])
+        rejected["unsupported_spans"] = ["每天都起不来"]
+        self.verdicts = [rejected, self.verdict(claims=[{"text": "早八", "source_ids": ["source:merged-2"]}])]
+        checked = await self.generator(snapshot, self.store)
+        rewrite = self.calls[2]["messages"]
+        self.assertIn({"role": "assistant", "content": "你每天都起不来。"}, rewrite)
+        self.assertIn('"source_ids": ["source:merged-2"]', str(rewrite))
+        self.assertEqual(len(self.calls), 4)
+        result = self.store.commit_reply(job, snapshot, checked)
+        self.assertEqual(result["requestIds"], [c.request_id for c in commands])
+        self.assertEqual(len(self.store.history("owner")), 5)
+
+    def test_rewrite_grounding_filters_unknown_and_non_user_sources(self):
+        from services.reply_check import rejected_verdict
+
+        verdict = {"answer_grounding": {"status": "missed_answer", "source_ids": ["source:allowed", "invented"]}}
+        self.assertNotIn("answer_grounding", rejected_verdict(["missed_answer"], verdict, "草稿", {"source:allowed"}))
 
     async def test_presupposed_question_rejection_rewrites_without_rechecking(self):
         self.drafts = ["是背不下来，还是老师讲得太飘？", "人文地理学啊。"]

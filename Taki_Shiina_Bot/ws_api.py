@@ -444,7 +444,7 @@ async def send_error(
             "requestIds": request_ids or [],
             "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000),
             "retryable": error_code in ("CHAT_RETRY", "SERVICE_UNAVAILABLE", "AI_TIMEOUT", "INTERNAL_ERROR"),
-            "recoveryAction": "retry_same_request" if error_code in ("CHAT_RETRY", "SERVICE_UNAVAILABLE") else "poll_status" if error_code in ("AI_TIMEOUT", "INTERNAL_ERROR") else "edit_input",
+            "recoveryAction": "resend_new_request" if error_code == "CHAT_RETRY" else "retry_same_request" if error_code == "SERVICE_UNAVAILABLE" else "poll_status" if error_code in ("AI_TIMEOUT", "INTERNAL_ERROR") else "edit_input",
             **(operation or {}),
         },
     }

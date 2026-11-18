@@ -130,6 +130,10 @@ class FoundationStore:
         try:
             row = conn.execute("SELECT body FROM meta WHERE id='format'").fetchone()
         except sqlite3.DatabaseError as exc:
+            # Let the transaction boundary classify transient contention so
+            # callers can use their existing bounded StorageBusy retries.
+            if isinstance(exc, sqlite3.OperationalError) and ("locked" in str(exc).lower() or "busy" in str(exc).lower()):
+                raise
             raise DataCorruptionError("invalid foundation database") from exc
         if row is None:
             raise DataCorruptionError("database encryption marker missing")
