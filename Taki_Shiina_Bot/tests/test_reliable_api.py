@@ -28,6 +28,8 @@ from services.chat_runtime import ChatRuntime
 from services.contracts import ChatCommand, Domain
 from services.domain_cipher import DomainCipher
 from services.reliable_chat_store import ReliableChatStore
+from services import vision_generation
+from services.input_budget import ModelBudgetExceeded
 from starlette.requests import Request
 
 
@@ -601,15 +603,26 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
         exif[270] = "synthetic EXIF GPS 12.345678,98.765432"
         Image.new("RGB", (2, 2), "white").save(picture, format="JPEG", exif=exif)
         original = picture.getvalue()
-        model = MagicMock()
-        model.generate_content.return_value.text = "synthetic picture"
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "synthetic-key"}), patch.object(ws_api.genai, "configure") as configure, patch.object(ws_api.genai, "GenerativeModel", return_value=model):
+        response = MagicMock(text="synthetic picture", candidates=[])
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "synthetic-key"}), \
+             patch.object(vision_generation.genai.models.AsyncModels, "generate_content", return_value=response) as generate:
             description = await ws_api.describe_images([{"mimeType": "image/jpeg", "raw": original}], "caption")
         self.assertEqual(description, "synthetic picture")
-        configure.assert_called_once_with(api_key="synthetic-key", transport="rest")
-        parts = model.generate_content.call_args.args[0]
-        self.assertIn("caption", parts[0])
-        self.assertEqual(parts[1], {"mime_type": "image/jpeg", "data": original})
+        parts = generate.await_args.kwargs["contents"]
+        self.assertIn("caption", parts[0].text)
+        self.assertEqual(parts[1].inline_data.mime_type, "image/jpeg")
+        self.assertEqual(parts[1].inline_data.data, original)
+
+    async def test_vision_rejects_truncated_description_and_respects_model_capabilities(self):
+        candidate = vision_generation.types.Candidate(finish_reason="MAX_TOKENS")
+        response = MagicMock(text="incomplete", candidates=[candidate])
+        for model, budget in (("models/gemini-2.5-flash", 0), ("gemini-2.5-pro", None)):
+            with self.subTest(model=model), patch.dict(os.environ, {"GEMINI_API_KEY": "synthetic-key", "GEMINI_MODEL": model}), \
+                 patch.object(vision_generation.genai.models.AsyncModels, "generate_content", return_value=response) as generate:
+                with self.assertRaisesRegex(ModelBudgetExceeded, "识图输出未完整结束"):
+                    await ws_api.describe_images([{"mimeType": "image/png", "raw": b"image"}], "caption")
+                thinking = generate.await_args.kwargs["config"].thinking_config
+                self.assertEqual(thinking.thinking_budget if thinking is not None else None, budget)
 
     async def test_http_fact_cursor_pages_past_500_equal_timestamps_and_final_disable(self):
         self.store.clock = lambda: 1000.0

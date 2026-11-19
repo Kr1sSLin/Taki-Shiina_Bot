@@ -22,7 +22,6 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
-import google.generativeai as genai
 from openai import AsyncOpenAI
 
 from auth_utils import AuthContext, DeviceEntry, parse_device_tokens, resolve_auth_context
@@ -163,9 +162,6 @@ prompt_service = PromptService(
     user_memo=USER_MEMO,
     logger=logger,
 )
-
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
 
 app = FastAPI(title="TakiShiina Bot WebSocket API")
 install_http_errors(app)

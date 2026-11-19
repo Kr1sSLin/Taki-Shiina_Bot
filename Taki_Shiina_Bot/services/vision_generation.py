@@ -9,7 +9,8 @@ import asyncio
 import base64
 import os
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 
 from services.vision_limits import MAX_INLINE_IMAGE_BYTES
 from services.public_policy import public_text, require_public_text
@@ -21,7 +22,7 @@ VISION_DESCRIPTION_PROMPT = (
     "要求：\n"
     "1. 输出纯事实描述：画面主体、环境、动作、人物表情、画面中的文字（如有）等。\n"
     "2. 严禁代入任何人设或角色，严禁使用对话语气，严禁评价图片好坏。\n"
-    "3. 如果画面中有可辨认的文字，请逐字引用。\n"
+    "3. 可辨认的文字请准确引用；文字较多时，只摘录与留言最相关的短句，其余概括。\n"
     "4. 如果图片内容不清晰或无法辨认，直接回答：图片内容无法辨认。\n"
     "5. 200 字以内，直接输出描述正文，不要加标题或前缀。"
 )
@@ -32,8 +33,7 @@ async def describe_images(images: list[dict], caption: str) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "")
     if not api_key:
         raise RuntimeError("vision model is not configured")
-    genai.configure(api_key=api_key, transport="rest")
-    model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     prompt = public_text("image_description") + "\n" + VISION_DESCRIPTION_PROMPT + (f"\n\n用户留言：{caption}" if caption else "")
     require_public_text(prompt)
     if len(prompt.encode("utf-8")) > MODEL_INPUT_BYTES:
@@ -41,10 +41,18 @@ async def describe_images(images: list[dict], caption: str) -> str:
     inline_size = len(prompt.encode("utf-8")) + sum(len(base64.b64encode(image["raw"])) for image in images) + 1_000_000
     if sum(len(image["raw"]) for image in images) > MAX_INLINE_IMAGE_BYTES or inline_size >= 20_000_000:
         raise ValueError("images exceed Gemini inline request budget")
-    parts = [prompt, *({"mime_type": image["mimeType"], "data": image["raw"]} for image in images)]
-    response = await asyncio.wait_for(asyncio.to_thread(model.generate_content, parts,
-        generation_config={"max_output_tokens": 1024}, request_options={"timeout": 20, "retry": None}), timeout=20)
-    if any(getattr(candidate, "finish_reason", None) == 2 for candidate in getattr(response, "candidates", [])):
+    parts = [types.Part.from_text(text=prompt)]
+    parts.extend(types.Part.from_bytes(data=image["raw"], mime_type=image["mimeType"]) for image in images)
+    config = types.GenerateContentConfig(max_output_tokens=1024)
+    if model.removeprefix("models/") in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        # These models count thinking against the same limit as the visible description.
+        config.thinking_config = types.ThinkingConfig(thinking_budget=0)
+    options = types.HttpOptions(timeout=20_000, retry_options=types.HttpRetryOptions(attempts=1))
+    async with genai.Client(api_key=api_key, http_options=options).aio as client:
+        response = await asyncio.wait_for(
+            client.models.generate_content(model=model, contents=parts, config=config), timeout=20
+        )
+    if any(candidate.finish_reason == types.FinishReason.MAX_TOKENS for candidate in response.candidates or []):
         raise ModelBudgetExceeded("识图输出未完整结束")
     raw = response.text or ""
     validate_output(raw, VISION_OUTPUT_BYTES)
