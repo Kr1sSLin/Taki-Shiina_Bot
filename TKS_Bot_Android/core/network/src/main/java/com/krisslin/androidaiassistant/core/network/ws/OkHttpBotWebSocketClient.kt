@@ -39,9 +39,13 @@ class OkHttpBotWebSocketClient @Inject constructor(
     @Volatile private var manuallyClosed = false
     private var latestToken: String? = null
     private val reconnecting = AtomicBoolean(false)
+    private val ready = AtomicBoolean(false)
 
     @Synchronized
     override fun connect(token: String) {
+        // 同一个 token 已经连接/正在连接时不再重复发起（刷新风暴期间 service
+        // 与 ViewModel 可能同时触发重连）。手动重连走 connectForced。
+        if (token == latestToken && wsRef.get() != null) return
         reconnectJob?.cancel()
         latestToken = token
         manuallyClosed = false
@@ -51,8 +55,21 @@ class OkHttpBotWebSocketClient @Inject constructor(
     }
 
     @Synchronized
+    override fun connectForced(token: String) {
+        reconnectJob?.cancel()
+        latestToken = token
+        manuallyClosed = false
+        reconnectAttempts = 0
+        reconnecting.set(false)
+        openWebSocket(token)
+    }
+
+    override fun isReady(): Boolean = ready.get()
+
+    @Synchronized
     private fun openWebSocket(token: String) {
         val currentGeneration = ++generation
+        ready.set(false)
         pendingPings.clear()
         heartbeatJob?.cancel()
         wsRef.getAndSet(null)?.close(1000, "reconnect")
@@ -67,6 +84,7 @@ class OkHttpBotWebSocketClient @Inject constructor(
     @Synchronized
     override fun disconnect() {
         generation += 1
+        ready.set(false)
         pendingPings.clear()
         manuallyClosed = true
         reconnecting.set(false)
@@ -124,6 +142,7 @@ class OkHttpBotWebSocketClient @Inject constructor(
 
     private fun failConnection(webSocket: WebSocket) {
         generation += 1
+        ready.set(false)
         wsRef.compareAndSet(webSocket, null)
         pendingPings.clear()
         webSocket.cancel()
@@ -145,6 +164,10 @@ class OkHttpBotWebSocketClient @Inject constructor(
         }
     }
 
+    private fun markReady() {
+        if (ready.compareAndSet(false, true)) _events.tryEmit(WebSocketEvent.Ready)
+    }
+
     private fun listener(currentGeneration: Long) = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) = synchronized(this@OkHttpBotWebSocketClient) {
             if (generation != currentGeneration) return
@@ -152,6 +175,12 @@ class OkHttpBotWebSocketClient @Inject constructor(
             reconnectAttempts = 0
             reconnectJob?.cancel()
             reconnecting.set(false)
+            ready.set(false)
+            // 主动 ping 让服务端尽快回 pong：收到首帧后才把连接标为可发送，
+            // 避免在「握手成功但 token 已失效、随后被 auth.expired 关闭」的窗口丢消息。
+            val probe = maxOf(System.currentTimeMillis(), (pendingPings.lastOrNull() ?: 0) + 1)
+            pendingPings.addLast(probe)
+            webSocket.send("""{"type":"ping","payload":{"timestamp":$probe}}""")
             _events.tryEmit(WebSocketEvent.Connected)
             startHeartbeat(webSocket, currentGeneration)
         }
@@ -159,6 +188,11 @@ class OkHttpBotWebSocketClient @Inject constructor(
         override fun onMessage(webSocket: WebSocket, text: String): Unit = synchronized(this@OkHttpBotWebSocketClient) {
             if (generation != currentGeneration || wsRef.get() !== webSocket) return
             observePong(text)
+            if (text.contains("\"auth.expired\"")) {
+                ready.set(false)
+            } else {
+                markReady()
+            }
             _events.tryEmit(WebSocketEvent.Message(text))
         }
 
@@ -171,6 +205,7 @@ class OkHttpBotWebSocketClient @Inject constructor(
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = synchronized(this@OkHttpBotWebSocketClient) {
             if (generation != currentGeneration) return
             generation += 1
+            ready.set(false)
             wsRef.compareAndSet(webSocket, null)
             pendingPings.clear()
             heartbeatJob?.cancel()
@@ -182,6 +217,7 @@ class OkHttpBotWebSocketClient @Inject constructor(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = synchronized(this@OkHttpBotWebSocketClient) {
             if (generation != currentGeneration) return
             generation += 1
+            ready.set(false)
             wsRef.compareAndSet(webSocket, null)
             pendingPings.clear()
             heartbeatJob?.cancel()

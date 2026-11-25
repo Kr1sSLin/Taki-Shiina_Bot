@@ -22,6 +22,7 @@ class AuthRepository @Inject constructor(
     private val tokenManager: TokenManager
 ) {
     private val refreshMutex = Mutex()
+    @Volatile private var lastRefreshAtMs = 0L
 
     /** 暴露 token 状态供外部观察 */
     val tokenState: StateFlow<TokenState> = tokenManager.tokenState
@@ -46,20 +47,26 @@ class AuthRepository @Inject constructor(
     }
 
     /**
-     * 刷新 token
-     * 使用 Mutex 保护，避免并发刷新
-     * @return 新的 accessToken，失败时返回 null
+     * 刷新 token（并发合并）：等待锁期间别的调用者已经刷新过，就直接复用新 token，
+     * 不再重复请求。避免 token 过期时多个观察者各自刷新造成的刷新/重连风暴。
      */
-    suspend fun refreshToken(): String? = refreshMutex.withLock {
-        val currentRefreshToken = tokenManager.getRefreshToken() ?: return@withLock null
-        return@withLock try {
-            val response = authApi.refreshToken(RefreshTokenRequest(currentRefreshToken))
-            tokenManager.saveTokens(response.accessToken, response.refreshToken)
-            response.accessToken
-        } catch (e: Exception) {
-            // 刷新失败，清除 token 让用户重新登录
-            tokenManager.clearTokens()
-            null
+    suspend fun refreshToken(): String? {
+        val snapshot = tokenManager.getAccessToken()
+        return refreshMutex.withLock {
+            val current = tokenManager.getAccessToken()
+            if (current != null && current != snapshot) return@withLock current
+            if (current != null && System.currentTimeMillis() - lastRefreshAtMs < 2_000L) return@withLock current
+            val currentRefreshToken = tokenManager.getRefreshToken() ?: return@withLock null
+            try {
+                val response = authApi.refreshToken(RefreshTokenRequest(currentRefreshToken))
+                tokenManager.saveTokens(response.accessToken, response.refreshToken)
+                lastRefreshAtMs = System.currentTimeMillis()
+                response.accessToken
+            } catch (e: Exception) {
+                // 刷新失败，清除 token 让用户重新登录
+                tokenManager.clearTokens()
+                null
+            }
         }
     }
 

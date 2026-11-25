@@ -69,21 +69,31 @@ class OkHttpBotWebSocketClientTest {
         } finally { client.disconnect() }
     }
 
-    @Test fun legacyPongIsAcceptedAndMissingPongSchedulesReconnect() {
+    @Test fun readinessRequiresAServerFrameAndDropsOnAuthExpired() {
+        // 握手成功（onOpen）并不代表已认证：必须收到服务端首帧才算可发送；
+        // auth.expired 会把就绪状态打回 false，避免在将被关闭的连接上丢消息。
         val client = OkHttpBotWebSocketClient(OkHttpClient())
         val socket = Socket()
         try {
-            field(client, "latestToken").set(client, "synthetic-token")
             socketRef(client).set(socket)
-            repeat(3) { assertTrue(client.heartbeatTick(socket)) }
-            listener(client, 0).onMessage(socket, """{"type":"pong","timestamp":123}""")
-            repeat(3) { assertTrue(client.heartbeatTick(socket)) }
-            assertFalse(client.heartbeatTick(socket))
-            assertTrue((field(client, "reconnectJob").get(client) as Job).isActive)
-            assertFalse(client.heartbeatTick(socket))
-            assertTrue(socket.cancelled)
-            val wsClient = field(client, "wsClient").get(client) as OkHttpClient
-            assertEquals(25_000, wsClient.pingIntervalMillis)
+            val current = listener(client, 0)
+            assertFalse(client.isReady())
+            current.onMessage(socket, """{"type":"pong","timestamp":1}""")
+            assertTrue(client.isReady())
+            current.onMessage(socket, """{"type":"auth.expired","payload":{"reason":"invalid_token"}}""")
+            assertFalse(client.isReady())
+        } finally { client.disconnect() }
+    }
+
+    @Test fun connectIsDeduplicatedForTheSameLiveToken() {
+        val client = OkHttpBotWebSocketClient(OkHttpClient())
+        val socket = Socket()
+        try {
+            field(client, "latestToken").set(client, "shared-token")
+            socketRef(client).set(socket)
+            client.connect("shared-token") // 已连接且 token 相同：不应重建连接
+            assertSame(socket, socketRef(client).get())
+            assertFalse(socket.cancelled)
         } finally { client.disconnect() }
     }
 }

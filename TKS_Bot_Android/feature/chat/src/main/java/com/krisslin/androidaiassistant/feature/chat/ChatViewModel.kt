@@ -117,6 +117,12 @@ class ChatViewModel @Inject constructor(
     private var preparingMessage = false
     private var terminalError: Pair<Set<String>, String>? = null
 
+    // 连接未就绪（token 刷新/重连窗口）时暂存的待发帧：requestId -> 原始 JSON。
+    // 就绪后必须用同一 requestId 补发，服务端 accept 幂等去重。
+    private val queuedOutbound = ConcurrentHashMap<String, String>()
+    // 服务端 404（确认从未收到）后自动同 id 重发，只自动做一次，避免死循环。
+    private val autoRetriedRequests = ConcurrentHashMap.newKeySet<String>()
+
     // “服务端仍在处理”的后台对账任务：requestId -> Job（同一批次共享一个 Job）
     private val reconcileJobs = ConcurrentHashMap<String, Job>()
 
@@ -269,6 +275,11 @@ class ChatViewModel @Inject constructor(
                             memoryPermissionSync.flush()
                             timelineSynchronizer.syncMemoryFacts()
                         }
+                        flushQueuedOutbound()
+                    }
+                    is WebSocketEvent.Ready -> {
+                        // 服务端已认证当前连接：补发 token 刷新/重连窗口里暂存的消息。
+                        flushQueuedOutbound()
                     }
                     is WebSocketEvent.Disconnected -> {
                         _uiState.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
@@ -760,6 +771,13 @@ class ChatViewModel @Inject constructor(
                 if (ChatErrorPolicy.classifyHttpFailure(error.code(), ChatErrorPolicy.envelopeCode(envelope)) == HttpFailureDisposition.NOT_FOUND &&
                     message.status !in setOf(MessageStatus.AWAITING_REPLY, MessageStatus.SYNCING_REPLY, MessageStatus.REFUND_PENDING)
                 ) {
+                    // 服务端确认「从未收到」：优先用同一 requestId 自动补发一次，
+                    // 而不是直接标失败让用户手点重试。
+                    if (message.status in setOf(MessageStatus.CONFIRMING, MessageStatus.CONFIRM_ON_RECONNECT) &&
+                        autoRetriedRequests.add(requestId) && resendStoredText(requestId)
+                    ) {
+                        return
+                    }
                     if (chatRepository.setUserRequestStatus(messageId, MessageStatus.NOT_ACCEPTED)) {
                         clearReplyPlaceholder(requestId)
                         resetBotActivity()
@@ -1117,11 +1135,16 @@ class ChatViewModel @Inject constructor(
                         timestamp = System.currentTimeMillis()
                     )
                 )
-                if (botWebSocketClient.send(gson.toJson(wsMessage))) {
+                val rawFrame = gson.toJson(wsMessage)
+                if (botWebSocketClient.isReady() && botWebSocketClient.send(rawFrame)) {
                     resetStreamingTimeout(requestId)
                 } else {
+                    // 连接尚未通过服务端认证（token 刷新/重连窗口）：先暂存，
+                    // Ready 后用同一 requestId 补发。直接写进即将被关闭的连接会丢帧，
+                    // 服务端届时查不到该 requestId，客户端只能显示「尚未确认送达」。
+                    queuedOutbound[requestId] = rawFrame
                     chatRepository.setUserRequestStatus(requestId, MessageStatus.CONFIRM_ON_RECONNECT)
-                    handleProcessingBotError(listOf(requestId))
+                    resetStreamingTimeout(requestId)
                 }
             } finally {
                 preparingMessage = false
@@ -1131,6 +1154,49 @@ class ChatViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * 连接通过服务端认证后，用原始帧补发暂存消息（同一 requestId，服务端幂等去重）。
+     */
+    private suspend fun flushQueuedOutbound() {
+        if (queuedOutbound.isEmpty()) return
+        for ((requestId, rawFrame) in queuedOutbound.entries.toList()) {
+            if (!botWebSocketClient.isReady() || !botWebSocketClient.send(rawFrame)) return
+            queuedOutbound.remove(requestId)
+            pendingRequestIds.add(requestId)
+            chatRepository.setUserRequestStatus(requestId, MessageStatus.CONFIRMING)
+            resetStreamingTimeout(requestId)
+        }
+    }
+
+    /**
+     * 服务端 404（确认从未收到）时，用本地原文 + 同一 requestId 自动补发一次。
+     * 只支持纯文字；图片消息保留手动重试（需重新读取本地原图）。
+     */
+    private suspend fun resendStoredText(requestId: String): Boolean {
+        val entity = chatRepository.getMessage(requestId) ?: return false
+        if (entity.role != MessageRole.USER || entity.contentType != ContentType.TEXT) return false
+        val request = ChatMessageRequest(
+            requestId = requestId,
+            payload = ChatMessagePayload(
+                messageType = "text",
+                content = entity.content,
+                images = null,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+        val rawFrame = gson.toJson(request)
+        pendingRequestIds.add(requestId)
+        if (!botWebSocketClient.isReady() || !botWebSocketClient.send(rawFrame)) {
+            queuedOutbound[requestId] = rawFrame
+            chatRepository.setUserRequestStatus(requestId, MessageStatus.CONFIRM_ON_RECONNECT)
+            resetStreamingTimeout(requestId)
+            return true
+        }
+        chatRepository.setUserRequestStatus(requestId, MessageStatus.CONFIRMING)
+        resetStreamingTimeout(requestId)
+        return true
     }
 
 
@@ -1220,7 +1286,7 @@ class ChatViewModel @Inject constructor(
             val token = authRepository.getAccessToken() ?: ""
             manualReconnectPendingFullSync = true
             _uiState.update { it.copy(connectionStatus = ConnectionStatus.CONNECTING) }
-            botWebSocketClient.connect(token)
+            botWebSocketClient.connectForced(token)
         }
     }
 
