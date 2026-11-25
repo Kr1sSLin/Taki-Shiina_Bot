@@ -19,7 +19,6 @@ import com.krisslin.androidaiassistant.core.database.repository.UserFactReposito
 import com.krisslin.androidaiassistant.core.database.repository.ModelProvider
 import com.krisslin.androidaiassistant.core.database.repository.UserProgressRepository
 import com.krisslin.androidaiassistant.core.network.api.ChatApi
-import com.krisslin.androidaiassistant.core.network.BuildConfig
 import com.krisslin.androidaiassistant.core.network.api.GamificationApi
 import com.krisslin.androidaiassistant.core.network.api.InteractionSendRequest
 import com.krisslin.androidaiassistant.core.network.api.InteractionSendData
@@ -332,7 +331,8 @@ class ChatViewModel @Inject constructor(
     }
 
     private fun sendGift(request: PendingRequest, input: String? = null) {
-        val prefix = requestPrefix() ?: return
+        val scope = authRepository.chatHistoryScope() ?: return
+        val prefix = "$scope:pending_request:"
         val id = request.requestId
         if (!pendingRequestIds.add(id)) return
         val itemId = requireNotNull(request.itemId)
@@ -342,6 +342,7 @@ class ChatViewModel @Inject constructor(
             val saved = chatRepository.historyTransaction {
                 val existing = chatRepository.getMessage(request.messageId)
                 if (existing == null) {
+                    if (chatRepository.isLocallyDeleted(scope, request.messageId)) return@historyTransaction false
                     val caption = if (note.isBlank()) "礼物" else "礼物 · $note"
                     chatRepository.saveUserMessage(request.messageId, sessionId, caption, ContentType.INTERACTION)
                 } else if (existing.status != MessageStatus.NOT_ACCEPTED) return@historyTransaction false
@@ -417,8 +418,10 @@ class ChatViewModel @Inject constructor(
             val note = request.note.orEmpty()
             val content = if (note.isBlank()) label else "$label · $note"
             val timestamp = chatRepository.getMessage(request.messageId)?.timestamp ?: System.currentTimeMillis()
-            chatRepository.saveExternalMessage(request.messageId, sessionId, MessageRole.USER, content, timestamp,
-                ContentType.INTERACTION, authoritative = true)
+            chatRepository.ifVisible(authRepository.chatHistoryScope(), request.messageId) {
+                chatRepository.saveExternalMessage(request.messageId, sessionId, MessageRole.USER, content, timestamp,
+                    ContentType.INTERACTION, authoritative = true)
+            }
         }
         val reply = data.reply
         val messageId = data.messageId
@@ -533,15 +536,7 @@ class ChatViewModel @Inject constructor(
         streamingContentCache.remove(requestId)
 
         if (payload.content.isNotBlank()) {
-            BotReplySegments.create(payload.messageId, payload.content, payload.timestamp).forEach { segment ->
-                chatRepository.saveBotMessage(
-                    messageId = segment.messageId,
-                    sessionId = sessionId,
-                    content = segment.content,
-                    isStreaming = false,
-                    timestamp = segment.timestamp
-                )
-            }
+            saveBotReply(payload.messageId, payload.content, timestamp = payload.timestamp)
             finishRequests(listOf(requestId))
         }
 
@@ -635,14 +630,14 @@ class ChatViewModel @Inject constructor(
 
                         // 确保占位消息存在后再追加
                         if (!streamingContentCache.containsKey(requestId)) {
-                            chatRepository.saveBotMessage(
-                                messageId = pendingMessageId,
-                                sessionId = sessionId,
-                                content = delta,
-                                isStreaming = true,
-                                contentType = payload.contentType ?: ContentType.TEXT,
-                                modelProvider = payload.modelProvider ?: ModelProvider.DEEPSEEK
-                            )
+                            val visible = chatRepository.ifVisible(authRepository.chatHistoryScope(), pendingMessageId) {
+                                chatRepository.saveBotMessage(
+                                    messageId = pendingMessageId, sessionId = sessionId, content = delta, isStreaming = true,
+                                    contentType = payload.contentType ?: ContentType.TEXT,
+                                    modelProvider = payload.modelProvider ?: ModelProvider.DEEPSEEK
+                                )
+                            }
+                            if (!visible) return@runCatching
                             streamingContentCache[requestId] = StringBuilder(delta)
                         } else {
                             streamingContentCache[requestId]!!.append(delta)
@@ -702,9 +697,7 @@ class ChatViewModel @Inject constructor(
         val attachmentIds: List<String>? = null
     )
 
-    private fun requestPrefix(): String? = authRepository.getUserId()?.let {
-        "${BuildConfig.API_BASE_URL.trimEnd('/')}|$it:pending_request:"
-    }
+    private fun requestPrefix() = authRepository.chatHistoryScope()?.let { "$it:pending_request:" }
 
     private suspend fun pendingRequest(requestId: String, prefix: String? = requestPrefix()): PendingRequest? =
         prefix?.let { chatRepository.historyState(it + requestId) }
@@ -832,8 +825,12 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    private suspend fun hasStoredReply(messageId: String): Boolean =
-        chatRepository.getMessage("${messageId}_0") != null || chatRepository.getMessage(messageId) != null
+    private suspend fun hasStoredReply(messageId: String): Boolean {
+        val scope = authRepository.chatHistoryScope()
+        return listOf("${messageId}_0", messageId).any {
+            chatRepository.getMessage(it) != null || (scope != null && chatRepository.isLocallyDeleted(scope, it))
+        }
+    }
 
     private suspend fun clearReplyPlaceholder(requestId: String) {
         streamingTimeoutJobs.remove(requestId)?.cancel()
@@ -935,21 +932,25 @@ class ChatViewModel @Inject constructor(
             payload.imageCount > 0 -> "[图片×${payload.imageCount}]"
             else -> return
         }
-        chatRepository.saveExternalMessage(
-            messageId = messageId,
-            sessionId = sessionId,
-            role = MessageRole.USER,
-            content = content,
-            timestamp = payload.timestamp,
-            contentType = HistoryImageRestorePolicy.contentType(content, payload.imageCount),
-            modelProvider = if (payload.imageCount > 0) ModelProvider.GEMINI else ModelProvider.DEEPSEEK
-        )
-        pendingRequest(requestId)?.let {
-            chatRepository.setUserRequestStatus(it.messageId, MessageStatus.AWAITING_REPLY)
+        val scope = authRepository.chatHistoryScope()
+        val visible = chatRepository.ifVisible(scope, messageId) {
+            chatRepository.saveExternalMessage(
+                messageId = messageId,
+                sessionId = sessionId,
+                role = MessageRole.USER,
+                content = content,
+                timestamp = payload.timestamp,
+                contentType = HistoryImageRestorePolicy.contentType(content, payload.imageCount),
+                modelProvider = if (payload.imageCount > 0) ModelProvider.GEMINI else ModelProvider.DEEPSEEK
+            )
+            pendingRequest(requestId)?.let {
+                chatRepository.setUserRequestStatus(it.messageId, MessageStatus.AWAITING_REPLY)
+            }
+            if (payload.imageCount > 0) imageAttachmentManager.enqueueHistoryImages(requestId, messageId, payload.imageCount)
         }
-        if (payload.imageCount > 0) {
+        if (visible && payload.imageCount > 0) {
             viewModelScope.launch {
-                imageAttachmentManager.restoreHistoryImages(requestId, messageId, payload.imageCount)
+                imageAttachmentManager.retryPendingHistoryImages({ it == messageId }, { scope == authRepository.chatHistoryScope() })
             }
         }
     }
@@ -1137,17 +1138,19 @@ class ChatViewModel @Inject constructor(
      * 删除单条消息（仅本地生效，不影响服务器对话记录）
      */
     fun deleteMessage(messageId: String) {
+        val scope = authRepository.chatHistoryScope()
         viewModelScope.launch {
             val requestId = messageId.removePrefix("interaction_user_")
-            // 清理流式/发送中的关联状态，防止消息被流式处理重新写回
-            pendingRequestIds.remove(messageId)
-            streamingTimeoutJobs.remove(messageId)?.cancel()
-            streamingContentCache.remove(messageId)
-            receivedFirstChunk.remove(messageId)
-            reconcileJobs.remove(requestId)?.cancel()
-            requestPrefix()?.let { chatRepository.deleteHistoryState(it + requestId) }
-            chatRepository.deleteMessage(messageId)
-            chatRepository.deleteMessage("pending_$messageId")
+            chatRepository.deleteLocally(scope, messageId, requestId)
+            streamingTimeoutJobs.remove(requestId)?.cancel()
+            streamingContentCache.remove(requestId)
+            receivedFirstChunk.remove(requestId)
+            if (pendingRequestIds.remove(requestId) && pendingRequestIds.isEmpty()) resetBotActivity()
+            reconcileJobs.remove(requestId)?.let { job ->
+                val remaining = reconcileJobs.filterValues { it == job }.keys.toList()
+                job.cancel()
+                if (remaining.isNotEmpty()) handleProcessingBotError(remaining)
+            }
         }
     }
 
@@ -1248,16 +1251,14 @@ class ChatViewModel @Inject constructor(
         modelProvider: String = ModelProvider.DEEPSEEK,
         timestamp: Long = System.currentTimeMillis()
     ) {
+        val scope = authRepository.chatHistoryScope()
         BotReplySegments.create(messageId, content, timestamp).forEach { segment ->
-            chatRepository.saveBotMessage(
-                messageId = segment.messageId,
-                sessionId = sessionId,
-                content = segment.content,
-                isStreaming = false,
-                contentType = contentType,
-                modelProvider = modelProvider,
-                timestamp = segment.timestamp
-            )
+            chatRepository.ifVisible(scope, segment.messageId) {
+                chatRepository.saveBotMessage(
+                    messageId = segment.messageId, sessionId = sessionId, content = segment.content,
+                    contentType = contentType, modelProvider = modelProvider, timestamp = segment.timestamp
+                )
+            }
         }
     }
 

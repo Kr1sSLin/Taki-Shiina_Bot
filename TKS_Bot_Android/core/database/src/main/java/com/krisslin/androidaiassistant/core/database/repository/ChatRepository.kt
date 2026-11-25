@@ -85,6 +85,14 @@ class ChatRepository @Inject constructor(
     suspend fun deleteHistoryState(key: String) = chatMessageDao.deleteHistoryState(key)
 
     suspend fun <T> historyTransaction(block: suspend () -> T): T = database.withTransaction { block() }
+
+    suspend fun isLocallyDeleted(scope: String, messageId: String) = historyState("$scope:deleted:$messageId") != null
+
+    suspend fun ifVisible(scope: String?, messageId: String, block: suspend () -> Unit): Boolean = historyTransaction {
+        if (scope != null && isLocallyDeleted(scope, messageId)) return@historyTransaction false
+        block()
+        true
+    }
     /**
      * 观察指定会话的消息（按时间升序）
      */
@@ -303,6 +311,23 @@ class ChatRepository @Inject constructor(
         chatAttachmentDao.deleteByMessageId(messageId)
         chatMessageDao.deleteById(messageId)
     }
+
+    suspend fun deleteLocally(scope: String?, messageId: String, requestId: String) = historyTransaction {
+        if (scope != null) {
+            putHistoryState("$scope:deleted:$messageId", "1")
+            deleteHistoryState("$scope:pending_request:$requestId")
+        }
+        // 私有副本可能还在编辑框中使用；只禁止旧版按时间匹配的图片修复重新挂载它。
+        for (file in getAttachmentsByMessageId(messageId).filterNot { it.attachmentId.startsWith("remote_") }) {
+            putHistoryState("discarded-file:${file.attachmentId}", file.localUri)
+        }
+        deleteMessage(messageId)
+        deleteMessage("pending_$requestId")
+    }
+
+    suspend fun urisExcludedFromRepair() = chatAttachmentDao.urisExcludedFromRepair()
+
+    suspend fun finishHistoryImage(item: ChatAttachmentEntity) = chatAttachmentDao.updateExisting(item) != 0
 
     /**
      * 清理历史遗留的空 bot 消息（后端旧版空回复落库的脏数据）

@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import androidx.room.Update
 import com.krisslin.androidaiassistant.core.database.entity.ChatAttachmentEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -14,6 +15,12 @@ interface ChatAttachmentDao {
     // 统一改用 @Upsert 原地更新。
     @Upsert
     suspend fun upsertAll(items: List<ChatAttachmentEntity>)
+
+    @Update
+    suspend fun updateExisting(item: ChatAttachmentEntity): Int
+
+    @Query("SELECT local_uri FROM chat_attachments UNION SELECT value FROM history_sync_state WHERE `key` GLOB 'discarded-file:*'")
+    suspend fun urisExcludedFromRepair(): List<String>
 
     @Query("SELECT * FROM chat_attachments WHERE session_id = :sessionId ORDER BY timestamp ASC")
     fun observeBySession(sessionId: String): Flow<List<ChatAttachmentEntity>>

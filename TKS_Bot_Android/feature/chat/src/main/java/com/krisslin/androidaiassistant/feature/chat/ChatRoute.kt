@@ -227,7 +227,9 @@ fun ChatRoute(
     var previousMessageCount by rememberSaveable { mutableStateOf(0) }
     var locatedMessageId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(targetMessageId, state.messages.size, state.messages.lastOrNull()?.id, state.messages.lastOrNull()?.content) {
+    // 历史缩略图晚于消息入库，出现时会把原本贴底的末条消息挤出视口。
+    val imageRows = remember(state.messages) { state.messages.count { it.attachments.isNotEmpty() } }
+    LaunchedEffect(targetMessageId, state.messages.size, state.messages.lastOrNull()?.id, state.messages.lastOrNull()?.content, imageRows) {
         if (state.messages.isEmpty()) return@LaunchedEffect
         val previousCount = previousMessageCount
         previousMessageCount = state.messages.size
@@ -248,7 +250,8 @@ fun ChatRoute(
             // 用更新前的条数判断贴底，避免一次补拉多条后误判为正在翻阅历史。
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
             if (lastVisible >= (previousCount - 2).coerceAtLeast(0)) {
-                listState.animateScrollToItem(state.messages.lastIndex)
+                if (state.messages.size - previousCount > 1) listState.scrollToItem(state.messages.lastIndex)
+                else listState.animateScrollToItem(state.messages.lastIndex)
             }
         }
     }

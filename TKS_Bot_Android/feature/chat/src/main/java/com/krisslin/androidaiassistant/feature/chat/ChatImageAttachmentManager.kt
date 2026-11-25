@@ -14,6 +14,7 @@ import com.krisslin.androidaiassistant.core.database.repository.MessageStatus
 import com.krisslin.androidaiassistant.core.network.api.ChatApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,35 +47,26 @@ internal class ChatImageAttachmentManager(
 
     private val historyRestoreMutex = Mutex()
 
-    /** Queue absent originals in Room, then download them from the authenticated endpoint. */
-    suspend fun restoreHistoryImages(requestId: String, messageId: String, imageCount: Int, download: Boolean = true) {
+    /** 与所属消息一起入库，网络下载在事务外进行。 */
+    suspend fun enqueueHistoryImages(requestId: String, messageId: String, imageCount: Int) {
         if (requestId.isBlank() || messageId.isBlank() || imageCount !in 1..3) return
-        suspend fun enqueue(): List<ChatAttachmentEntity> {
-            val existing = chatRepository.getAttachmentsByMessageId(messageId)
-            val localCount = existing.count { !it.attachmentId.startsWith("remote_") }
-            val existingIds = existing.map { it.attachmentId }.toSet()
-            val remoteIndices = (0 until imageCount).filter { historyAttachmentId(messageId, it) in existingIds }.toSet()
-            val missing = HistoryImageRestorePolicy.missingIndices(imageCount, localCount == imageCount, remoteIndices).map { index ->
-                ChatAttachmentEntity(
-                    attachmentId = historyAttachmentId(messageId, index),
-                    messageId = messageId,
-                    sessionId = sessionId,
-                    mimeType = "",
-                    localUri = "pending-history:///${Uri.encode(requestId)}/$index",
-                    fileSize = 0,
-                    uploadState = "pending_history",
-                    timestamp = System.currentTimeMillis()
-                )
-            }
-            chatRepository.saveMessageAttachments(missing)
-            return existing + missing
+        val existing = chatRepository.getAttachmentsByMessageId(messageId)
+        val localCount = existing.count { !it.attachmentId.startsWith("remote_") }
+        val existingIds = existing.map { it.attachmentId }.toSet()
+        val remoteIndices = (0 until imageCount).filter { historyAttachmentId(messageId, it) in existingIds }.toSet()
+        val missing = HistoryImageRestorePolicy.missingIndices(imageCount, localCount == imageCount, remoteIndices).map { index ->
+            ChatAttachmentEntity(
+                attachmentId = historyAttachmentId(messageId, index),
+                messageId = messageId,
+                sessionId = sessionId,
+                mimeType = "",
+                localUri = "pending-history:///${Uri.encode(requestId)}/$index",
+                fileSize = 0,
+                uploadState = "pending_history",
+                timestamp = System.currentTimeMillis()
+            )
         }
-        if (!download) { enqueue(); return }
-        historyRestoreMutex.withLock {
-            for (pending in enqueue()) {
-                if (pending.uploadState == "pending_history") tryDownloadHistoryImage(pending)
-            }
-        }
+        chatRepository.saveMessageAttachments(missing)
     }
 
     /** Retry persisted misses even after the incremental timeline cursor has passed them. */
@@ -86,7 +78,7 @@ internal class ChatImageAttachmentManager(
         }
     }
 
-    private suspend fun tryDownloadHistoryImage(pending: ChatAttachmentEntity, stillCurrent: () -> Boolean = { true }) {
+    private suspend fun tryDownloadHistoryImage(pending: ChatAttachmentEntity, stillCurrent: () -> Boolean) {
         runCatching {
             val segments = Uri.parse(pending.localUri).pathSegments
             if (segments.size != 2) throw IOException("Invalid pending image reference")
@@ -139,8 +131,9 @@ internal class ChatImageAttachmentManager(
             } finally {
                 temp.delete()
             }
-            chatRepository.saveMessageAttachments(
-                listOf(
+            var retained = false
+            try {
+                retained = withContext(NonCancellable) { stillCurrent() && chatRepository.finishHistoryImage(
                     pending.copy(
                         mimeType = mimeType,
                         localUri = Uri.fromFile(target).toString(),
@@ -149,8 +142,10 @@ internal class ChatImageAttachmentManager(
                         height = bounds.outHeight,
                         uploadState = "downloaded"
                     )
-                )
-            )
+                ) }
+            } finally {
+                if (!retained) target.delete()
+            }
         }.onFailure { error ->
             if (error is CancellationException) throw error
             Log.w("ChatImageAttachments", "history image download failed")
@@ -207,17 +202,16 @@ internal class ChatImageAttachmentManager(
         )
     }
 
-    suspend fun repairOrphans() {
+    suspend fun repairOrphans() = chatRepository.historyTransaction {
         val dir = File(context.filesDir, "chat_attachments")
-        val orphanFiles = dir.listFiles()?.filter { it.isFile } ?: return
-        if (orphanFiles.isEmpty()) return
+        val orphanFiles = dir.listFiles()?.filter { it.isFile } ?: return@historyTransaction
+        if (orphanFiles.isEmpty()) return@historyTransaction
         val imageMessages = chatRepository.getMessages(sessionId).filter {
             it.role == MessageRole.USER && it.contentType == ContentType.IMAGE && it.status != MessageStatus.ERROR
         }
-        if (imageMessages.isEmpty()) return
-        val linkedPaths = chatRepository.getAttachmentsByMessageIds(imageMessages.map { it.messageId })
-            .mapNotNull { runCatching { Uri.parse(it.localUri).path }.getOrNull() }
-        var remaining = orphanFiles.filter { it.absolutePath !in linkedPaths }
+        if (imageMessages.isEmpty()) return@historyTransaction
+        val excluded = chatRepository.urisExcludedFromRepair().toHashSet()
+        var remaining = orphanFiles.filter { Uri.fromFile(it).toString() !in excluded }
         val windowMs = 10 * 60 * 1000L
         for (message in imageMessages) {
             val best = remaining.minByOrNull { kotlin.math.abs(it.lastModified() - message.timestamp) } ?: break

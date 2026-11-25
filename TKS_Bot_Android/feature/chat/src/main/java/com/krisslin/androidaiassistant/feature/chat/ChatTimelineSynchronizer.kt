@@ -23,6 +23,8 @@ import com.krisslin.androidaiassistant.core.network.ws.IncomingMessage
 
 internal data class HistorySyncResult(val success: Boolean, val inserted: Int = 0, val updated: Int = 0, val notice: String? = null)
 
+internal fun AuthRepository.chatHistoryScope() = getUserId()?.let { "${BuildConfig.API_BASE_URL.trimEnd('/')}|$it" }
+
 /** Owns incremental timeline/fact cursors and Room reconciliation; it has no ViewModel or UI access. */
 internal class ChatTimelineSynchronizer(
     private val chatApi: ChatApi,
@@ -42,9 +44,8 @@ internal class ChatTimelineSynchronizer(
 
     suspend fun syncHistory(force: Boolean): HistorySyncResult = historyMutex.withLock {
         try {
-            val userId = authRepository.getUserId() ?: return@withLock HistorySyncResult(false)
-            val scope = "${BuildConfig.API_BASE_URL.trimEnd('/')}|$userId"
-            fun checkAccount() { check(authRepository.getUserId() == userId) { "历史同步账户已变化" } }
+            val scope = authRepository.chatHistoryScope() ?: return@withLock HistorySyncResult(false)
+            fun checkAccount() { check(authRepository.chatHistoryScope() == scope) { "历史同步账户已变化" } }
             var cursor = if (force) "start" else chatRepository.historyState(scope) ?: "start"
             var resets = 0
             var inserted = 0
@@ -72,6 +73,7 @@ internal class ChatTimelineSynchronizer(
                 chatRepository.historyTransaction {
                     for (item in normalized) {
                         checkAccount()
+                        if (chatRepository.isLocallyDeleted(scope, item.messageId)) continue
                         val sqlKey = "$scope:sql:${item.sourceMessageId}"
                         if (item.historySource == "legacy" && chatRepository.historyState(sqlKey) != null) continue
                         val role = if (item.role == "user") MessageRole.USER else MessageRole.BOT
@@ -86,8 +88,8 @@ internal class ChatTimelineSynchronizer(
                         }
                         chatRepository.putHistoryState("$scope:seen:${item.messageId}", "1")
                         if (item.historySource == "sql") chatRepository.putHistoryState(sqlKey, "1")
-                        if (role == MessageRole.USER && item.imageCount > 0) imageAttachmentManager.restoreHistoryImages(
-                            item.requestId ?: item.messageId, item.messageId, item.imageCount, download = false)
+                        if (role == MessageRole.USER && item.imageCount > 0) imageAttachmentManager.enqueueHistoryImages(
+                            item.requestId ?: item.messageId, item.messageId, item.imageCount)
                     }
                     for (element in data.getAsJsonArray("operations") ?: JsonArray()) {
                         val operation = element.asObjectOrNull() ?: continue
@@ -99,6 +101,10 @@ internal class ChatTimelineSynchronizer(
                             val requestId = source.requestId ?: source.messageId
                             val gift = source.contentType == ContentType.INTERACTION
                             val messageId = if (gift) "interaction_user_$requestId" else source.messageId
+                            if (chatRepository.isLocallyDeleted(scope, messageId)) {
+                                handled += requestId
+                                continue
+                            }
                             if (chatRepository.getMessage(messageId) == null) {
                                 if (limited && !force && source.sourceTimestamp <= historyCursorMs) continue
                                 chatRepository.saveExternalMessage(messageId, sessionId, MessageRole.USER, source.content, source.timestamp,
@@ -115,8 +121,8 @@ internal class ChatTimelineSynchronizer(
                             handled += requestId
                             chatRepository.deleteMessage("pending_$requestId")
                             chatRepository.putHistoryState("$scope:seen:$messageId", "1")
-                            if (source.imageCount > 0) imageAttachmentManager.restoreHistoryImages(requestId,
-                                messageId, source.imageCount, download = false)
+                            if (source.imageCount > 0) imageAttachmentManager.enqueueHistoryImages(requestId,
+                                messageId, source.imageCount)
                         }
                         for (identity in operation.getAsJsonArray("requestIds") ?: JsonArray()) {
                             val requestId = identity.asString
@@ -135,7 +141,7 @@ internal class ChatTimelineSynchronizer(
                 checkAccount()
                 imageAttachmentManager.retryPendingHistoryImages(
                     accepts = { chatRepository.historyState("$scope:seen:$it") != null },
-                    stillCurrent = { authRepository.getUserId() == userId })
+                    stillCurrent = { authRepository.chatHistoryScope() == scope })
                 if (limited) return@withLock HistorySyncResult(false, inserted, updated, "当前服务端仅支持有限历史同步")
                 cursor = next!!
                 if (data.get("blocked")?.asBoolean == true) {

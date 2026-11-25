@@ -294,6 +294,131 @@ class ChatTimelineSynchronizerTest {
     }
 
     @Test
+    fun deletingDuringHistoryDownloadDiscardsLateFileOnlyForThatAccount() = runBlocking {
+        val source = item("late-image", "[图片]").apply { addProperty("imageCount", 1) }
+        page = { response(listOf(source)) }
+        val dir = File(context.filesDir, "chat_attachments/history")
+        val before = dir.list().orEmpty().toSet()
+        val bytes = ByteArrayOutputStream().use { out ->
+            Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { compress(Bitmap.CompressFormat.PNG, 100, out); recycle() }
+            out.toByteArray()
+        }
+        var downloads = 0
+        image = {
+            downloads++
+            runBlocking { repository.deleteLocally(scope(), "late-image", "late-image") }
+            Response.success(bytes.toResponseBody("image/png".toMediaType()))
+        }
+        assertTrue(synchronizer().syncHistory(false).success)
+        assertEquals(1, downloads)
+        assertEquals(before, dir.list().orEmpty().toSet())
+        assertNull(repository.getMessage("late-image"))
+        assertTrue(repository.getAttachmentsByMessageId("late-image").isEmpty())
+        database.close(); openDatabase()
+        assertTrue(synchronizer().syncHistory(true).success)
+        assertNull(repository.getMessage("late-image"))
+        assertEquals(1, downloads)
+        setOwner("owner-b")
+        image = { Response.success(bytes.toResponseBody("image/png".toMediaType())) }
+        assertTrue(synchronizer().syncHistory(true).success)
+        val restored = repository.getAttachmentsByMessageId("late-image").single()
+        imageFiles += File(Uri.parse(restored.localUri).path!!)
+        assertEquals("downloaded", restored.uploadState)
+    }
+
+    @Test
+    fun deletedFailedImageStaysGoneOnReconnectWhileSiblingCanRetry() = runBlocking {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val events = MutableSharedFlow<WebSocketEvent>(extraBufferCapacity = 8)
+        val frames = CopyOnWriteArrayList<JsonObject>()
+        val socket = object : BotWebSocketClient {
+            override val events = events
+            override fun connect(token: String) = Unit
+            override fun disconnect() = Unit
+            override fun send(rawJson: String): Boolean {
+                frames += JsonParser.parseString(rawJson).asJsonObject
+                return true
+            }
+        }
+        val gifts = Proxy.newProxyInstance(GamificationApi::class.java.classLoader, arrayOf(GamificationApi::class.java)) { _, _, _ ->
+            throw IOException("图片删除测试不外呼积分")
+        } as GamificationApi
+        val original = File.createTempFile("delete-source-", ".jpg", context.cacheDir).also { imageFiles += it }
+        Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).apply {
+            original.outputStream().use { compress(Bitmap.CompressFormat.JPEG, 90, it) }; recycle()
+        }
+        page = { response() }
+        var deletedId = ""
+        withPreview { activity ->
+            lateinit var model: ChatViewModel
+            runner.runOnMainSync { model = mountPreview(activity, gifts, socket) }
+            suspend fun sendOriginal(count: Int): String {
+                runner.runOnMainSync { model.onPickImages(listOf(Uri.fromFile(original))); model.sendText() }
+                awaitState("未发出第 $count 条图片消息") { frames.size == count }
+                val id = frames.last()["requestId"].asString
+                imageFiles += File(Uri.parse(repository.getAttachmentsByMessageId(id).single().localUri).path!!)
+                return id
+            }
+            val a = sendOriginal(1)
+            val b = sendOriginal(2)
+            deletedId = a
+            val sources = listOf(a, b).map { id -> item(id, "[图片]").apply { addProperty("imageCount", 1) } }
+            val operation = JsonObject().apply {
+                addProperty("status", "failed"); addProperty("failureCategory", "vision_timeout")
+                add("sources", JsonArray().apply { sources.forEach { add(it) } })
+                add("requestIds", JsonArray().apply { add(a); add(b) })
+            }
+            fun replay(next: String) = response(sources, next).apply {
+                getAsJsonObject("data").add("operations", JsonArray().apply { add(operation) })
+            }
+            page = { replay("first") }
+            events.emit(WebSocketEvent.Connected)
+            awaitState("同批两张图片未标记失败") { listOf(a, b).all { repository.getMessage(it)?.status == MessageStatus.ERROR } }
+            val deletedUri = repository.getAttachmentsByMessageId(a).single().localUri
+            runner.runOnMainSync { model.deleteMessage(a) }
+            awaitState("本机未删除图片") { repository.getMessage(a) == null && model.uiState.value.messages.none { it.id == a } }
+            assertNull(repository.historyState("${scope()}:pending_request:$a"))
+            val neighbor = "orphan-repair-neighbor"
+            repository.saveUserMessage(neighbor, session, "", contentType = "image",
+                timestamp = File(Uri.parse(deletedUri).path!!).lastModified())
+            val manager = ChatImageAttachmentManager(context, repository, session, api)
+            manager.repairOrphans()
+            assertTrue(repository.getAttachmentsByMessageId(neighbor).none { it.localUri == deletedUri })
+
+            page = { replay("incremental") }
+            events.emit(WebSocketEvent.Disconnected); events.emit(WebSocketEvent.Connected)
+            awaitState("增量历史游标未推进") { repository.historyState(scope()) == "incremental" }
+            assertNull(repository.getMessage(a))
+            page = { replay("full") }
+            runner.runOnMainSync { model.reconnect() }
+            events.emit(WebSocketEvent.Connected)
+            awaitState("全量历史未处理") { repository.historyState(scope()) == "full" }
+            assertEquals("start", requested.last())
+            for (id in listOf(a, "echo-barrier")) events.emit(WebSocketEvent.Message(
+                """{"type":"chat.message.echo","requestId":"echo-$id","payload":{"clientMessageId":"$id","content":"回声","imageCount":${if (id == a) 1 else 0},"timestamp":1}}"""
+            ))
+            awaitState("未处理后续回声") { repository.getMessage("echo-barrier") != null }
+            assertNull(repository.getMessage(a))
+            assertTrue(repository.getAttachmentsByMessageId(a).isEmpty())
+            assertEquals(MessageStatus.ERROR, repository.getMessage(b)?.status)
+
+            runner.runOnMainSync { model.retryMessage(b) }
+            awaitState("未删除的同批图片不能重试") { frames.size == 3 }
+            val retry = frames.last()["requestId"].asString
+            assertNotEquals(b, retry)
+            imageFiles += File(Uri.parse(repository.getAttachmentsByMessageId(retry).single().localUri).path!!)
+            val fresh = sendOriginal(4)
+            assertNotEquals(a, fresh)
+            assertEquals(frames.first().getAsJsonObject("payload")["images"].asJsonArray[0].asJsonObject["dataBase64"],
+                frames.last().getAsJsonObject("payload")["images"].asJsonArray[0].asJsonObject["dataBase64"])
+        }
+        database.close(); openDatabase()
+        assertTrue(synchronizer().syncHistory(true).success)
+        assertNull(repository.getMessage(deletedId))
+        assertTrue(repository.getAttachmentsByMessageId(deletedId).isEmpty())
+    }
+
+    @Test
     fun scans10050EqualTimestampRowsAndWaitsOnBlockedPage() = runBlocking {
         var blocked = true
         page = { cursor ->
