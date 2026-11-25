@@ -128,7 +128,8 @@ class OperationStatusSemanticsTests(StoreTestHelpers, unittest.TestCase):
         self.assertEqual(finish_status, "failed")
         operation = self.store.request(OWNER, "request-1")["operation"]
         self.assertEqual(operation["status"], "failed")
-        self.assertEqual(operation["retryable"], False)
+        # 上游契约：failed 仍是「可换新请求重试」的终态（retryable=True + resend_new_request）。
+        self.assertEqual(operation["retryable"], True)
         self.assertEqual(operation["recoveryAction"], "resend_new_request")
         self.assertEqual(operation["failureCategory"], "generation")
 
@@ -137,7 +138,7 @@ class OperationStatusSemanticsTests(StoreTestHelpers, unittest.TestCase):
         self.store.cancel(OWNER, receipt["turn_id"])
         operation = self.store.request(OWNER, "request-1")["operation"]
         self.assertEqual(operation["status"], "failed")
-        self.assertEqual(operation["retryable"], False)
+        self.assertEqual(operation["retryable"], True)
         self.assertEqual(operation["recoveryAction"], "resend_new_request")
         self.assertEqual(operation["failureCategory"], "generation")
 
@@ -269,7 +270,7 @@ class ExpiredTurnClaimTests(StoreTestHelpers, unittest.TestCase):
 
         operation = self.store.request(OWNER, "request-1")["operation"]
         self.assertEqual(operation["status"], "failed")
-        self.assertEqual(operation["retryable"], False)
+        self.assertEqual(operation["retryable"], True)
         self.assertEqual(operation["recoveryAction"], "resend_new_request")
 
         # No revival: a later claim must not pick the failed job up again.
@@ -372,7 +373,7 @@ class ChatRuntimeFailureClassificationTests(unittest.IsolatedAsyncioTestCase):
 
         operation = self.store.request(OWNER, "request-1")["operation"]
         self.assertEqual(operation["status"], "failed")
-        self.assertEqual(operation["retryable"], False)
+        self.assertEqual(operation["retryable"], True)
         self.assertEqual(operation["recoveryAction"], "resend_new_request")
         self.assertEqual(operation["failureCategory"], expected_category)
 
