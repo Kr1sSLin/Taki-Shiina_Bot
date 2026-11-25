@@ -17,7 +17,7 @@ from services.domain_cipher import DomainCipher
 from services.durable_worker import CommittedJob, DeferredJob, DurableWorker, log_job_failure
 from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
 from services.owner_fence import async_owner_fence, start_guarded_call
-from services.reply_check import ReplyRejected, reply_digest
+from services.reply_check import CheckerFault, CheckerUnavailable, DraftBudgetExceeded, ReplyRejected, reply_digest
 from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
 from services.memory_policy import is_temporal_recall_query, memory_control
 from services.input_budget import ModelBudgetExceeded, ModelInputBudgetExceeded, ModelOutputBudgetExceeded
@@ -212,6 +212,25 @@ class ChatRuntime:
                     return CommittedJob()
             if isinstance(error, (ReplyRejected, ModelBudgetExceeded)):
                 log_job_failure(logging.getLogger("services.durable_worker"), "handler", error, job)
+                # 受控聊天不交付未过审内容：这里保持 fail_closed 的终结语义。
+                # 但要记录可区分的原因，客户端/日志才能区分「内容被拒」「审核故障」
+                # 「预算耗尽」，而不是一律显示批次失败。
+                if isinstance(error, DraftBudgetExceeded):
+                    category = "budget"
+                elif isinstance(error, (CheckerFault, CheckerUnavailable)):
+                    category = "checker"
+                elif isinstance(error, ReplyRejected):
+                    category = "rejected"
+                else:
+                    category = "budget"
+                try:
+                    # 记录可区分的原因，但不覆盖已有关键首因（storage/vision_*）：
+                    # 本轮末尾的 DraftBudgetExceeded 往往是前几次尝试失败的后遗症。
+                    # record_failure 会改写 job payload，必须把新 payload 带给
+                    # fail_closed，否则租约校验会因 payload 不一致而失败。
+                    job = {**job, "payload": await store_call(self.store.record_failure, job, category, preserve_first=True)}
+                except Exception:
+                    pass  # An unavailable disk cannot be used to promise diagnostics.
                 await retry_store_call(self.store.fail_closed, job, retry_seconds=snapshot["deadline"] - self.store.clock() if snapshot is not None else 5)
                 return CommittedJob()
             try:

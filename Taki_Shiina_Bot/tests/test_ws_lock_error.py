@@ -40,6 +40,9 @@ class WsLockErrorTest(unittest.IsolatedAsyncioTestCase):
         self.error_patch = patch.object(ws_api, "send_error", self.errors)
         self.error_patch.start()
         self.addCleanup(self.error_patch.stop)
+        # 错误上报按 turn 去重；每个用例用同一批桩 turn_id，必须重置。
+        ws_api._error_notices.clear()
+        self.addCleanup(ws_api._error_notices.clear)
 
     def use_runtime(self, runtime):
         replacement = patch.object(ws_api, "get_reliable_runtime", return_value=runtime)
@@ -134,12 +137,73 @@ class WsLockErrorTest(unittest.IsolatedAsyncioTestCase):
         runtime.request.assert_awaited_once_with(self.user, "req")
         self.errors.assert_awaited_once_with(self.user, "CHAT_RETRY", "本批次处理失败，请重新发送", "req", ["req"], operation)
 
+    async def test_expired_budget_reports_poll_status_instead_of_resend(self):
+        # 预算过期但 turn/job 未终态：客户端应继续轮询，不能被提示「请重新发送」。
+        operation = {"status": "expired", "requestIds": ["req"], "retryable": True,
+                     "recoveryAction": "poll_status", "failureCategory": None}
+        runtime = SimpleNamespace(
+            accept=AsyncMock(return_value=[{"turn_id": "turn-1"}]),
+            ready=AsyncMock(),
+            wait=AsyncMock(side_effect=TimeoutError("late")),
+            request=AsyncMock(return_value={"operation": operation}),
+        )
+        self.use_runtime(runtime)
+        await ws_api.process_buffered_messages(self.user)
+        self.errors.assert_awaited_once()
+        args = self.errors.await_args.args
+        self.assertEqual(args[1], "AI_TIMEOUT")
+        self.assertEqual(args[3], "req")
+        self.assertEqual(args[5], operation)
+
+    async def test_budget_failure_message_is_actionable(self):
+        operation = {"status": "failed", "requestIds": ["req"], "recoveryAction": "resend_new_request",
+                     "failureCategory": "budget", "retryable": False}
+        runtime = SimpleNamespace(
+            accept=AsyncMock(return_value=[{"turn_id": "turn-1"}]),
+            ready=AsyncMock(),
+            wait=AsyncMock(side_effect=TimeoutError("late")),
+            request=AsyncMock(return_value={"operation": operation}),
+        )
+        self.use_runtime(runtime)
+        await ws_api.process_buffered_messages(self.user)
+        args = self.errors.await_args.args
+        self.assertEqual(args[1], "CHAT_RETRY")
+        self.assertIn("分成一条一条发", args[2])
+        self.assertNotIn("重新发送", args[2])
+
+    async def test_same_turn_terminal_error_is_reported_once(self):
+        # 用户在生成中再发一条会多开一次 flush，两个 waiter 不应各发一帧错误。
+        operation = {"status": "failed", "requestIds": ["req"], "recoveryAction": "resend_new_request",
+                     "failureCategory": "budget"}
+        runtime = SimpleNamespace(
+            wait=AsyncMock(side_effect=TimeoutError("late")),
+            request=AsyncMock(return_value={"operation": operation}),
+        )
+        for _ in range(3):
+            await ws_api._wait_for_ws_turn(runtime, self.user, "turn-dup", ["req"])
+        self.errors.assert_awaited_once()
+        self.assertEqual(runtime.request.await_count, 3)
+
+    async def test_pending_notice_can_be_upgraded_by_terminal_error(self):
+        expired = {"status": "expired", "requestIds": ["req"], "retryable": True,
+                   "recoveryAction": "poll_status", "failureCategory": None}
+        failed = {"status": "failed", "requestIds": ["req"], "retryable": False,
+                  "recoveryAction": "resend_new_request", "failureCategory": "rejected"}
+        runtime = SimpleNamespace(wait=AsyncMock(side_effect=TimeoutError("late")),
+                                  request=AsyncMock(side_effect=[{"operation": expired}, {"operation": failed}]))
+        await ws_api._wait_for_ws_turn(runtime, self.user, "turn-upgrade", ["req"])
+        await ws_api._wait_for_ws_turn(runtime, self.user, "turn-upgrade", ["req"])
+        codes = [call.args[1] for call in self.errors.await_args_list]
+        self.assertEqual(codes, ["AI_TIMEOUT", "CHAT_RETRY"])
+
 
 class WsTransientLockRecoveryTest(unittest.IsolatedAsyncioTestCase):
     """真实 SQL/worker 链路：wait 撞一次锁忙后应重试并正常完成。"""
 
     async def asyncSetUp(self):
         self.user = "transient-lock-user"
+        ws_api._error_notices.clear()
+        self.addCleanup(ws_api._error_notices.clear)
         temp = tempfile.TemporaryDirectory(prefix="tks-ws-transient-lock-")
         self.addCleanup(temp.cleanup)
         self.store = ReliableChatStore(

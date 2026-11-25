@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import random
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -611,6 +612,32 @@ async def process_buffered_messages(user_id: str):
         await _process_buffered_messages(user_id)
 
 
+# 同一个 turn 可能同时被多个 waiter 等待（用户在生成中再发一条会多开一次 flush）。
+# 终态错误只对客户端说一次；允许「仍在处理(AI_TIMEOUT)」被后续的终态错误升级，
+# 避免桌面端通知中心出现两条一模一样的失败通知。
+_ERROR_NOTICE_TTL_SECONDS = 300.0
+_error_notices: dict[str, dict[str, float]] = {}
+
+
+def _claim_error_notice(turn_id, kind):
+    """同一 turn 的同类错误只上报一次；terminal 优先于 pending。"""
+    now = time.monotonic()
+    if len(_error_notices) > 4096:
+        stale = [key for key, value in _error_notices.items()
+                 if not value or min(value.values()) < now - _ERROR_NOTICE_TTL_SECONDS]
+        for key in stale:
+            _error_notices.pop(key, None)
+    kinds = _error_notices.setdefault(turn_id, {})
+    for key in [key for key, at in kinds.items() if at < now - _ERROR_NOTICE_TTL_SECONDS]:
+        kinds.pop(key)
+    if kind == "pending" and "terminal" in kinds:
+        return False
+    if kind in kinds:
+        return False
+    kinds[kind] = now
+    return True
+
+
 async def _wait_for_ws_turn(reliable, user_id, turn_id, request_ids):
     try:
         try:
@@ -618,10 +645,29 @@ async def _wait_for_ws_turn(reliable, user_id, turn_id, request_ids):
         except (ChatFailed, TimeoutError):
             existing = await reliable.request(user_id, request_ids[-1])
             operation = existing["operation"] if existing else None
-            if operation and operation["status"] == "failed":
-                await send_error(user_id, "CHAT_RETRY", "本批次处理失败，请重新发送",
-                                 request_ids[-1], operation["requestIds"], operation)
-            if not operation or operation["status"] != "completed":
+            status = operation["status"] if operation else None
+            if status == "failed":
+                # 真终态：按失败原因给可操作提示，而不是一律「重新发送」。
+                category = operation.get("failureCategory")
+                if category == "rejected":
+                    message = "这次回复没通过内容校验，换个说法再发一次"
+                elif category == "budget":
+                    message = "这一轮要改的地方太多，分成一条一条发"
+                elif category in ("vision_timeout", "vision_unavailable"):
+                    message = "识图失败，请稍后重试"
+                else:
+                    message = "本批次处理失败，请重新发送"
+                if _claim_error_notice(turn_id, "terminal"):
+                    await send_error(user_id, "CHAT_RETRY", message,
+                                     request_ids[-1], operation["requestIds"], operation)
+                return
+            if status == "expired":
+                # 预算过期 ≠ 失败：批次仍会由 outbox 投递，客户端应轮询而不是重发。
+                if _claim_error_notice(turn_id, "pending"):
+                    await send_error(user_id, "AI_TIMEOUT", "仍在处理中，请稍后查询结果",
+                                     request_ids[-1], operation["requestIds"], operation)
+                return
+            if status != "completed":
                 return
         # 连接中断后也由 outbox 投递，避免对同一成功回复重复发送。
         state.last_activity[user_id] = datetime.now(timezone.utc)

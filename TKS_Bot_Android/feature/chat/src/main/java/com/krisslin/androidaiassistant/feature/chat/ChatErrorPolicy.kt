@@ -106,6 +106,10 @@ internal object ChatErrorPolicy {
     fun failureMessage(gift: Boolean, refundStatus: String?, category: String? = null): String = when {
         !gift && category == "vision_timeout" -> "识图超时，请重试"
         !gift && category == "vision_unavailable" -> "识图暂不可用，请稍后重试"
+        // 服务端已区分失败原因：给出可操作提示，避免用户原样重发进死循环。
+        !gift && category == "rejected" -> "这次回复没通过内容校验，换个说法再发一次"
+        !gift && category == "budget" -> "这一轮要改的地方太多，分成一条一条发"
+        !gift && category == "checker" -> "审核暂时不可用，请稍后重发"
         !gift -> "本次回复失败，请重新发送"
         refundStatus == "refunded" -> "礼物回复失败，积分已退回"
         refundStatus == "pending" -> "礼物回复失败，退款确认中"

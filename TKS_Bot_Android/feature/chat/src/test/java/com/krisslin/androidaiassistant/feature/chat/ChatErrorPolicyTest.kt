@@ -194,6 +194,18 @@ class ChatErrorPolicyTest {
         assertEquals("礼物回复失败，退款确认中", ChatErrorPolicy.failedStatusPayload(gift, listOf("gift")).message)
     }
 
+    @Test
+    fun `content rejection and budget cap carry actionable messages`() {
+        // 服务端区分了 rejected / budget 后，客户端不能再说“请重新发送”，
+        // 否则用户会原样重发并撞上同一个终态。
+        val rejected = envelope("""{"status":"failed","failureCategory":"rejected","refundStatus":"none","sources":[{"contentType":"text"}]}""")
+        assertTrue(ChatErrorPolicy.failedStatusPayload(rejected, listOf("r1")).message.contains("换个说法"))
+        val budget = envelope("""{"status":"failed","failureCategory":"budget","refundStatus":"none","sources":[{"contentType":"text"}]}""")
+        assertTrue(ChatErrorPolicy.failedStatusPayload(budget, listOf("r1")).message.contains("分成一条一条发"))
+        val checker = envelope("""{"status":"failed","failureCategory":"checker","refundStatus":"none","sources":[{"contentType":"text"}]}""")
+        assertTrue(ChatErrorPolicy.failedStatusPayload(checker, listOf("r1")).message.contains("稍后重发"))
+    }
+
     private fun envelope(dataJson: String) =
         JsonParser.parseString("""{"code":0,"message":"ok","data":$dataJson}""").asJsonObject
 }

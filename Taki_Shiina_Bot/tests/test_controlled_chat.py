@@ -18,7 +18,7 @@ from services.domain_cipher import DomainCipher
 from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
 from services.owner_fence import async_owner_fence, start_guarded_call
 from services.public_policy import PUBLIC_POLICY, PUBLIC_POLICY_VERSION, PUBLIC_POLICY_HASH
-from services.reliable_chat_store import ReliableChatStore
+from services.reliable_chat_store import TURN_DRAFT_BUDGET, ReliableChatStore
 from services.reply_check import CHECKS, CheckerFault, DraftBudgetExceeded, ReplyRejected, hard_violations, recent_recall, stated_current_and_plan_answer, stated_plan_answer, stated_summary_answer
 from services.text_generation import TextGenerator
 from services.input_budget import MODEL_INPUT_BYTES, MODEL_OUTPUT_TOKENS, MODEL_OUTPUT_BYTES, CANDIDATE_BYTES, ModelBudgetExceeded, json_bytes
@@ -1108,7 +1108,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len([m for m in self.store.history("owner") if m["role"] == "user"]), 2)
         self.assertNotIn("那就在家", str(self.frames))
 
-    async def test_continuous_input_does_not_reset_deadline_or_allow_third_draft(self):
+    async def test_continuous_input_does_not_reset_deadline_and_drafts_stay_bounded(self):
         job, first = self.begin()
         self.store.reserve_draft(first)
         self.store.accept([self.command("second", "补充")], merge_pending=True)
@@ -1120,8 +1120,15 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.store.restart_changed_turn(job, second))
         job = self.store.claim(kinds={"chat"})
         third = self.store.begin_turn(job)
+        # 连续输入/合并重跑都不顺延 120s 总预算。
         self.assertEqual(first["deadline"], third["deadline"])
         self.assertEqual(len(third["sources"]), 3)
+        # 合并重跑不返还已用草稿，但整轮上限是产品裁决的 TURN_DRAFT_BUDGET
+        # （默认 5 次生成）：补充输入仍能多拿几次生成机会，超过硬上限即终止。
+        used = 2
+        while used < TURN_DRAFT_BUDGET:
+            self.store.reserve_draft(third)
+            used += 1
         with self.assertRaises(DraftBudgetExceeded):
             self.store.reserve_draft(third)
 

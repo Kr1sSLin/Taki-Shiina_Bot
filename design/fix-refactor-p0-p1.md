@@ -35,6 +35,7 @@
 | 管理配置 40901 | refresh_then_retry | 否 | 刷新 revision 后重新提交修改 |
 | 50301 / SERVICE_UNAVAILABLE，未接收 | retry_same_request | 是 | 保留原 ID |
 | 50302 / CHAT_RETRY，processing | poll_status | 是 | 查询原 ID，不重复发送新消息 |
+| AI_TIMEOUT / status=expired（预算过期但 turn/job 未终态） | poll_status | 是 | 查询原 ID；outbox 仍可能投递，禁止提示重新发送 |
 | 50302 / CHAT_RETRY，failed | resend_new_request | 否 | 保留来源，新发使用新 ID |
 | INVALID_JSON / EMPTY_MESSAGE | edit_input | 否 | 修正帧或正文后重新发送 |
 | 40201 积分不足 / 40203 限次，未持久接收 | refresh_then_retry | 是 | 刷新余额/额度后重试 |

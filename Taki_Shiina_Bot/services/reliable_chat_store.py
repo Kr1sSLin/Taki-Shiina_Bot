@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 
@@ -23,6 +24,26 @@ from services.reply_check import reply_digest, DraftBudgetExceeded
 from services.input_budget import RECENT_EXCHANGE_BYTES, RECENT_EXCHANGE_TURNS, json_bytes, validate_text, turn_fits
 
 RECENT_EXCHANGE_MAX_AGE = 24 * 60 * 60
+
+
+def _bounded_seconds(name, default):
+    """正数秒级配置；非法/未设置时回落默认值（部署环境常带脏值）。"""
+    try:
+        value = float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return float(default)
+    return value if math.isfinite(value) and value > 0 else float(default)
+
+
+# 一个逻辑轮次的总预算（含防抖静默窗口）。既有契约：静默窗口与排队时间
+# 都算在这个预算内，连续输入不得顺延；这里只把它做成可配置常量，默认值
+# 保持 120s 不变。
+TURN_GENERATION_BUDGET = min(max(_bounded_seconds("TURN_GENERATION_BUDGET_SECONDS", 120.0), 30.0), 600.0)
+
+# 单个逻辑轮次允许的生成/重写总次数（草稿预算）。产品裁决：可接受 3–5 次，
+# 但每次仍必须过同一套内容审核；预算耗尽依旧 fail_closed（宁可不回，
+# 不降级交付），礼物失败仍走退款。默认 5，限制在 2..8。
+TURN_DRAFT_BUDGET = int(min(max(_bounded_seconds("TURN_DRAFT_BUDGET", 5), 2), 8))
 
 
 class HistoryCursorReset(ValueError):
@@ -121,10 +142,21 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                     # Existing paid operations retain their independent identity.
                     if incoming_interactions and candidate_body.get("payments"):
                         continue
-                    job = conn.execute("SELECT status FROM jobs WHERE id=?", (candidate_body["job_id"],)).fetchone()
+                    job = conn.execute("SELECT status, attempts, max_attempts, lease_until FROM jobs WHERE id=?", (candidate_body["job_id"],)).fetchone()
                     if job and job["status"] in ("failed", "cancelled"):
                         continue
-                    in_flight = row["status"] in ("running", "completed")
+                    # claim 与 begin_turn 之间 job 已是 running、turn 仍是 pending；
+                    # 这个窗口里若判成「不在飞」就会把同一批消息拆成两条 turn，
+                    # 而两条 turn 共用同一份 deadline。因此 job=running 也算 in_flight。
+                    # 但只认「还活着」的 running（租约有效且重试预算未耗尽）：把新消息
+                    # 并进一个 worker 已崩溃、注定被 claim 判死的任务会连累新消息。
+                    live_running = (
+                        job is not None
+                        and job["status"] == "running"
+                        and job["attempts"] < job["max_attempts"]
+                        and (job["lease_until"] or 0) > now
+                    )
+                    in_flight = row["status"] in ("running", "completed") or live_running
                     if job and (in_flight or (merge_pending and candidate_body.get("merge_pending") and job["status"] == "pending")):
                         if not turn_fits([*self._turn_texts(conn, owner, candidate_body), *[command.text for command, _, _ in pending]]):
                             break
@@ -155,7 +187,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                     turn_body = {"owner": commands[0].owner, "sources": [], "merge_pending": merge_pending, "result": None, "image_count": 0, "image_bytes": 0, "phases": [{"phase": "accepted", "at": now, "generation": 1}]}
                     job_id = self._enqueue(conn, owner, "chat", turn_id, {"kind": "chat", "turn_id": turn_id, "dependencies": []})
                     turn_body["job_id"] = job_id
-                    conn.execute("INSERT INTO chat_turns VALUES (?,?,'pending',1,?,?,?)", (turn_id, owner, now, now + 120, self.cipher.encrypt(Domain.DERIVED, owner, turn_id, turn_body)))
+                    conn.execute("INSERT INTO chat_turns VALUES (?,?,'pending',1,?,?,?)", (turn_id, owner, now, now + TURN_GENERATION_BUDGET, self.cipher.encrypt(Domain.DERIVED, owner, turn_id, turn_body)))
                     turn_row, _ = self._turn(conn, turn_id)
                 turn_id = turn_row["id"]
                 turn_body.pop("memory_control_result", None)
@@ -250,7 +282,7 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             if row["generation"] != snapshot["generation"]:
                 raise VersionConflict("draft input changed")
             count = body.get("draft_count", 0)
-            if count >= 2:
+            if count >= TURN_DRAFT_BUDGET:
                 raise DraftBudgetExceeded("turn draft budget exhausted")
             body["draft_count"] = count + 1
             body["controlled"] = True
@@ -808,17 +840,26 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             body.setdefault("delivery_completed_at", self.clock())
             self._save_turn(conn, row, body)
 
-    def record_failure(self, job, category):
-        if category not in ("generation", "storage", "vision_timeout", "vision_unavailable"):
+    def record_failure(self, job, category, *, preserve_first=False):
+        # 「内容被拒」「审核侧故障」「预算耗尽」必须可区分：日志与客户端提示都依赖它。
+        if category not in ("generation", "storage", "vision_timeout", "vision_unavailable", "checker", "rejected", "budget"):
             raise ValueError("unknown failure category")
         with self._transaction() as conn:
             self._require_ready(conn)
             row = self._lease(conn, job)
             payload = dict(job["payload"], failure_category=category)
+            previous = job["payload"].get("failure_category")
+            if preserve_first and previous not in (None, "generation") and previous != category:
+                # 首因（如 storage/vision_*）决定退款与 ChatFailed.category 分类，
+                # 不能被后续「预算耗尽/内容被拒」覆盖；但最终提示仍需知道末因。
+                payload["failure_category"] = previous
+                payload["final_failure_category"] = category
             conn.execute("UPDATE jobs SET body=? WHERE id=?", (self.cipher.encrypt(Domain.JOB, row["owner"], row["id"], payload), row["id"]))
             turn, body = self._turn(conn, payload["turn_id"])
             body["last_failure_at"] = self.clock()
             self._save_turn(conn, turn, body)
+        # 调用方需要把新 payload 带回去：fail_closed 会校验 job payload 与仓储一致。
+        return payload
 
     def fail_closed(self, job):
         with self._transaction() as conn:
@@ -1050,8 +1091,18 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
 
     def _operation(self, conn, row, body):
         job = conn.execute("SELECT * FROM jobs WHERE id=?", (body["job_id"],)).fetchone()
-        failed = row["status"] in ("cancelled", "failed") or job["status"] in ("cancelled", "failed") or row["deadline"] <= self.clock()
-        status = "completed" if row["status"] == "completed" else "failed" if failed else "processing"
+        # 三个语义必须分开：终态失败 / 被作废 / 只是预算过期但仍在跑。
+        # 合并成 failed 会让「慢」被当成「失败」，客户端据此提示重发并造成重复发送。
+        terminal = row["status"] in ("cancelled", "failed") or job["status"] in ("cancelled", "failed")
+        expired = row["deadline"] <= self.clock()
+        if row["status"] == "completed":
+            status = "completed"
+        elif terminal:
+            status = "failed"
+        elif expired:
+            status = "expired"
+        else:
+            status = "processing"
         sources = []
         for identity in body["sources"]:
             source = conn.execute("SELECT body FROM requests WHERE id=?", (identity,)).fetchone()
@@ -1064,12 +1115,15 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                             "contentType": "interaction" if value.get("intent") == "interaction" else "mixed" if metadata.get("images") else "text"})
         failure = body.get("failure") or {}
         payload = self.cipher.decrypt(Domain.JOB, row["owner"], job["id"], job["body"])
+        pending = status in ("processing", "expired")
         return {"status": status, "requestIds": [source["requestId"] for source in sources], "sources": sources,
                 **({"replyMessageId": body["result"]["messageId"]} if status == "completed" else {}),
-                "failureCategory": failure.get("failureCategory", payload.get("failure_category", "generation")) if status == "failed" else None,
+                "failureCategory": failure.get("failureCategory", payload.get("final_failure_category") or payload.get("failure_category", "generation")) if status == "failed" else None,
                 "failureCode": failure.get("errorCode", 40204) if status == "failed" else None,
                 "refundStatus": failure.get("refundStatus", "pending" if body.get("payments") else "none") if status == "failed" else "none",
-                "retryable": status in ("processing", "failed"), "recoveryAction": "resend_new_request" if status == "failed" else "poll_status" if status == "processing" else "none"}
+        # 上游契约：failed 也可「换新请求重试」（recoveryAction=resend_new_request）；
+        # 这里只额外把 expired（预算过期、未终态）纳入可轮询分支。
+                "retryable": status in ("processing", "failed", "expired"), "recoveryAction": "poll_status" if pending else "resend_new_request" if status == "failed" else "none"}
 
     def record_interaction_failure(self, owner, request_id, category, refund_status, error_code=40204):
         with self._transaction() as conn:
