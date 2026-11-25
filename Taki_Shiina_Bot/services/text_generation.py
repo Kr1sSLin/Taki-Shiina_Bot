@@ -26,6 +26,23 @@ from services.input_budget import ModelBudgetExceeded, VISION_OUTPUT_BYTES, json
 from text_utils import inject_emojis, sanitize_taki_reply, strip_polluted_tail
 
 
+def _max_rewrites():
+    """同一次生成内允许的重写次数（产品裁决：可接受 3–5 次生成，但每次仍须过审）。
+
+    默认 1 保持既有行为；生产按环境变量放开（建议 3–4）。上限同时受整轮草稿
+    预算约束：总生成次数 = 1 + 重写次数，不能超过 TURN_DRAFT_BUDGET。
+    """
+    try:
+        value = int(os.getenv("TURN_MAX_REWRITES", "1"))
+    except (TypeError, ValueError):
+        value = 1
+    try:
+        budget = int(os.getenv("TURN_DRAFT_BUDGET", "5"))
+    except (TypeError, ValueError):
+        budget = 5
+    return min(max(value, 0), max(budget - 1, 0), 7)
+
+
 class TextGenerator:
     def __init__(self, state, history_store, prompt_service, weather_service, client, parse_timer, *, interaction_retry_provider=None, vision_provider=None, checker=None):
         self.state, self.history_store = state, history_store
@@ -219,7 +236,8 @@ class TextGenerator:
         # The checked bytes are the final, sanitized bytes, including all bubbles
         # and hidden reminder text. A rewrite must pass the same gate again.
         rechecked = False
-        for rewrite in range(2):
+        max_rewrites = _max_rewrites()
+        for rewrite in range(max_rewrites + 1):
             await storage(store.record_phase, snapshot, "checking")
             try:
                 verdict = await self.checker(result, context, check_snapshot)
@@ -240,8 +258,8 @@ class TextGenerator:
                 return result
             violations = [key for key in verdict.get("violations", []) if key in ("evidence", "subject", "negation", "time", "relationship", "major_events", "style", "narration", "backend_stage", "delay_excuse", "semantic_check") + GROUNDING_REJECTIONS]
             logging.getLogger("services.reply_check").warning("reply_rejected violations=%s rewrite=%s", ",".join(violations), bool(rewrite))
-            if rewrite:
-                raise ReplyRejected("complete reply rejected after one rewrite")
+            if rewrite >= max_rewrites:
+                raise ReplyRejected("complete reply rejected after %d rewrite(s)" % max_rewrites)
             await storage(store.reserve_draft, snapshot)
             rewrite_hint = "完整回复未通过边界检查，失败项：" + ", ".join(violations) + "。纠正上一份草稿，依据获准来源回答当前话题，缺少依据就简短澄清；不输出违规草稿。不要用带预设的问句代替断言。只知道用户去了某处，就问接下来做什么，不拿具体来意开玩笑。报名或参赛不以出成绩为前提，没有结果就不猜。"
             rewrite_hint += "连续短句要结合上下文一起理解。纯吐槽可以简短接住，不强求回答字面反问。优先直接回答有依据的内容，删除草稿中所有额外推断。"

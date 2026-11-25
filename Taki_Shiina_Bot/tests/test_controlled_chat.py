@@ -418,6 +418,28 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(operation["retryable"])
         self.assertEqual(operation["recoveryAction"], "resend_new_request")
 
+    async def test_configurable_rewrites_can_recover_within_the_quality_gate(self):
+        # 产品裁决允许 3–5 次生成：多次重写仍逐份过同一套审核，通过即交付。
+        with patch.dict("os.environ", {"TURN_MAX_REWRITES": "3", "TURN_DRAFT_BUDGET": "5"}):
+            self.drafts = ["坏草稿一", "坏草稿二", "坏草稿三", "合格回复。"]
+            self.verdicts = [self.verdict(approved=False)] * 3 + [self.verdict()]
+            _, _, result = await self.generate()
+        self.assertEqual(result["reply"], "合格回复。")
+        self.assertEqual(len(self.calls), 8)  # 4 份草稿 + 4 次审核
+        self.assertEqual([call["messages"][0]["content"].split("task=", 1)[1].split("\n", 1)[0]
+                          for call in self.calls],
+                         ["chat", "reply_check", "chat_rewrite", "reply_check",
+                          "chat_rewrite", "reply_check", "chat_rewrite", "reply_check"])
+
+    async def test_rewrite_budget_exhaustion_stays_terminal_without_delivery(self):
+        with patch.dict("os.environ", {"TURN_MAX_REWRITES": "2", "TURN_DRAFT_BUDGET": "5"}):
+            self.drafts = ["坏草稿一", "坏草稿二", "坏草稿三"]
+            self.verdicts = [self.verdict(approved=False)] * 3
+            with self.assertRaisesRegex(ReplyRejected, "complete reply rejected"):
+                await self.generate()
+        self.assertEqual(len(self.calls), 6)  # 3 份草稿 + 3 次审核
+        self.assertEqual(self.frames, [])
+
     async def test_merged_reply_rewrite_keeps_draft_and_verified_answer_sources(self):
         commands = [self.command(f"merged-{i}", text) for i, text in enumerate(
             ("应该没点吧 hh", "我也没问", "还是早八", "这谁起得来"))]
