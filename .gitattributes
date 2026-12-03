@@ -51,6 +51,8 @@ gradlew         text eol=lf
 .env.example    text eol=lf
 Dockerfile      text eol=lf
 *.pro           text eol=lf
+*.b64           text eol=lf
+*.sha256        text eol=lf
 
 # ---- 仓库元文件：保持 LF，避免 Windows 下反复出现 "LF will be replaced by CRLF" 噪音 ----
 .gitignore      text eol=lf

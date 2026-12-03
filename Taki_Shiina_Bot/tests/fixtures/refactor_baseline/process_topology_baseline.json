@@ -1,0 +1,815 @@
+{
+  "assemblies": {
+    "http_api": {
+      "exception_handler_map": {
+        "fastapi.exceptions.RequestValidationError": "validation_error",
+        "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
+        "starlette.exceptions.HTTPException": "http_error"
+      },
+      "exception_handlers": [
+        "fastapi.exceptions.RequestValidationError",
+        "fastapi.exceptions.WebSocketRequestValidationError",
+        "starlette.exceptions.HTTPException"
+      ],
+      "module": "http_api",
+      "routes": [
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/chat"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/chat/history"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/chat/images/{request_id}/{index}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/chat/requests/{request_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/memory/facts"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/memory/facts/{fact_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/api/v1/memory/facts/{fact_id}/correction"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/api/v1/memory/facts/{fact_id}/permission"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/settings/city"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PUT"
+          ],
+          "path": "/api/v1/settings/city"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/settings/proactive"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PUT"
+          ],
+          "path": "/api/v1/settings/proactive"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/docs"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/docs/oauth2-redirect"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/healthz"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/openapi.json"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/redoc"
+        }
+      ],
+      "runtime_after_startup": {
+        "background_task_names": [
+          "durable-worker",
+          "durable-worker"
+        ],
+        "has_points_jobs_task": false,
+        "reliable_runtime": {
+          "deliver_worker_enabled": false,
+          "has_interaction_reconciler": false,
+          "worker_count": 2,
+          "worker_handler_kinds": [
+            [
+              "chat",
+              "extract"
+            ],
+            [
+              "chat",
+              "extract"
+            ]
+          ]
+        }
+      },
+      "shutdown_handlers": [
+        "stop_reliable_runtime"
+      ],
+      "startup_handlers": [
+        "validate_security_config"
+      ]
+    },
+    "main": {
+      "exception_handler_map": {
+        "fastapi.exceptions.RequestValidationError": "request_validation_exception_handler",
+        "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
+        "starlette.exceptions.HTTPException": "http_exception_handler"
+      },
+      "exception_handlers": [
+        "fastapi.exceptions.RequestValidationError",
+        "fastapi.exceptions.WebSocketRequestValidationError",
+        "starlette.exceptions.HTTPException"
+      ],
+      "module": "Taki_Shiina_Bot.main",
+      "routes": [
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/auth/login"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/auth/refresh"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/health"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/docs"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/docs/oauth2-redirect"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/openapi.json"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/redoc"
+        }
+      ],
+      "runtime_after_startup": {
+        "background_task_names": [],
+        "has_points_jobs_task": false,
+        "reliable_runtime": null
+      },
+      "shutdown_handlers": [],
+      "startup_handlers": []
+    },
+    "unified_api": {
+      "exception_handler_map": {
+        "fastapi.exceptions.RequestValidationError": "validation_error",
+        "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
+        "services.file_lock.FileLockTimeoutError": "storage_busy_response",
+        "starlette.exceptions.HTTPException": "http_error"
+      },
+      "exception_handlers": [
+        "fastapi.exceptions.RequestValidationError",
+        "fastapi.exceptions.WebSocketRequestValidationError",
+        "services.file_lock.FileLockTimeoutError",
+        "starlette.exceptions.HTTPException"
+      ],
+      "module": "unified_api",
+      "routes": [
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/gamification-config"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PUT"
+          ],
+          "path": "/api/v1/admin/gamification-config"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/gamification-config/reset"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/interaction-prompt-preview"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/points/adjust"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/progress/backfill"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/progress/reset"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/user-progress"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/auth/login"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/auth/refresh"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/chat"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/chat/history"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/chat/images/{request_id}/{index}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/chat/requests/{request_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/interaction/items"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/interaction/send"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/level/config"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/level/status"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/memory/facts"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/memory/facts/{fact_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/api/v1/memory/facts/{fact_id}/correction"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/api/v1/memory/facts/{fact_id}/permission"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/balance"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/history"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/makeup-card"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/makeup-card/candidates"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/makeup-card/history"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/points/makeup-card/use"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/overview"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/settings/city"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PUT"
+          ],
+          "path": "/api/v1/settings/city"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/settings/proactive"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PUT"
+          ],
+          "path": "/api/v1/settings/proactive"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/docs"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/docs/oauth2-redirect"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/healthz"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/internal/scene/refresh"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/openapi.json"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/redoc"
+        },
+        {
+          "kind": "websocket",
+          "methods": [],
+          "path": "/ws/chat"
+        }
+      ],
+      "runtime_after_startup": {
+        "background_task_names": [
+          "durable-worker",
+          "durable-worker",
+          "points-jobs"
+        ],
+        "has_points_jobs_task": true,
+        "reliable_runtime": {
+          "deliver_worker_enabled": true,
+          "has_interaction_reconciler": true,
+          "worker_count": 2,
+          "worker_handler_kinds": [
+            [
+              "chat",
+              "deliver",
+              "extract",
+              "interaction_reconcile"
+            ],
+            [
+              "chat",
+              "deliver",
+              "extract",
+              "interaction_reconcile"
+            ]
+          ]
+        }
+      },
+      "shutdown_handlers": [
+        "stop_reliable_runtime"
+      ],
+      "startup_handlers": [
+        "validate_security_config",
+        "on_startup"
+      ]
+    },
+    "ws_api": {
+      "exception_handler_map": {
+        "fastapi.exceptions.RequestValidationError": "validation_error",
+        "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
+        "services.file_lock.FileLockTimeoutError": "storage_busy_response",
+        "starlette.exceptions.HTTPException": "http_error"
+      },
+      "exception_handlers": [
+        "fastapi.exceptions.RequestValidationError",
+        "fastapi.exceptions.WebSocketRequestValidationError",
+        "services.file_lock.FileLockTimeoutError",
+        "starlette.exceptions.HTTPException"
+      ],
+      "module": "ws_api",
+      "routes": [
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/gamification-config"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PUT"
+          ],
+          "path": "/api/v1/admin/gamification-config"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/gamification-config/reset"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/interaction-prompt-preview"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/points/adjust"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/progress/backfill"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/progress/reset"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/user-progress"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/interaction/items"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/interaction/send"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/level/config"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/level/status"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/balance"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/history"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/makeup-card"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/makeup-card/candidates"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/makeup-card/history"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/points/makeup-card/use"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/points/overview"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/docs"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/docs/oauth2-redirect"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/healthz"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/internal/scene/refresh"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/openapi.json"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/redoc"
+        },
+        {
+          "kind": "websocket",
+          "methods": [],
+          "path": "/ws/chat"
+        }
+      ],
+      "runtime_after_startup": {
+        "background_task_names": [
+          "durable-worker",
+          "durable-worker",
+          "points-jobs"
+        ],
+        "has_points_jobs_task": true,
+        "reliable_runtime": {
+          "deliver_worker_enabled": true,
+          "has_interaction_reconciler": true,
+          "worker_count": 2,
+          "worker_handler_kinds": [
+            [
+              "chat",
+              "deliver",
+              "extract",
+              "interaction_reconcile"
+            ],
+            [
+              "chat",
+              "deliver",
+              "extract",
+              "interaction_reconcile"
+            ]
+          ]
+        }
+      },
+      "shutdown_handlers": [
+        "stop_reliable_runtime"
+      ],
+      "startup_handlers": [
+        "validate_security_config",
+        "on_startup"
+      ]
+    }
+  },
+  "clock": 1700000000.0,
+  "schema_version": 1
+}

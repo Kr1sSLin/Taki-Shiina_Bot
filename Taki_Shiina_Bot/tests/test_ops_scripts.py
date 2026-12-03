@@ -453,5 +453,230 @@ class SandboxTests(unittest.TestCase):
             self.assertFalse(m.drop(service, m.DATA_DROP).exists())
 
 
+class MeasureRniTests(unittest.TestCase):
+    """Synthetic-repo unit tests for scripts/measure_rni.py (no real-repo W_hyg coupling)."""
+
+    SCRIPT = ROOT / "scripts/measure_rni.py"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        self.rni_mod = _load_script_module("measure_rni", self.SCRIPT)
+
+    def _write(self, rel: str, content: str) -> Path:
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8", newline="\n")
+        return path
+
+    def test_cc_and_nesting_depth_counts_and_exclusions(self):
+        branches = "\n".join(f"    if x == {i}:\n        total += {i}" for i in range(36))
+        self._write(
+            "Taki_Shiina_Bot/complex_mod.py",
+            (
+                "def high_cc(x: int) -> int:\n"
+                "    total = 0\n"
+                f"{branches}\n"
+                "    vals = [i for i in range(x) if i > 0]\n"
+                "    assert total >= 0\n"
+                "    return total + (1 if x and vals else 0)\n\n"
+                "def deep_flow(flag: bool, items: list[int]) -> int:\n"
+                "    def inner_helper(v: int) -> int:\n"
+                "        if v > 0:\n"
+                "            if v > 1:\n"
+                "                return v\n"
+                "        return 0\n"
+                "    if flag:\n"
+                "        for item in items:\n"
+                "            while item > 0:\n"
+                "                try:\n"
+                "                    with open('x') as fh:\n"
+                "                        if fh:\n"
+                "                            return inner_helper(item)\n"
+                "                except ValueError:\n"
+                "                    break\n"
+                "    return 0\n"
+            ),
+        )
+        # Excluded scopes must not affect D1
+        ignored_branches = "\n".join(f"    if v == {i}:\n        return {i}" for i in range(60))
+        self._write("Taki_Shiina_Bot/tests/test_ignored.py", f"def giant(v):\n{ignored_branches}\n    return 0\n")
+        self._write("Taki_Shiina_Bot/scripts/ignored_tool.py", f"def giant(v):\n{ignored_branches}\n    return 0\n")
+
+        report = self.rni_mod.measure_rni(self.repo)
+        gm = report["gate_metrics"]
+        d1 = report["dimensions"]["D1"]
+        # high_cc: 1 + 36(if) + 2(comp+if) + 1(assert) + 1(IfExp) + 1(BoolOp) = 42
+        self.assertEqual(gm["c_max"], 42)
+        self.assertEqual(gm["cc_gt_35_count"], 1)
+        self.assertEqual(gm["cc_gt_35_functions"][0]["qualname"], "high_cc")
+        self.assertEqual(gm["depth_ge_6_count"], 1)
+        self.assertEqual(gm["depth_ge_6_functions"][0]["qualname"], "deep_flow")
+        self.assertEqual(gm["depth_ge_6_functions"][0]["depth"], 6)
+        self.assertEqual(d1["score"], min(100, round(0.35 * 42 + 1.50 * 1)))
+
+    def test_hygiene_syntax_warning_and_install_cmd_and_d6_ratios(self):
+        self._write(
+            "Taki_Shiina_Bot/typed_mod.py",
+            (
+                "class Demo:\n"
+                "    def method(self, a: int, b, *args: str, **kwargs):\n"
+                "        try:\n"
+                "            return a + b\n"
+                "        except ValueError:\n"
+                "            return 0\n"
+                "        except Exception:\n"
+                "            return -1\n"
+                "        except:\n"
+                "            return -2\n"
+            ),
+        )
+        self._write("Taki_Shiina_Bot/warn_mod.py", 'PATTERN = "\\s+"\n')
+        self._write("scripts/warn_script.py", 'TOKEN = "\\d+"\n')
+        self._write("install.cmd", "@echo off\n")
+
+        report = self.rni_mod.measure_rni(self.repo)
+        d6 = report["dimensions"]["D6"]
+        gm = report["gate_metrics"]
+        # Params excluding self: a(typed), b(untyped), args(typed), kwargs(untyped) => 50% untyped / 50% typed
+        self.assertEqual(d6["inputs"]["U_arg"], 50.0)
+        self.assertEqual(gm["typed_arg_ratio"], 50.0)
+        # Excepts: ValueError (narrow), Exception (broad), bare except (broad) => 2/3 = 66.67%
+        self.assertAlmostEqual(gm["broad_except_ratio"], 66.67, places=2)
+        self.assertEqual(gm["w_hyg"], 3)
+        self.assertTrue(d6["inputs"]["install_cmd_present"])
+        self.assertEqual(len(d6["inputs"]["syntax_warning_files"]), 2)
+        self.assertEqual(d6["score"], min(100, round(0.50 * 50.0 + 0.40 * (200.0 / 3.0) + 1.5 * 3)))
+
+        # Removing install.cmd and fixing SyntaxWarning in scripts reduces W_hyg to 1
+        (self.repo / "install.cmd").unlink()
+        self._write("scripts/warn_script.py", 'TOKEN = r"\\d+"\n')
+        report_after = self.rni_mod.measure_rni(self.repo)
+        self.assertEqual(report_after["gate_metrics"]["w_hyg"], 1)
+        self.assertLess(report_after["dimensions"]["D6"]["score"], d6["score"])
+
+    def test_d2_d3_d4_d5_contracts_release_exclusion_and_scc(self):
+        # D2: Linux CSS >= 1000 lines marked static_style_exempt; src/selftest excluded
+        css_lines = "\n".join(f".c{i} {{ color: #000; }}" for i in range(1005)) + "\n"
+        self._write("TKS_Bot_Linux/src/renderer/src/styles/app.css", css_lines)
+        self._write("TKS_Bot_Linux/src/selftest/ignored.ts", "\n".join(f"const x{i} = {i};" for i in range(1100)) + "\n")
+        # D3 + D5: ws_api, http_api, interaction_handler, cyclic modules a <-> b, embedded selftests
+        self._write(
+            "Taki_Shiina_Bot/ws_api.py",
+            "import a\nfrom services import helper\nasync def _process_buffered_messages(uid: str):\n    return uid\n"
+            + "\n".join(f"V_{i} = {i}" for i in range(496)) + "\n",
+        )
+        self._write("Taki_Shiina_Bot/http_api.py", "import helper\nasync def _chat_turn(x: int):\n    return x\n")
+        self._write(
+            "Taki_Shiina_Bot/handlers/interaction_handler.py",
+            "class InteractionHandler:\n    async def _send(self):\n        await self.append_timeline([])\n",
+        )
+        self._write("Taki_Shiina_Bot/services/helper.py", "X = 1\n")
+        dup_block = "\n".join(f"line_{i} = {i} + 1" for i in range(6)) + "\n"
+        self._write("Taki_Shiina_Bot/a.py", f"import b\n{dup_block}")
+        self._write("Taki_Shiina_Bot/b.py", f"import a\n{dup_block}")
+        self._write("TKS_Bot_Linux/src/main/selftest.ts", "export const ok = true;\n")
+        self._write("TKS_Bot_Windows/TKSDesktop/Diagnostics/SelfTestHost.cs", "class SelfTestHost {}\n")
+        self._write("TKS_Bot_Windows/TKSDesktop/TKSDesktop.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n")
+
+        report = self.rni_mod.measure_rni(self.repo)
+        gm = report["gate_metrics"]
+        d3 = report["dimensions"]["D3"]["inputs"]
+        d4 = report["dimensions"]["D4"]["inputs"]
+        d5 = report["dimensions"]["D5"]
+
+        self.assertEqual([f["file"] for f in gm["f_ge_1000_files"]], ["TKS_Bot_Linux/src/renderer/src/styles/app.css"])
+        self.assertTrue(gm["f_ge_1000_files"][0]["static_style_exempt"])
+        self.assertEqual(len(gm["static_style_exempt_files"]), 1)
+        self.assertEqual(gm["ws_api_lines"], 500)
+        self.assertEqual(d3["L_dual"], 3)
+        self.assertEqual(d3["S_embed"], 2)
+        self.assertEqual(d3["N_scc"], 1)
+        self.assertEqual(d4["V_env"], 3)
+        self.assertEqual(d4["M_sync"], 4)
+        self.assertGreater(d4["R_dup_mean"], 0.0)
+        expected_exposure = 22 * 0.5 + 13 * (3 / 1000.0)
+        self.assertEqual(d5["score"], min(100, round(78.5 * expected_exposure / 58.0)))
+
+        # Verify closed-form RNI aggregation
+        dims = report["dimensions"]
+        expected_rni = round(
+            0.20 * dims["D1"]["score"]
+            + 0.18 * dims["D2"]["score"]
+            + 0.22 * dims["D3"]["score"]
+            + 0.15 * dims["D4"]["score"]
+            + 0.15 * dims["D5"]["score"]
+            + 0.10 * dims["D6"]["score"],
+            2,
+        )
+        self.assertEqual(report["rni"], expected_rni)
+
+        # Excluding SelfTestHost.cs in Release + adding contract checker reduces S_embed and M_sync
+        self._write(
+            "TKS_Bot_Windows/TKSDesktop/TKSDesktop.csproj",
+            (
+                '<Project Sdk="Microsoft.NET.Sdk">\n'
+                '  <ItemGroup Condition="\'$(Configuration)\' == \'Release\'">\n'
+                '    <Compile Remove="Diagnostics\\SelfTestHost.cs" />\n'
+                "  </ItemGroup>\n"
+                "</Project>\n"
+            ),
+        )
+        self._write("scripts/check_cross_platform_contracts.py", "print('ok')\n")
+        report_after = self.rni_mod.measure_rni(self.repo)
+        self.assertEqual(report_after["dimensions"]["D3"]["inputs"]["S_embed"], 1)
+        self.assertEqual(report_after["dimensions"]["D4"]["inputs"]["M_sync"], 1)
+
+    def test_cli_json_explain_and_assert_max_rni(self):
+        self._write("Taki_Shiina_Bot/sample.py", "def add(x: int, y: int) -> int:\n    return x + y\n")
+
+        json_run = subprocess.run(
+            [sys.executable, str(self.SCRIPT), "--root", str(self.repo), "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(json_run.returncode, 0, json_run.stderr)
+        payload = json.loads(json_run.stdout)
+        for key in ("rni", "dimensions", "gate_metrics", "subprojects", "frozen_rules"):
+            self.assertIn(key, payload)
+        self.assertEqual(set(payload["dimensions"].keys()), {"D1", "D2", "D3", "D4", "D5", "D6"})
+        required_gate_keys = {
+            "c_max", "cc_gt_35_count", "cc_gt_35_functions", "depth_ge_6_count", "depth_ge_6_functions",
+            "ws_api_lines", "ws_api_fanout", "http_api_lines", "http_api_fanout", "reliable_chat_store_lines",
+            "typed_arg_ratio", "broad_except_ratio", "f_ge_1000_files", "static_style_exempt_files", "w_hyg",
+        }
+        self.assertTrue(required_gate_keys.issubset(payload["gate_metrics"].keys()))
+
+        explain_run = subprocess.run(
+            [sys.executable, str(self.SCRIPT), "--root", str(self.repo), "--explain"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(explain_run.returncode, 0, explain_run.stderr)
+        for token in ("RNI", "D1", "D2", "D3", "D4", "D5", "D6", "gate_metrics"):
+            self.assertIn(token, explain_run.stdout)
+
+        actual_rni = payload["rni"]
+        pass_run = subprocess.run(
+            [sys.executable, str(self.SCRIPT), "--root", str(self.repo), "--assert-max-rni", f"{actual_rni:.2f}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(pass_run.returncode, 0, pass_run.stderr)
+
+        fail_run = subprocess.run(
+            [sys.executable, str(self.SCRIPT), "--root", str(self.repo), "--assert-max-rni", f"{max(0.0, actual_rni - 0.01):.2f}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(fail_run.returncode, 1)
+        self.assertIn("exceeded", fail_run.stderr.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

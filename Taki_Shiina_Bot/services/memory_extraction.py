@@ -27,7 +27,7 @@ def should_extract_user_facts(text: str) -> bool:
     if not clean or clean == "[图片]":
         return False
     stripped = re.sub(r"[\s\W_]+", "", clean, flags=re.UNICODE)
-    core = clean.rstrip("。！？?!、～~….,;；:：\s")
+    core = re.sub(r"[。！？?!、～~….,;；:：\s]+$", "", clean)
     if not stripped or _TRIVIAL_CHAT_RE.fullmatch(core):
         return False
     if len(stripped) <= 12 and clean.endswith(("？", "?", "吗", "呢")) and not _SELF_FACT_CUE_RE.search(clean):

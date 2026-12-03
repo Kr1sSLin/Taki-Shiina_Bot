@@ -58,6 +58,7 @@ _data_dir = os.path.abspath(os.getenv("BOT_DATA_DIR") or _base_dir)
 os.makedirs(_data_dir, exist_ok=True)
 
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")
+DEEPSEEK_BASE_URL = (os.getenv("DEEPSEEK_BASE_URL") or "").strip() or "https://api.deepseek.com"
 QWEATHER_API_KEY = os.getenv("QWEATHER_API_KEY")
 MY_LAT = float(os.getenv("MY_LAT", "0"))
 MY_LON = float(os.getenv("MY_LON", "0"))
@@ -95,7 +96,7 @@ state.user_chat_history.update(history_store.load())
 
 client = AsyncOpenAI(
     api_key=DEEPSEEK_API_KEY,
-    base_url="https://api.deepseek.com",
+    base_url=DEEPSEEK_BASE_URL,
     timeout=httpx.Timeout(120.0, connect=60.0),
 )
 

@@ -161,6 +161,12 @@ class MemoryExtractionContractTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 bind_extractions(payload, [], "", {})
 
+    def test_should_extract_user_facts_preserves_trailing_s_and_strips_embedded_trailing_whitespace(self):
+        self.assertIs(should_extract_user_facts("oklas"), True)
+        self.assertIs(should_extract_user_facts("halos"), True)
+        self.assertIs(should_extract_user_facts("在吗\t。"), False)
+        self.assertIs(should_extract_user_facts("收到\u3000！"), False)
+
 
 class MemoryExtractionModelTests(unittest.IsolatedAsyncioTestCase):
     async def test_deferred_relation_keeps_unrelated_memory_and_new_fact_available(self):

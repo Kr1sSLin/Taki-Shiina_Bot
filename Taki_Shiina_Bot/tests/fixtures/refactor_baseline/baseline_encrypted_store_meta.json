@@ -1,0 +1,57 @@
+{
+  "clock": 1700000000.0,
+  "dataset_generation": "a089f3d7e2254ae8956aa08b2e00b3f8",
+  "facts": [
+    {
+      "enabled": true,
+      "fact_id": "fact-baseline-enabled",
+      "model_permission": "allowed",
+      "revision": 1,
+      "text": "用户喜欢喝乌龙茶"
+    },
+    {
+      "enabled": false,
+      "fact_id": "fact-baseline-disabled",
+      "model_permission": "blocked",
+      "revision": 2,
+      "text": "用户以前住旧城区"
+    }
+  ],
+  "key_id": "primary-v1",
+  "key_spec": "synthetic_b7x32",
+  "owner": "baseline-owner",
+  "page1_item_count": 2,
+  "page1_next_cursor": "eyJ2ZXIiOjEsImtpZCI6InByaW1hcnktdjEiLCJub25jZSI6IkxRSmtYNW8zdUFiTlNvTGoiLCJjaXBoZXJ0ZXh0IjoiWTBmNkhpanl3cjNIQkh3US9IOGZ6d0xmWlg3enhnbWJ4WS9UR1VkeFI5bW1MT1ZlSEdoYmxOQUdLcEo3clVTOWNxejV0VEs5YUhFbWQ4NHZ0NTdmWVJ2OWpCNnJpT2NwRDJzUW50cnljU0pEc0ZDbnNBM3d1RU1oWkZhbDVWSDd5U3dObVFnVzhadkRyVDlKRDFIQXN0OERZU0xWQ1BkbTZCbGdDdW9HRll2M05IK1BKTWFpK25CU2luWE0wZTBVVGF6OEpVK1JoYW12NDBueHdJVU4zZzdXRFlHT24rMm9GV1FaM2Y5ZU9MU0xZcTV0Mi9RWVp3Q25Edmgxdnc9PSJ9",
+  "page2_item_count": 4,
+  "page2_next_cursor": "eyJ2ZXIiOjEsImtpZCI6InByaW1hcnktdjEiLCJub25jZSI6ImhyNXR5RGlTMkZDQWJObFgiLCJjaXBoZXJ0ZXh0IjoiVzdtMDBSOEFaazBWZmFBRGdRTEwrMWFUa3VKdHIxdE1sNmhyc09qUFlxYkJLV1YzZzk1YkFwZmtETThLVTQzY0p5Y3dvdTlQUWJhcXJRaXhCWndoZkRTLzBLNE52eUpxcUZUanhsOWNqVlQ1cDh4UGFMd1dEejdIVm90V0UrdUlhL3FwNlhRbXlWY1RXUkJvMytLY2t0cEVnSE0zNVRkWDhyRE5hK2hyWEwzd1d3UC9JTWRXL2pINzVNTWpwWm9DR2dJNGduS1JkdXB2T3FweFY2Yk9rWWttQklhS3BnRkpLaStPd0RSQ29LWmlSUmE5a3pDWXdTb0FsS0ZwVmc9PSJ9",
+  "schema_version": 1,
+  "sqlite_bytes": 253952,
+  "sqlite_sha256": "cfbcbf967f05da80f8170203099cc353883d2ff5d97bb9c6346ca2cb77190731",
+  "total_message_count": 6,
+  "turns": {
+    "image_turn": {
+      "client_message_id": "msg-baseline-img",
+      "image_bytes": 75,
+      "image_index": 0,
+      "image_mime": "image/png",
+      "image_sha256": "98d8bff153a20b39b0dc7f57fdcd0b6f6e74079bdd38befc7f87a8a4e6379f4e",
+      "reply": "看到了，一块纯蓝色的图。",
+      "reply_message_id": "63acc51b8046425b9a64272a6ea3563a",
+      "request_id": "req-baseline-img"
+    },
+    "interaction_turn": {
+      "client_message_id": "msg-baseline-gift",
+      "cost_points": 4,
+      "item_id": "coffee",
+      "reply": "谢了，收下了。",
+      "reply_message_id": "c96e864125ad47289ad374df96cb047f",
+      "request_id": "req-baseline-gift"
+    },
+    "text_turn": {
+      "client_message_id": "msg-baseline-1",
+      "reply": "还行，节奏稳住了。",
+      "reply_message_id": "dd184292abf74a55b8d74a5cf22d73c7",
+      "request_id": "req-baseline-1"
+    }
+  }
+}
