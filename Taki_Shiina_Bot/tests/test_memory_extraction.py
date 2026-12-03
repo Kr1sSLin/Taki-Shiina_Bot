@@ -6,12 +6,12 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from services.contracts import ChatCommand, Domain
 from services.domain_cipher import DomainCipher
 from services.foundation_store import VersionConflict
-from services.memory_extraction import bind_extractions, relative_day_windows, candidate_pages, scan_matches, adjudicated_facts, ADJUDICATION_RULES
+from services.memory_extraction import bind_extractions, relative_day_windows, candidate_pages, scan_matches, adjudicated_facts, should_extract_user_facts, ADJUDICATION_RULES
 from services.input_budget import CANDIDATE_BYTES, ModelBudgetExceeded, json_bytes
 from services.chat_runtime import ChatRuntime
 from services.memory_policy import timestamp
@@ -187,7 +187,8 @@ class MemoryExtractionModelTests(unittest.IsolatedAsyncioTestCase):
 
             create.side_effect = model
             runtime = ChatRuntime(store, generator, generator.extract, AsyncMock())
-            await runtime._extract(store.claim(kinds={"extract"}))
+            with patch.dict("os.environ", {"MEMORY_FULL_SCAN_ENABLED": "1"}):
+                await runtime._extract(store.claim(kinds={"extract"}))
             job = store.claim(kinds={"chat"})
             snapshot = store.begin_turn(job)
             self.assertFalse(snapshot["memory_extraction_incomplete"])
@@ -229,7 +230,8 @@ class MemoryExtractionModelTests(unittest.IsolatedAsyncioTestCase):
             create.side_effect = model
             runtime = ChatRuntime(store, generator, generator.extract, AsyncMock())
             page_count = len(candidate_pages(store.extraction_candidates(job, full_scan=True), page_bytes=48 * 1024, page_count=256))
-            await runtime._extract(job)
+            with patch.dict("os.environ", {"MEMORY_FULL_SCAN_ENABLED": "1"}):
+                await runtime._extract(job)
             self.assertEqual(len(set(scanned)), 65)
             self.assertEqual(len(calls), page_count + 2)
             coffee = store.read_fact("owner", "old-64")["data"]
@@ -341,3 +343,121 @@ class MemoryExtractionModelTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_extract_entry_point_still_returns_an_array(self):
         generator, _ = self.generator([])
         self.assertEqual(await generator.extract("没有明确事实"), [])
+
+    async def test_default_lightweight_extraction_skips_chitchat_and_avoids_full_scan_on_large_db(self):
+        for chitchat in ("哈哈哈", "嗯嗯", "早安！", "你在干嘛？", "在干嘛呢？", "你在做什么呢？", "今天天气怎么样？", "[图片]", ""):
+            self.assertFalse(should_extract_user_facts(chitchat), chitchat)
+        for statement in ("我喜欢咖啡", "之前咖啡记错了，现在我喜欢茶", "我今天发烧了"):
+            self.assertTrue(should_extract_user_facts(statement), statement)
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ReliableChatStore(str(Path(directory) / "large.sqlite3"), DomainCipher(b"e" * 32))
+            for idx in range(80):
+                text = "用户喜欢咖啡" if idx == 75 else f"用户记录合成编号{idx}"
+                store.put_fact("owner", f"fact-{idx:04d}", Domain.USER_FACT, {
+                    "text": text, "enabled": True, "subject": "user",
+                    "weight": 6, "stage": "formal", "truth_status": "accepted",
+                }, expected_revision=0, targets=())
+
+            calls = []
+            async def model(**kwargs):
+                calls.append(kwargs)
+                payload = {
+                    "facts": [
+                        {"text": "用户喜欢茶", "evidence": "现在我喜欢茶", "subject": "user",
+                         "assertion": "explicit", "temporal_type": "preference",
+                         "operation": "correct", "fact_id": "fact-0075"},
+                    ]
+                }
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+            generator, create = self.generator({})
+            create.side_effect = model
+            runtime = ChatRuntime(store, generator, generator.extract, AsyncMock())
+
+            # 1) 默认 runtime.accept 不再强制 memory_first=True，聊天无需等待提取即可认领
+            r_chat = await runtime.accept([ChatCommand("owner-rt", "r-chat", "c-chat", "d", "你在干嘛？")])
+            await runtime.stop()
+            store.cancel("owner-rt", r_chat[0]["turn_id"])
+            calls.clear()
+
+            # 2) 闲聊消息：本地直接跳过，0 次模型调用
+            r_idle = store.accept([ChatCommand("owner", "r-idle", "c-idle", "d", "哈哈哈")])
+            self.assertIsNotNone(store.claim(kinds={"chat"}))
+            idle_extract = store.claim(kinds={"extract"})
+            self.assertFalse(store.turn_is_memory_first(idle_extract))
+            await runtime._extract(idle_extract)
+            self.assertEqual(len(calls), 0)
+            store.cancel("owner", r_idle[0]["turn_id"])
+
+            # 3) 超过 64 条上限的记忆库下纠错自述：仅触发 1 次 fact_extraction，绝不触发全表扫描
+            r_fix = store.accept([ChatCommand("owner", "r-fix", "c-fix", "d", "之前咖啡记错了，现在我喜欢茶")])
+            await runtime._extract(store.claim(kinds={"extract"}))
+            self.assertEqual(len(calls), 1)
+            self.assertIn("task=fact_extraction\n", calls[0]["messages"][0]["content"])
+            sent_data = json.loads(calls[0]["messages"][-1]["content"])
+            self.assertEqual(list(sent_data.keys())[0], "allowed_matches")
+            self.assertEqual([item["fact_id"] for item in sent_data["allowed_matches"]], ["fact-0075"])
+            self.assertEqual(store.read_fact("owner", "fact-0075")["data"]["text"], "用户喜欢茶")
+            store.cancel("owner", r_fix[0]["turn_id"])
+
+            # 4) 后台异步提取故障时绝不污染/清空正常聊天轮次的记忆召回
+            create.side_effect = TimeoutError("synthetic provider timeout")
+            store.accept([ChatCommand("owner", "r-err", "c-err", "d", "我今天更喜欢茶")])
+            await runtime._extract(store.claim(kinds={"extract"}))
+            chat_job = store.claim(kinds={"chat"})
+            snapshot = store.begin_turn(chat_job)
+            self.assertFalse(snapshot["memory_extraction_incomplete"])
+            self.assertEqual([item["fact_id"] for item in store.prepare_memories(snapshot, "茶")], ["fact-0075"])
+
+    async def test_concurrent_runtime_runs_chat_before_extract_without_revoking_own_reply(self):
+        from services.application_service import ChatApplicationService
+        from services.prompt_service import PromptService
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ReliableChatStore(str(Path(directory) / "race.sqlite3"), DomainCipher(b"r" * 32))
+            store.put_fact("owner", "coffee", Domain.USER_FACT, {
+                "text": "用户喜欢咖啡", "enabled": True, "subject": "user",
+                "weight": 6, "stage": "formal", "truth_status": "accepted",
+            }, expected_revision=0, targets=())
+
+            chat_calls, extract_calls = [], []
+            async def model(**kwargs):
+                envelope = kwargs["messages"][0]["content"]
+                if "task=fact_extraction\n" in envelope:
+                    extract_calls.append(kwargs)
+                    payload = {"facts": [{
+                        "text": "用户喜欢茶", "evidence": "现在我喜欢茶", "subject": "user",
+                        "assertion": "explicit", "temporal_type": "preference",
+                        "operation": "correct", "fact_id": "coffee",
+                    }]}
+                    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+                chat_calls.append(kwargs)
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="行，记下了，你喜欢茶。"))])
+
+            client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=model)))
+            guard = SimpleNamespace(owner_context_allowed=lambda _: True)
+            prompt = PromptService(client, SimpleNamespace(permission_guard=guard), lambda *_: None, {}, "", None)
+            weather = SimpleNamespace(get_weather_str=AsyncMock(return_value=""))
+            generator = TextGenerator(SimpleNamespace(user_chat_history={}), None, prompt, weather, client, lambda text: (text, None, None))
+
+            async def http_deliver(_delivery):
+                raise ConnectionError("http mode")
+            http_deliver.worker_enabled = False
+
+            runtime = ChatRuntime(store, generator, generator.extract, http_deliver, poll_interval=0.005)
+            runtime.start()
+            try:
+                results = await runtime.submit([ChatCommand("owner", "r-race", "c-race", "d", "之前咖啡记错了，现在我喜欢茶")], timeout=5)
+                for _ in range(100):
+                    if extract_calls and store.read_fact("owner", "coffee")["data"]["text"] == "用户喜欢茶":
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(len(chat_calls), 1)
+                self.assertEqual(len(extract_calls), 1)
+                self.assertEqual(store.read_fact("owner", "coffee")["data"]["text"], "用户喜欢茶")
+                # HTTP ControlledJSONResponse 在提取完成之后才执行 mark_dispatched，不能被本轮自己提取的更新撤销
+                store.mark_dispatched("owner", results[0])
+                self.assertEqual(store.turn_result("owner", store.request("owner", "r-race")["turn_id"])["status"], "completed")
+            finally:
+                await runtime.stop()

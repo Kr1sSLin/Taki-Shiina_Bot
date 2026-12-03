@@ -9,7 +9,29 @@ from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS, REPLY
 from services.privacy_logging import CHECKER_FAULTS
 from services.foundation_store import VersionConflict, PermissionDenied
 from services.input_budget import json_bytes, recent_exchanges_allowance
-from services.memory_policy import timestamp
+from services.memory_policy import normalized, relevance, timestamp
+
+
+def llm_reply_check_enabled() -> bool:
+    return os.getenv("LLM_REPLY_CHECK_ENABLED", "0") == "1"
+
+
+def local_used_memory_ids(reply_text: str, context: dict, user_text: str = "") -> list[str]:
+    if not reply_text or user_text.lstrip().startswith(("聊回", "说回", "接着聊")):
+        return []
+    norm_reply = normalized(reply_text)
+    used = set()
+    for section in ("formal_memories", "official_lore", "character_daily"):
+        for ref in context.get(section, ()):
+            raw_text = ref.get("text", "")
+            target = raw_text
+            event_obj = (ref.get("event") or {}).get("object")
+            if event_obj:
+                target = f"{target} {event_obj}"
+            core = re.sub(r"^用户(?:不)?(?:喜欢|爱|讨厌|习惯|在|去过|去了|住|养|学|是)", "", normalized(raw_text))
+            if relevance(reply_text, target) > 0 or (core and core in norm_reply):
+                used.add(ref["fact_id"])
+    return sorted(used)
 
 CHECKS = ("evidence", "subject", "negation", "time", "relationship", "major_events", "style")
 GROUNDING_REJECTIONS = ("missed_answer", "unsupported_state")
@@ -212,6 +234,17 @@ class ReplyChecker:
             violations.append("evidence")
         if violations:
             return {"approved": False, "violations": violations}
+        if not llm_reply_check_enabled():
+            await check_snapshot()
+            user_text = "\n".join(item.get("text", "") for item in context.get("current_input", ()))
+            return {
+                "approved": True,
+                "used_memory_ids": local_used_memory_ids(result["reply"], context, user_text),
+                "policy_version": PUBLIC_POLICY_VERSION,
+                "prompt_versions": dict(PROMPT_VERSIONS),
+                "checker_version": REPLY_CHECK_VERSION,
+                "digest": reply_digest(result),
+            }
         previous_user_ids = {source["source_id"] for exchange in context.get("recent_exchanges", []) for source in exchange["user"]}
         recall = context.get("recent_recall")
         fact_summary = is_fact_summary(context)
@@ -247,7 +280,7 @@ formal_memories 的 recall_mode=historical 仅支持在 stated_at 当时用户�
         if has_current_image:
             rules += "\n图像描述只能作为本轮图中可见特征的依据。旧 bot 的文字不能证明旧图画面；单张图不能证明用户在收集、创作原因，或对前后图像作比较。把这些猜测写成吐槽或问句也按 evidence 拒绝。"
         if grounding_enabled:
-            rules = GROUNDING_RULES + "\n" + rules
+            rules += "\n" + GROUNDING_RULES
         if fact_summary:
             rules += SUMMARY_CHECK_RULE
         if recall:

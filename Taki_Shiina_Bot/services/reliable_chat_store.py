@@ -237,10 +237,33 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
         # Permission/content invalidation and compensation share the mutation's
         # transaction. Reinforcement/compensation events do not recurse here.
         if action in ("disabled", "restored", "updated"):
+            origin_turn = getattr(self, "_extracting_turn_id", None)
             for row in conn.execute("SELECT id FROM chat_turns WHERE owner=? AND status='completed'", (owner,)).fetchall():
                 turn, body = self._turn(conn, row["id"])
                 if (body.get("delivery_completed_at") if body.get("proactive") else body.get("dispatched_at")) or body.get("revoked"):
                     continue
+                if action == "updated" and origin_turn and turn["id"] == origin_turn and not body.get("memory_first"):
+                    # 当前轮自身异步提取出的记忆修订：回复已直接看到用户本轮原话，若目标仍允许使用则同步推进快照而不自我撤销。
+                    fact_row, fact_data = self._fact(conn, owner, entity_id)
+                    if self._model_eligible(conn, owner, fact_row, fact_data):
+                        new_seq = conn.execute("SELECT seq FROM events WHERE id=?", (event,)).fetchone()[0]
+                        body["permission_epoch"] = new_seq
+                        refreshed = []
+                        for ref in body.get("delivery_memory_refs", []):
+                            if ref["fact_id"] == entity_id:
+                                refreshed.append({
+                                    **ref,
+                                    "revision": fact_row["revision"],
+                                    "revision_id": fact_data["revision_id"],
+                                    "permission_version": fact_data["permission_version"],
+                                    "text": fact_data["text"],
+                                })
+                            else:
+                                refreshed.append(ref)
+                        if "delivery_memory_refs" in body:
+                            body["delivery_memory_refs"] = refreshed
+                        self._save_turn(conn, turn, body)
+                        continue
                 try:
                     self._check_reply_delivery(conn, turn, body)
                 except (VersionConflict, PermissionDenied):
@@ -300,11 +323,36 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             body["phases"] = body["phases"][-20:]
             self._save_turn(conn, row, body)
 
-    def _claim_allowed(self, conn, row, payload):
+    def _claim_allowed(self, conn, row, payload, *, kinds=None, can_deliver=None):
         if payload.get("kind") == "extract":
-            _, body = self._turn(conn, payload["turn_id"])
+            turn, body = self._turn(conn, payload["turn_id"])
             if body.get("payments", {}).get(payload["message_id"], "confirmed") != "confirmed":
                 return False
+            if not body.get("memory_first") and kinds is not None and "chat" in kinds:
+                now = self.clock()
+                chat_job = conn.execute("SELECT status FROM jobs WHERE id=?", (body["job_id"],)).fetchone()
+                if (
+                    turn["status"] in ("pending", "running")
+                    and turn["deadline"] > now
+                    and chat_job is not None
+                    and chat_job["status"] not in ("failed", "cancelled")
+                ):
+                    return False
+                if (
+                    turn["status"] == "completed"
+                    and not body.get("dispatched_at")
+                    and not body.get("revoked")
+                    and "deliver" in kinds
+                    and (can_deliver is None or can_deliver(conn, row, payload))
+                ):
+                    delivery_id = (body.get("result") or {}).get("deliveryId")
+                    if delivery_id:
+                        d_job = conn.execute(
+                            "SELECT status FROM jobs WHERE id=(SELECT job_id FROM outbox WHERE id=?)",
+                            (delivery_id,),
+                        ).fetchone()
+                        if d_job and d_job["status"] in ("pending", "retry_wait", "running"):
+                            return False
             source = conn.execute("SELECT rowid FROM requests WHERE id=? AND owner=?", (payload["message_id"], row["owner"])).fetchone()
             queued = conn.execute("SELECT * FROM jobs WHERE owner=? AND status IN ('pending','retry_wait','running') AND id<>?", (row["owner"], row["id"]))
             for other in queued:
@@ -966,6 +1014,21 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
             conn.execute("UPDATE jobs SET status='succeeded',lease_token=NULL,lease_until=NULL WHERE id=?", (job["job_id"],))
             return result
 
+    def turn_is_memory_first(self, job):
+        with self._transaction(write=False) as conn:
+            self._require_ready(conn)
+            row = self._lease(conn, job)
+            if job["payload"].get("kind") != "extract":
+                raise PermissionDenied("job is not an extraction")
+            _, body = self._turn(conn, job["payload"]["turn_id"])
+            return bool(body.get("memory_first"))
+
+    @serialized_owner("job")
+    def fail_background_extraction(self, job):
+        with self._transaction() as conn:
+            row = self._lease(conn, job)
+            conn.execute("UPDATE jobs SET status='failed',lease_token=NULL,lease_until=NULL WHERE id=?", (row["id"],))
+
     @serialized_owner("job")
     def incomplete_extraction(self, job):
         with self._transaction() as conn:
@@ -1035,10 +1098,14 @@ class ReliableChatStore(ProactiveMixin, DailyEventMixin, MemoryStore):
                     turn, body = self._turn(conn, source_row["turn_id"])
                     body["deferred_memory_ids"] = sorted(set(body.get("deferred_memory_ids", ())).union(deferred))
                     self._save_turn(conn, turn, body)
-                for item in facts[:20]:
-                    identity = self._apply_evidence(conn, row["owner"], source_id, source_row["turn_id"], text, item, permission_state)
-                    if identity and identity not in identities:
-                        identities.append(identity)
+                self._extracting_turn_id = source_row["turn_id"]
+                try:
+                    for item in facts[:20]:
+                        identity = self._apply_evidence(conn, row["owner"], source_id, source_row["turn_id"], text, item, permission_state)
+                        if identity and identity not in identities:
+                            identities.append(identity)
+                finally:
+                    self._extracting_turn_id = None
             conn.execute("UPDATE jobs SET status='succeeded',lease_token=NULL,lease_until=NULL WHERE id=?", (job["job_id"],))
             return identities
 

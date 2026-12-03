@@ -21,7 +21,7 @@ from services.reply_check import CheckerFault, CheckerUnavailable, DraftBudgetEx
 from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
 from services.memory_policy import is_temporal_recall_query, memory_control
 from services.input_budget import ModelBudgetExceeded, ModelInputBudgetExceeded, ModelOutputBudgetExceeded
-from services.memory_extraction import ExtractionFault
+from services.memory_extraction import ExtractionFault, should_extract_user_facts
 from services.reliable_chat_store import ReliableChatStore
 from services.daily_generation import DailyGenerator
 from services.daily_store import daily_enabled
@@ -126,7 +126,7 @@ class ChatRuntime:
             commands,
             delay=delay,
             merge_pending=merge_pending,
-            memory_first=True,
+            memory_first=(os.getenv("MEMORY_FIRST_ENABLED", "0") == "1"),
             retry_seconds=ACCEPT_RETRY_SECONDS,
         )
         self.start()
@@ -247,26 +247,28 @@ class ChatRuntime:
     async def _extract(self, job):
         started = time.monotonic()
         phase, count = "permission", 0
+        memory_first = False
         deadline = self.store.clock() + 60
         try:
             if os.getenv("MEMORY_COLLECTION_ENABLED", "0") != "1":
                 return CommittedJob(await store_call(self.store.commit_extraction, job, []))
             if not await store_call(self.store.extraction_context_allowed, job):
                 raise PermissionDenied("extraction permission changed")
+            memory_first = await store_call(self.store.turn_is_memory_first, job)
             phase = "source"
             source = await store_call(self.store.source_for_job, job)
             deadline = source.get("received_at", self.store.clock()) + 120
             text = ((source.get("metadata") or {}).get("attachment") or "") if source.get("intent") == "interaction" else source["text"]
             if (source.get("metadata") or {}).get("images") and text == "[图片]":
                 text = ""
-            if memory_control(text) or is_temporal_recall_query(text):
+            if memory_control(text) or is_temporal_recall_query(text) or (not memory_first and not should_extract_user_facts(text)):
                 return CommittedJob(await store_call(self.store.commit_extraction, job, []))
             extractor_owner = getattr(self.extractor, "__self__", None)
             contextual = getattr(extractor_owner, "extract_with_context", None)
             scanned = getattr(extractor_owner, "extract_scanned", None)
 
             candidates, deferred = [], []
-            use_scan = bool(text.strip() and contextual and scanned)
+            use_scan = bool(text.strip() and contextual and scanned and os.getenv("MEMORY_FULL_SCAN_ENABLED", "0") == "1")
             snapshot = None
 
             async def validate():
@@ -278,7 +280,14 @@ class ChatRuntime:
 
             if text.strip() and contextual:
                 phase = "candidates"
-                candidates = await store_call(self.store.extraction_candidates, job, full_scan=use_scan)
+                lightweight = not use_scan and not memory_first
+                candidates = await store_call(
+                    self.store.extraction_candidates,
+                    job,
+                    full_scan=use_scan,
+                    lexical_only=lightweight,
+                    limit=20 if lightweight else 64,
+                )
                 count = len(candidates)
                 if not candidates.complete:
                     raise ExtractionFault("input_budget")
@@ -325,7 +334,10 @@ class ChatRuntime:
             reason = "provider_unavailable"
         logging.getLogger(__name__).warning("extract_fault stage=%s reason=%s count=%s ms=%s",
                                            phase, reason, count, int((time.monotonic() - started) * 1000))
-        await retry_store_call(self.store.incomplete_extraction, job, retry_seconds=deadline - self.store.clock())
+        if memory_first or reason == "permission_denied":
+            await retry_store_call(self.store.incomplete_extraction, job, retry_seconds=deadline - self.store.clock())
+        else:
+            await retry_store_call(self.store.fail_background_extraction, job, retry_seconds=deadline - self.store.clock())
         return CommittedJob()
 
 

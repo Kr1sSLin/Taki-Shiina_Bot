@@ -685,10 +685,11 @@ class ReliableInteractionTests(unittest.IsolatedAsyncioTestCase):
             return await original(**kwargs)
 
         self.rig.client.completions.create = model
-        for item in self.rig.gamification.config.get_active_items():
-            self.rig.client.completions.outcomes = ["刚才一起吃过了。", "谢了，你喜欢什么口味？"] if item["id"] == "noodles" else ["谢了，收下了。"]
-            result = await self.rig.handler.send(TEST_USER, item["id"], "matrix-" + item["id"], attachment="synthetic")
-            self.assertTrue(result.ok, item["id"])
+        with unittest.mock.patch.dict("os.environ", {"LLM_REPLY_CHECK_ENABLED": "1"}):
+            for item in self.rig.gamification.config.get_active_items():
+                self.rig.client.completions.outcomes = ["刚才一起吃过了。", "谢了，你喜欢什么口味？"] if item["id"] == "noodles" else ["谢了，收下了。"]
+                result = await self.rig.handler.send(TEST_USER, item["id"], "matrix-" + item["id"], attachment="synthetic")
+                self.assertTrue(result.ok, item["id"])
         self.assertEqual(checked.count("noodles"), 2)
         self.assertEqual(len(checked), 6)
         self.assertEqual(self.ledger_count(REASON_ITEM_REFUND), 0)

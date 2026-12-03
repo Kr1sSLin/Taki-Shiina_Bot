@@ -299,7 +299,8 @@ class DailyTests(unittest.TestCase):
         self.store.accept([ChatCommand("owner", "plan", "plan", "device", "熊猫挂件挂包上了吗")])
         job = self.store.claim(kinds={"chat"})
         snapshot = self.store.begin_turn(job)
-        result = asyncio.run(generator(snapshot, self.store))
+        with patch.dict("os.environ", {"LLM_REPLY_CHECK_ENABLED": "1"}):
+            result = asyncio.run(generator(snapshot, self.store))
         committed = self.store.commit_reply(job, snapshot, result)
         self.assertIn("还没买", committed["reply"])
         self.assertEqual(len(calls), 4)

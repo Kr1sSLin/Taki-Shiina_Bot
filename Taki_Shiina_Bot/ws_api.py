@@ -1263,7 +1263,7 @@ async def send_greeting(user_id: str, scenario_type: str):
 
     try:
         system_prompt = await prompt_service.get_system_prompt(user_id)
-        weather_info = await weather_service.get_weather_str(force=True)
+        weather_info = await weather_service.get_weather_str()
         response = await checked_completion(client,
             model=os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro"),
             messages=public_messages([

@@ -5,12 +5,13 @@ import copy
 
 from services.privacy import scrub_locations
 from services.permission_guard import PermissionGuard
+from services.public_policy import PERSONA, PERSONA_VERSION, RELATIONSHIP_VERSION
 from text_utils import clean_short_term_history, with_history_timestamp
 from time_utils import build_time_block
 
 HISTORY_SEPARATOR = "──── 新的一天 ────"
 TIME_ENFORCEMENT = "\n".join((
-    "1. **时间锚定**：你必须无条件信任上述【当前北京时间】，绝不能凭训练数据或常识猜测当前时间。",
+    "1. **时间锚定**：你必须无条件信任系统提供的【当前北京时间】，绝不能凭训练数据或常识猜测当前时间。",
     "2. **全天候禁止催睡**：无论现在是凌晨几点，绝对禁止主动建议用户去睡觉或休息。",
     "3. **深夜默契**：如果用户深夜还在发消息，表示他想通宵，你要配合而不是扫兴。",
 ))
@@ -36,9 +37,9 @@ class ChatApplicationService:
         self.permission_guard = getattr(prompt_service, "permission_guard", None) or PermissionGuard()
         self.legacy_allowed = True
 
-    async def system_context(self, owner, *, at=None, allow_private_context=True):
+    async def _prompt_and_weather(self, owner, *, allow_private_context=True):
         self.legacy_allowed = bool(self.permission_guard.owner_context_allowed(owner) and allow_private_context)
-        weather = await self.weather_service.get_weather_str(force=True)
+        weather = await self.weather_service.get_weather_str()
         if self.legacy_allowed:
             prompt = await self.prompt_service.get_system_prompt(owner)
         else:
@@ -46,8 +47,21 @@ class ChatApplicationService:
         if self.legacy_allowed and not self.permission_guard.owner_context_allowed(owner):
             self.legacy_allowed = False
             prompt = await self.prompt_service.get_system_prompt(owner, allow_private_context=False)
+        return prompt, weather
+
+    async def system_context(self, owner, *, at=None, allow_private_context=True):
+        prompt, weather = await self._prompt_and_weather(owner, allow_private_context=allow_private_context)
         time = build_time_block(at) if at is not None else build_time_block()
         return scrub_locations(prompt), scrub_locations(f"{prompt}\n{time}\n{weather}\n\n{TIME_ENFORCEMENT}")
+
+    async def cached_system_parts(self, owner, *, at=None, allow_private_context=False):
+        prompt, weather = await self._prompt_and_weather(owner, allow_private_context=allow_private_context)
+        dup_prefix = f"persona_version={PERSONA_VERSION}\nrelationship_version={RELATIONSHIP_VERSION}\n{PERSONA}\n"
+        deduped = prompt[len(dup_prefix):] if isinstance(prompt, str) and prompt.startswith(dup_prefix) else (prompt or "")
+        time = build_time_block(at) if at is not None else build_time_block()
+        static_part = "\n\n".join(part for part in (deduped.strip(), TIME_ENFORCEMENT) if part)
+        dynamic_part = "\n".join(part for part in (time, weather) if part and part.strip())
+        return scrub_locations(static_part), scrub_locations(dynamic_part)
 
     @staticmethod
     def history_context(history, *, limit, after_separator):

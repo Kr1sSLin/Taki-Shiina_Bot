@@ -191,7 +191,8 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(refs[0]["weight"], 6)
             return {"reply": "本轮已经可以用这条正式记忆"}
         self.runtime.extractor, self.runtime.generator = extract, generate
-        response = await self.http_chat("promotion", text="我今天感冒了")
+        with patch.dict("os.environ", {"MEMORY_FIRST_ENABLED": "1"}):
+            response = await self.http_chat("promotion", text="我今天感冒了")
         self.assertEqual(self.body(response)["code"], 0)
         fact = self.store.select_memories("authenticated-owner", "感冒")[0]
         self.assertEqual(fact["weight"], 6)
@@ -354,7 +355,7 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
             return []
         self.runtime.extractor = extract
         commands = [ChatCommand("authenticated-owner", f"batch-{i}", f"batch-{i}", "device", f"synthetic-{i}") for i in range(2)]
-        with patch.dict("os.environ", {"MEMORY_COLLECTION_ENABLED": "1"}):
+        with patch.dict("os.environ", {"MEMORY_COLLECTION_ENABLED": "1", "MEMORY_FIRST_ENABLED": "1"}):
             receipts = await self.runtime.accept(commands, merge_pending=True)
             try:
                 await asyncio.wait_for(started.wait(), 2)

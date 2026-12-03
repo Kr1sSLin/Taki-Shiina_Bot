@@ -27,6 +27,12 @@ from services.public_policy import public_messages, checked_completion
 
 class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.env = patch.dict("os.environ", {
+            "LLM_REPLY_CHECK_ENABLED": "1",
+            "MEMORY_FULL_SCAN_ENABLED": "1",
+            "MEMORY_FIRST_ENABLED": "1",
+        })
+        self.env.start()
         self.temp = tempfile.TemporaryDirectory(prefix="tks-controlled-")
         self.store = ReliableChatStore(str(Path(self.temp.name) / "chat.db"), DomainCipher(b"c" * 32))
         self.calls, self.drafts, self.verdicts, self.frames = [], ["哪场？"], [], []
@@ -42,6 +48,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         if self.runtime:
             await self.runtime.stop()
         self.temp.cleanup()
+        self.env.stop()
 
     async def model(self, **kwargs):
         self.calls.append(kwargs)

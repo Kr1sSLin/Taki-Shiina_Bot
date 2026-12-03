@@ -304,7 +304,7 @@ class FoundationStore:
                     continue
                 if payload.get("kind") == "deliver" and can_deliver is not None and not can_deliver(conn, row, payload):
                     continue
-                if not self._claim_allowed(conn, row, payload):
+                if not self._claim_allowed(conn, row, payload, kinds=kinds, can_deliver=can_deliver):
                     continue
                 if not self._eligible(conn, row["owner"], payload.get("dependencies", [])):
                     conn.execute("UPDATE jobs SET status='cancelled',lease_token=NULL,lease_until=NULL WHERE id=?", (row["id"],))
@@ -314,7 +314,7 @@ class FoundationStore:
                 return {"job_id": row["id"], "lease_token": token, "attempt": row["attempts"] + 1, "payload": payload}
         return None
 
-    def _claim_allowed(self, conn, row, payload):
+    def _claim_allowed(self, conn, row, payload, *, kinds=None, can_deliver=None):
         return True
 
     def finish(self, job_id: str, lease_token: str, *, succeeded: bool, retry_delay=1):

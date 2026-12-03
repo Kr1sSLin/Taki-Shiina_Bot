@@ -45,7 +45,16 @@ def public_text(task):
         raise ValueError("public policy content/version contract is inconsistent")
     if hashlib.sha256(PERSONA.encode()).hexdigest() != PERSONA_HASH:
         raise ValueError("persona content/version contract is inconsistent")
-    return f"public_policy_version={PUBLIC_POLICY_VERSION}\npublic_policy_hash={PUBLIC_POLICY_HASH}\ntask={task}\npersona_version={PERSONA_VERSION}\nrelationship_version={RELATIONSHIP_VERSION}\npersona_hash={PERSONA_HASH}\n{PUBLIC_POLICY}\n{PERSONA}"
+    return (
+        f"public_policy_version={PUBLIC_POLICY_VERSION}\n"
+        f"public_policy_hash={PUBLIC_POLICY_HASH}\n"
+        f"persona_version={PERSONA_VERSION}\n"
+        f"relationship_version={RELATIONSHIP_VERSION}\n"
+        f"{PUBLIC_POLICY}\n"
+        f"{PERSONA}\n"
+        f"task={task}\n"
+        f"persona_hash={PERSONA_HASH}"
+    )
 
 
 def public_messages(messages, task):

@@ -130,7 +130,7 @@ class ReliableImageVisionTests(unittest.IsolatedAsyncioTestCase):
         with Image.open(BytesIO(self.received[0][0][0]["raw"])) as image:
             self.assertEqual(image.getexif()[270], "GPS:31.2304,121.4737")
         self.assertEqual(self.received[0][1], "看一下这张图片")
-        self.assertEqual(store.checked, 5)  # vision, draft, generation, checker pre/post
+        self.assertEqual(store.checked, 4)  # vision, draft, generation, local fence check
         prompt = str(self.calls[0])
         self.assertIn("一只猫", prompt)
         self.assertNotIn("31.2304", prompt)
@@ -149,7 +149,8 @@ class ReliableImageVisionTests(unittest.IsolatedAsyncioTestCase):
         result = await self.generator(vision)(snapshot, store)
         self.assertEqual(result["reply"], "红色啊。")
         self.assertTrue(result["check"]["approved"])
-        self.assertIn("task=chat_rewrite", self.calls[1][0]["content"])
+        self.assertIn("task=chat\n", self.calls[1][0]["content"])
+        self.assertEqual(self.calls[0][0]["content"], self.calls[1][0]["content"])
         self.assertIn("不比较历史图片", self.calls[1][-1]["content"])
 
     async def test_text_only_path_never_invokes_vision(self):
@@ -158,9 +159,9 @@ class ReliableImageVisionTests(unittest.IsolatedAsyncioTestCase):
 
         store = FakeStore()
         await self.generator(vision)(self.snapshot(), store)
-        self.assertEqual(store.checked, 4)
+        self.assertEqual(store.checked, 3)
         self.assertIn("看一下这张图片", str(self.calls[0]))
-        self.assertNotIn("图片内容：", str(self.calls[0]))
+        self.assertNotIn("本轮图片内容", str(self.calls[0]))
 
     async def test_missing_vision_provider_fails_before_text_model(self):
         with self.assertRaisesRegex(RuntimeError, "vision model is not configured"):

@@ -396,7 +396,7 @@ class MemoryStore(FoundationStore):
             self._write_fact(conn, owner, row["id"], Domain.USER_FACT, row["revision"]+1, data)
             self._change(conn, owner, row["id"], row["revision"]+1, "reinforced", ("sync",))
 
-    def extraction_candidates(self, job, *, full_scan=False):
+    def extraction_candidates(self, job, *, full_scan=False, lexical_only=False, limit=CANDIDATE_COUNT):
         source = self.source_for_job(job)
         query = (source.get("metadata") or {}).get("attachment", "") if source.get("intent") == "interaction" else source["text"]
         with self._transaction(write=False) as conn:
@@ -419,14 +419,21 @@ class MemoryStore(FoundationStore):
                         expires = retention
                     yield {"fact_id": row["id"], "revision": row["revision"], "text": data["text"], "subject": data.get("subject"),
                            "truth_status": data.get("truth_status", "pending"), "temporal_type": data["temporal_type"], "temporal_validity": data["temporal_validity"]}
-        selected = list(candidates()) if full_scan else heapq.nsmallest(CANDIDATE_COUNT, candidates(), key=lambda ref: (-relevance(query, ref["text"]), ref["fact_id"]))
+        bound_limit = max(1, min(int(limit), CANDIDATE_COUNT))
+        if full_scan:
+            selected = list(candidates())
+        elif lexical_only:
+            scored = [(score, ref) for ref in candidates() if (score := relevance(query, ref["text"])) > 0]
+            selected = [ref for _, ref in heapq.nsmallest(bound_limit, scored, key=lambda item: (-item[0], item[1]["fact_id"]))]
+        else:
+            selected = heapq.nsmallest(bound_limit, candidates(), key=lambda ref: (-relevance(query, ref["text"]), ref["fact_id"]))
         result, size = ExtractionCandidates(), 2
         for ref in selected:
             cost = json_bytes(ref) + 2
             if full_scan or size + cost <= CANDIDATE_BYTES:
                 result.append(ref)
                 size += cost
-        result.complete = count == len(result)
+        result.complete = True if lexical_only else (count == len(result))
         result.revision_head, result.owner, result.expires_at = revision_head, owner, expires
         result.all_enabled = all_enabled
         return result
