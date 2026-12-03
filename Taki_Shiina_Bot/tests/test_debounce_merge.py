@@ -148,5 +148,160 @@ class CollectPendingTestCase(unittest.TestCase):
         asyncio.run(exercise())
 
 
+NOW_MS = 1_700_000_000_000
+
+
+def _timeline_item(request_id: str, content: str) -> dict:
+    return {"requestId": request_id, "content": content}
+
+
+class BuildUserTimelineItemsTestCase(unittest.TestCase):
+    """防抖合并批次的时间线契约：每条被合并的消息都要有自己的一行。"""
+
+    def test_every_merged_message_gets_its_own_row_keyed_by_request_id(self):
+        from services.debounce_merge import build_user_timeline_items
+
+        items = [
+            _timeline_item("req-1", "今天好累"),
+            _timeline_item("req-2", "想喝咖啡"),
+            _timeline_item("req-3", "你陪我聊聊"),
+        ]
+        rows = build_user_timeline_items(items, NOW_MS, user_id=USER)
+
+        self.assertEqual(len(rows), 3, "被合并的每一条消息都必须有一行")
+        self.assertEqual(
+            [r["messageId"] for r in rows],
+            ["req-1", "req-2", "req-3"],
+            "messageId 必须等于客户端 requestId，否则客户端无法对齐本地行",
+        )
+        self.assertTrue(all(r["role"] == "user" for r in rows))
+        self.assertTrue(all(r["userId"] == USER for r in rows))
+
+    def test_row_content_is_the_individual_message_not_the_merged_text(self):
+        from services.debounce_merge import build_user_timeline_items
+
+        items = [_timeline_item("req-1", "第一句"), _timeline_item("req-2", "第二句")]
+        rows = build_user_timeline_items(items, NOW_MS, user_id=USER)
+
+        self.assertEqual([r["content"] for r in rows], ["第一句", "第二句"])
+        for row in rows:
+            self.assertNotIn(
+                "\n",
+                row["content"],
+                "不得写入合并后的整段文本：否则同步会把客户端最后一条气泡就地改写成重复内容",
+            )
+
+    def test_timestamps_are_strictly_increasing_and_before_reply(self):
+        from services.debounce_merge import build_user_timeline_items
+
+        items = [_timeline_item(f"req-{i}", f"内容{i}") for i in range(4)]
+        rows = build_user_timeline_items(items, NOW_MS, user_id=USER)
+
+        stamps = [r["timestamp"] for r in rows]
+        self.assertEqual(stamps, sorted(stamps), "时间戳必须递增以保持气泡顺序")
+        self.assertEqual(len(set(stamps)), len(stamps), "同一批内不得出现并列时间戳")
+        self.assertTrue(
+            all(s < NOW_MS for s in stamps),
+            "所有用户行都必须早于回复时间戳（既有约定：user = now-1，bot = now）",
+        )
+
+    def test_single_message_keeps_original_timestamp_semantics(self):
+        from services.debounce_merge import build_user_timeline_items
+
+        rows = build_user_timeline_items([_timeline_item("req-only", "只有一条")], NOW_MS, user_id=USER)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["timestamp"], NOW_MS - 1, "单条消息的既有时间戳语义不得改变")
+
+    def test_items_without_request_id_are_skipped(self):
+        from services.debounce_merge import build_user_timeline_items
+
+        items = [_timeline_item("", "没有 id"), {"content": "也没有 id"}, _timeline_item("req-ok", "正常")]
+        rows = build_user_timeline_items(items, NOW_MS, user_id=USER)
+        self.assertEqual([r["messageId"] for r in rows], ["req-ok"])
+
+    def test_empty_batch_produces_no_rows(self):
+        from services.debounce_merge import build_user_timeline_items
+
+        self.assertEqual(build_user_timeline_items([], NOW_MS, user_id=USER), [])
+
+    def test_missing_content_becomes_empty_string_not_none(self):
+        from services.debounce_merge import build_user_timeline_items
+
+        rows = build_user_timeline_items([{"requestId": "req-img"}], NOW_MS, user_id=USER)
+        self.assertEqual(rows[0]["content"], "", "纯图片消息没有文本，不得写成 None")
+
+
+class BothWritePathsUseTheSharedBuilderTestCase(unittest.TestCase):
+    """两个「摘走消息」的写入路径都必须调用本构造函数。"""
+
+    def test_ws_chat_path_writes_per_request_id_rows(self):
+        import inspect
+        from runtime_fixture import ensure_ws_api_env
+
+        ensure_ws_api_env()
+        import ws_api
+
+        source = inspect.getsource(ws_api._process_buffered_messages)
+        self.assertIn(
+            "build_user_timeline_items(buffered",
+            source,
+            "聊天主链路必须把整批 buffered 消息逐条写入时间线",
+        )
+
+    def test_interaction_path_writes_per_request_id_rows(self):
+        import inspect
+        from handlers.interaction_handler import InteractionHandler
+
+        source = inspect.getsource(InteractionHandler._send)
+        self.assertIn(
+            "build_user_timeline_items(merged_items",
+            source,
+            "礼物链路必须把摘走的缓冲消息逐条写入时间线",
+        )
+
+
+class TestChatHandlerUtils(unittest.TestCase):
+    def test_compute_debounce_window_without_last_reply(self):
+        from handlers.chat_handler import compute_debounce_window
+
+        now_utc = datetime.now(timezone.utc)
+        result = compute_debounce_window(None, now_utc, 8.0, 20.0, 40.0)
+        self.assertEqual(result, 8.0)
+
+    def test_compute_debounce_window_with_recent_reply(self):
+        from handlers.chat_handler import compute_debounce_window
+
+        now_utc = datetime.now(timezone.utc)
+        bot_last = now_utc - timedelta(seconds=10)
+        result = compute_debounce_window(bot_last, now_utc, 8.0, 20.0, 40.0)
+        self.assertEqual(result, 20.0)
+
+    def test_compute_debounce_window_with_old_reply(self):
+        from handlers.chat_handler import compute_debounce_window
+
+        now_utc = datetime.now(timezone.utc)
+        bot_last = now_utc - timedelta(seconds=100)
+        result = compute_debounce_window(bot_last, now_utc, 8.0, 20.0, 40.0)
+        self.assertEqual(result, 8.0)
+
+    def test_extract_timer_instruction_with_timer(self):
+        from handlers.chat_handler import extract_timer_instruction
+
+        raw = "啧，知道了。 [[TIMER:02:00|去睡觉]]"
+        cleaned, target, reminder = extract_timer_instruction(raw)
+        self.assertEqual(cleaned, "啧，知道了。")
+        self.assertEqual(target, "02:00")
+        self.assertEqual(reminder, "去睡觉")
+
+    def test_extract_timer_instruction_without_timer(self):
+        from handlers.chat_handler import extract_timer_instruction
+
+        raw = "今天就先这样。"
+        cleaned, target, reminder = extract_timer_instruction(raw)
+        self.assertEqual(cleaned, raw)
+        self.assertIsNone(target)
+        self.assertIsNone(reminder)
+
+
 if __name__ == "__main__":
     unittest.main()

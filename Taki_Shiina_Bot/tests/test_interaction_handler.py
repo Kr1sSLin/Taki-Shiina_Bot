@@ -447,5 +447,33 @@ class InteractionHandlerTestCase(unittest.TestCase):
         self.assertEqual(result.merged_request_ids, [])
 
 
+class InteractionBudgetTests(unittest.IsolatedAsyncioTestCase):
+    async def test_single_generation_can_use_twenty_seconds_not_fifteen(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from services.text_generation import TextGenerator
+
+        generator = TextGenerator(None, None, None, None, None, None)
+        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="收下了。"))])
+        invoke = AsyncMock(return_value=response)
+        actual_wait_for = asyncio.wait_for
+        timeouts = []
+
+        async def wait_for(coro, *, timeout):
+            timeouts.append(timeout)
+            return await actual_wait_for(coro, timeout=timeout)
+
+        with patch("services.text_generation.asyncio.wait_for", side_effect=wait_for):
+            result, attempts = await generator._interaction_response(
+                [],
+                AsyncMock(),
+                invoke,
+                {"max_retries": 5, "total_timeout_seconds": 60, "attempt_timeout_seconds": 20},
+            )
+        self.assertIs(result, response)
+        self.assertEqual(attempts, 1)
+        self.assertEqual(timeouts, [20])
+
+
 if __name__ == "__main__":
     unittest.main()

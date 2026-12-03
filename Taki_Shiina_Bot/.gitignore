@@ -72,3 +72,7 @@ htmlcov/
 # 临时文件
 *.tmp
 *.bak
+tks-pytest-runtime-*/
+tks-unittest-runtime-*/
+*-acceptance-scratch/
+tk-probe-*/

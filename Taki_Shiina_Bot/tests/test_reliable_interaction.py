@@ -22,7 +22,7 @@ from services.foundation_store import VersionConflict
 from services.progress_store import PointsStore, REASON_ITEM_REFUND, REASON_ITEM_SEND, REASON_DAILY_FIRST_CHAT, REASON_STREAK_3_DAY
 from services.reliable_chat_store import ReliableChatStore
 from services.text_generation import TextGenerator
-from controlled_model_fixture import checker_response
+from runtime_fixture import checker_response
 from services.points_service import InsufficientPointsError, InteractionLimitError, LedgerReconciliationError
 from services.interaction_config_service import ConfigUnavailableError
 from services.file_lock import FileLockTimeoutError, acquire_file_lock, release_file_lock

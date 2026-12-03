@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from ws_api_import_fixture import ensure_ws_api_env
+from runtime_fixture import checker_response, ensure_ws_api_env
 
 ensure_ws_api_env()
 
@@ -662,6 +662,177 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
         http_api._load_memory_timeline_async.assert_not_awaited()
         response = await http_api.memory_facts(self.request(), cursor=cursor, authorization="Bearer " + self.token)
         self.assertEqual(self.body(response)["data"], {"items": [], "nextCursor": cursor, "hasMore": False})
+
+
+class _HttpTimelineFakeMessage:
+    def __init__(self, content: str):
+        self.content = content
+
+
+class _HttpTimelineFakeChoice:
+    def __init__(self, content: str):
+        self.message = _HttpTimelineFakeMessage(content)
+
+
+class _HttpTimelineFakeUsage:
+    prompt_tokens = 1
+    completion_tokens = 2
+    total_tokens = 3
+
+
+class _HttpTimelineFakeResponse:
+    def __init__(self, content: str):
+        self.choices = [_HttpTimelineFakeChoice(content)]
+        self.usage = _HttpTimelineFakeUsage()
+
+
+class _HttpTimelineFakeCompletions:
+    async def create(self, **_kwargs):
+        check = checker_response(_kwargs)
+        if check:
+            return check
+        return _HttpTimelineFakeResponse("收下了。")
+
+
+class _HttpTimelineFakeChatNamespace:
+    completions = _HttpTimelineFakeCompletions()
+
+
+class _HttpTimelineFakeClient:
+    chat = _HttpTimelineFakeChatNamespace()
+
+
+class HttpChatTimelineTestCase(unittest.TestCase):
+    """POST /api/v1/chat → chat_timeline.json → GET /api/v1/chat/history 闭环。"""
+
+    AUTH_HEADER = {"Authorization": "Bearer test-access-token"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.http_api = http_api
+
+    def setUp(self):
+        from fastapi.testclient import TestClient
+        from secure_storage import SecureJsonStore
+        from services.history_store import HistoryStore
+        from services.text_generation import TextGenerator
+
+        api = self.http_api
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        token_patch = patch.object(api, "BOT_HTTP_TOKEN", "test-access-token")
+        token_patch.start()
+        self.addCleanup(token_patch.stop)
+        user_patch = patch.object(api, "AUTH_USER_ID", "test_user")
+        user_patch.start()
+        self.addCleanup(user_patch.stop)
+        history_patch = patch.object(api, "history_store", HistoryStore(os.path.join(self._tmp.name, "history.json")))
+        history_patch.start()
+        self.addCleanup(history_patch.stop)
+
+        timeline_file = os.path.join(self._tmp.name, "chat_timeline.json")
+        self._orig_file = api.TIMELINE_FILE
+        self._orig_store = api.timeline_store
+        api.TIMELINE_FILE = timeline_file
+        api.timeline_store = SecureJsonStore(timeline_file, api.logger)
+        self.addCleanup(lambda: setattr(api, "TIMELINE_FILE", self._orig_file))
+        self.addCleanup(lambda: setattr(api, "timeline_store", self._orig_store))
+
+        self._orig_client = api.client
+        api.client = _HttpTimelineFakeClient()
+        self.addCleanup(lambda: setattr(api, "client", self._orig_client))
+
+        self._orig_extract = api.extract_user_facts
+
+        async def _noop_extract(*_a, **_kw):
+            return None
+
+        api.extract_user_facts = _noop_extract
+        self.addCleanup(lambda: setattr(api, "extract_user_facts", self._orig_extract))
+
+        self._orig_weather = api.weather_service.get_weather_str
+
+        async def _fake_weather(*_a, **_kw):
+            return "天气：晴"
+
+        api.weather_service.get_weather_str = _fake_weather
+        self.addCleanup(lambda: setattr(api, "weather_service.get_weather_str" if False else "get_weather_str", None) if False else setattr(api.weather_service, "get_weather_str", self._orig_weather))
+
+        self._orig_prompt = api.prompt_service.get_system_prompt
+
+        async def _fake_prompt(*_a, **_kw):
+            return "你是 Taki。"
+
+        api.prompt_service.get_system_prompt = _fake_prompt
+        self.addCleanup(lambda: setattr(api.prompt_service, "get_system_prompt", self._orig_prompt))
+
+        self.store = ReliableChatStore(os.path.join(self._tmp.name, "foundation.sqlite3"), DomainCipher(b"t" * 32))
+        generator = TextGenerator(api.state, None, api.prompt_service, api.weather_service, api.client, api.parse_timer_instruction)
+        runtime = ChatRuntime(self.store, generator, AsyncMock(return_value=[]), api._no_live_delivery, poll_interval=0.005)
+        runtime.delivery_available = lambda owner: False
+        runtime_patch = patch.object(api, "get_reliable_runtime", return_value=runtime)
+        runtime_patch.start()
+        self.addCleanup(runtime_patch.stop)
+        self.addCleanup(lambda: asyncio.run(runtime.stop()))
+
+        self.client = TestClient(api.app)
+
+    def _post_chat(self, request_id: str, message: str = "帮我记一下"):
+        return self.client.post(
+            "/api/v1/chat",
+            json={"requestId": request_id, "message": message},
+            headers=self.AUTH_HEADER,
+        )
+
+    def test_chat_writes_timeline_keyed_by_request_id(self):
+        request_id = "req_client_abc123"
+        response = self._post_chat(request_id)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json().get("code"), 0, response.text)
+
+        items = self.store.history("test_user")
+        roles = [x.get("role") for x in items]
+        self.assertIn("user", roles, f"timeline 缺少 user 项: {items}")
+        self.assertIn("bot", roles, f"timeline 缺少 bot 项: {items}")
+
+        user_item = next(x for x in items if x.get("role") == "user")
+        self.assertEqual(user_item.get("messageId"), request_id)
+        self.assertTrue(user_item.get("timestamp"))
+
+    def test_history_returns_messages_written_by_http_channel(self):
+        request_id = "req_client_def456"
+        self.assertEqual(self._post_chat(request_id).status_code, 200)
+
+        history = self.client.get("/api/v1/chat/history?since=0&limit=50", headers=self.AUTH_HEADER)
+        self.assertEqual(history.status_code, 200, history.text)
+        payload = history.json()
+        self.assertEqual(payload.get("code"), 0, history.text)
+        ids = [x.get("messageId") for x in payload["data"]["items"]]
+        self.assertIn(request_id, ids)
+
+    def test_bot_and_user_items_have_distinct_ids(self):
+        request_id = "req_client_ghi789"
+        self.assertEqual(self._post_chat(request_id).status_code, 200)
+        items = self.store.history("test_user")
+        ids = [x.get("messageId") for x in items]
+        self.assertEqual(len(ids), len(set(ids)), f"timeline messageId 必须唯一: {ids}")
+
+    def test_chat_storage_failure_returns_generic_error(self):
+        import copy
+
+        before = copy.deepcopy(self.http_api.state.user_chat_history)
+        with patch.object(self.store, "commit_reply", side_effect=RuntimeError("sensitive storage path")), patch.object(self.http_api, "extract_user_facts", AsyncMock()) as extract:
+            response = self._post_chat("req-storage-fail")
+            extract.assert_not_called()
+        self.assertEqual(
+            {key: value for key, value in self.http_api.state.user_chat_history.items() if value},
+            {key: value for key, value in before.items() if value},
+        )
+        self.assertFalse(os.path.exists(os.path.join(self._tmp.name, "history.json")))
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["code"], 50302)
+        self.assertEqual(self.store.history("test_user"), [])
+        self.assertNotIn("sensitive storage path", response.text)
 
 
 if __name__ == "__main__":

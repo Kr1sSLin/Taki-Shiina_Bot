@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from collections import Counter
 
-from ws_api_import_fixture import ensure_ws_api_env
+from runtime_fixture import ensure_ws_api_env
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PACKAGE_ROOT = os.path.dirname(CURRENT_DIR)

@@ -14,7 +14,7 @@ from services.reliable_chat_store import ReliableChatStore
 from services.text_generation import TextGenerator
 from services.memory_policy import normalized, relevance, timestamp
 from services.legacy_migration import import_legacy_pending
-from controlled_model_fixture import checker_response
+from runtime_fixture import checker_response
 
 
 class MemoryGenerationTests(unittest.IsolatedAsyncioTestCase):

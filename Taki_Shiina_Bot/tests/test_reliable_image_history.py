@@ -14,7 +14,7 @@ import httpx
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from ws_api_import_fixture import ensure_ws_api_env
+from runtime_fixture import ensure_ws_api_env
 
 ensure_ws_api_env()
 

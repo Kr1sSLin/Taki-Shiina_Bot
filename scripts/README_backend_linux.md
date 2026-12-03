@@ -117,6 +117,6 @@ bash scripts/setup-backend.sh --help
 维护脚本时可运行隔离的配置回归测试（不导入应用、不访问业务数据或外部服务）：
 
 ```bash
-Taki_Shiina_Bot/.venv/bin/python -m unittest discover -s scripts/tests -v
+Taki_Shiina_Bot/.venv/bin/python -m unittest discover -s Taki_Shiina_Bot/tests -p test_ops_scripts.py -v
 bash -n scripts/setup-backend.sh
 ```

@@ -1,21 +1,20 @@
-"""让 `ws_api` 可被测试导入的夹具。
-
-`ws_api` 顶层执行 `import google.generativeai`，而测试环境按最小依赖安装时
-并没有该包（`requirements.txt` 里有，但未安装）。结果是 **ws_api（主通道）至今
-零测试覆盖** —— 这正是「REST 通道写了时间线、WS 通道读失败却整份覆盖」
-「被防抖合并的消息漏写时间线」这类缺陷能长期存活的原因。
-
-这里只在缺失时注入最小桩；装了真包的环境完全不介入。
-"""
+"""Shared offline model doubles and ws_api/http_api import isolation helpers."""
 
 from __future__ import annotations
 
+import atexit
+import base64
+import json
 import os
 import sys
-import types
 import tempfile
+import types
+from types import SimpleNamespace
 
-_runtime_data = tempfile.TemporaryDirectory(prefix="tks-unittest-runtime-")
+_runtime_data = tempfile.TemporaryDirectory(
+    prefix="tks-unittest-runtime-", ignore_cleanup_errors=True
+)
+atexit.register(_runtime_data.cleanup)
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PACKAGE_ROOT = os.path.dirname(CURRENT_DIR)
@@ -24,7 +23,32 @@ for _path in (PACKAGE_ROOT, CURRENT_DIR):
         sys.path.insert(0, _path)
 
 
+def checker_response(kwargs, *, use_memories: bool = True):
+    """Offline structured checker replies for existing provider doubles."""
+    from services.reply_check import CHECKS
+
+    messages = kwargs.get("messages", [])
+    if not messages or "task=reply_check\n" not in messages[0].get("content", ""):
+        return None
+    value = json.loads(messages[-1]["content"])
+    ids = [ref["fact_id"] for ref in value["context"]["formal_memories"]] if use_memories else []
+    verdict = {
+        "approved": True,
+        "checks": dict.fromkeys(CHECKS, True),
+        "violations": [],
+        "used_memory_ids": ids,
+        "claims": [{"text": value["result"]["reply"], "source_ids": ids}] if ids else [],
+    }
+    if value["context"].get("recent_exchanges") or value["context"].get("previous_exchange"):
+        verdict["answer_grounding"] = {"status": "not_applicable", "source_ids": []}
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(verdict)))],
+        usage=None,
+    )
+
+
 def ensure_ws_api_importable() -> None:
+    """Inject a minimal google.generativeai stub only when the legacy package is absent."""
     try:
         import google.generativeai  # noqa: F401
 
@@ -35,7 +59,7 @@ def ensure_ws_api_importable() -> None:
     google_pkg = sys.modules.get("google")
     if google_pkg is None:
         google_pkg = types.ModuleType("google")
-        google_pkg.__path__ = []  # 声明为 package，避免被当成命名空间包再次查找
+        google_pkg.__path__ = []
         sys.modules["google"] = google_pkg
 
     genai = types.ModuleType("google.generativeai")
@@ -43,7 +67,7 @@ def ensure_ws_api_importable() -> None:
     def _configure(**_kwargs):
         return None
 
-    class _GenerativeModel:  # pragma: no cover - 桩，不参与断言
+    class _GenerativeModel:  # pragma: no cover - stub
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
@@ -57,10 +81,7 @@ def ensure_ws_api_importable() -> None:
 
 
 def ensure_ws_api_env() -> None:
-    """ws_api 在 import 时就会构造 SecureJsonStore / 读环境变量。"""
-    import base64
-
-    # Also isolate standalone unittest runs even when a production data dir is set.
+    """Ensure synthetic env vars and stubs are ready before importing ws_api/http_api."""
     os.environ["BOT_DATA_DIR"] = _runtime_data.name
 
     for var in ("ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):

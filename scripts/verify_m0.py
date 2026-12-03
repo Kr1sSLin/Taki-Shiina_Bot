@@ -52,7 +52,6 @@ def main() -> int:
     for command, directory in (
         ([sys.executable, "-m", "pip", "check"], ROOT),
         ([sys.executable, "-m", "pytest", "tests/", "-q"], BACKEND),
-        ([sys.executable, "-m", "pytest", "scripts/tests/", "-q"], ROOT),
     ):
         print(f"Running {' '.join(command)} (cwd={directory})", flush=True)
         result = subprocess.run(command, cwd=directory)

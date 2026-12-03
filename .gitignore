@@ -108,7 +108,10 @@ desktop.ini
 
 # 本地临时产物（pytest 运行时目录、调试日志、一次性试验输出，不属于交付物）
 /tmp/
-/debug.log
+debug.log
 .pytest_cache/
 pytest-cache-files-*/
 tks-pytest-runtime-*/
+tks-unittest-runtime-*/
+*-acceptance-scratch/
+tk-probe-*/

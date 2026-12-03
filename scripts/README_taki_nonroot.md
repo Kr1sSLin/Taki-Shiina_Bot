@@ -101,6 +101,6 @@ sudo python3 /root/migrate_taki_nonroot.py status
 
 ## 本地验证范围
 
-`scripts/tests/test_migrate_taki_nonroot.py` 使用合成文件和模拟 systemd 检查包版本约束、复制清单、保留令牌/原图/SQLite 附属文件、拒绝覆盖他人 drop-in、数据提交前恢复、提交后保留新写入的回退。Windows 无创建符号链接权限时，实际符号链接夹具会跳过；真实 Linux 文件权限、依赖安装和服务行为仍由服务器上的 prepare/apply 检查确认。
+`Taki_Shiina_Bot/tests/test_ops_scripts.py` 使用合成文件和模拟 systemd 检查包版本约束、复制清单、保留令牌/原图/SQLite 附属文件、拒绝覆盖他人 drop-in、数据提交前恢复、提交后保留新写入的回退。Windows 无创建符号链接权限时，实际符号链接夹具会跳过；真实 Linux 文件权限、依赖安装和服务行为仍由服务器上的 prepare/apply 检查确认。
 
 本地结果：12 项通过，1 项实际符号链接夹具因 Windows 未授予创建符号链接权限而跳过。没有连接服务器或运行 Linux systemd，也没有发送模型测试请求。

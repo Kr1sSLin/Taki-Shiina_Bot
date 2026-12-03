@@ -13,7 +13,7 @@ for directory in (Path(__file__).resolve().parents[2], Path(__file__).resolve().
     if str(directory) not in sys.path:
         sys.path.insert(0, str(directory))
 
-_runtime_data = tempfile.TemporaryDirectory(prefix="tks-pytest-runtime-")
+_runtime_data = tempfile.TemporaryDirectory(prefix="tks-pytest-runtime-", ignore_cleanup_errors=True)
 _environment = patch.dict(os.environ, {
     "BOT_DATA_DIR": _runtime_data.name,
     "DATA_AUTO_MIGRATE": "0",

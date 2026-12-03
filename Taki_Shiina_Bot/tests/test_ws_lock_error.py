@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from ws_api_import_fixture import ensure_ws_api_env
+from runtime_fixture import ensure_ws_api_env
 
 ensure_ws_api_env()
 import ws_api

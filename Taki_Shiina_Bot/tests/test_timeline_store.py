@@ -172,5 +172,197 @@ class TimelineStoreTestCase(unittest.TestCase):
         self.assertEqual(holder.snapshot(), [{"messageId": "seed"}])
 
 
+EXISTING_ITEMS = [
+    {"messageId": f"old_{i}", "userId": "test_user", "role": "user", "content": f"历史消息 {i}", "timestamp": 1000 + i}
+    for i in range(1, 4)
+]
+NEW_ITEMS = [
+    {"messageId": "new_u", "userId": "test_user", "role": "user", "content": "新消息", "timestamp": 9001},
+    {"messageId": "new_b", "userId": "test_user", "role": "bot", "content": "收到", "timestamp": 9002},
+]
+
+
+def _set_key(key: str) -> None:
+    os.environ["DATA_ENC_KEY"] = key
+
+
+def _read_bytes(path: str) -> bytes:
+    with open(path, "rb") as f:
+        return f.read()
+
+
+class _TimelineHarness:
+    """把某个模块的时间线文件/store 指向临时目录，并在结束后恢复。"""
+
+    def __init__(self, module, file_attr: str, store_attr: str):
+        self.module = module
+        self.file_attr = file_attr
+        self.store_attr = store_attr
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "timeline.json")
+        self._prev_key = os.environ.get("DATA_ENC_KEY")
+
+    def __enter__(self):
+        self._orig_file = getattr(self.module, self.file_attr)
+        self._orig_store = getattr(self.module, self.store_attr)
+        setattr(self.module, self.file_attr, self.path)
+        setattr(self.module, self.store_attr, SecureJsonStore(self.path, self.module.logger))
+        return self
+
+    def __exit__(self, *_exc):
+        if self._prev_key is None:
+            os.environ.pop("DATA_ENC_KEY", None)
+        else:
+            os.environ["DATA_ENC_KEY"] = self._prev_key
+        setattr(self.module, self.file_attr, self._orig_file)
+        setattr(self.module, self.store_attr, self._orig_store)
+        self.tmp.cleanup()
+        return False
+
+    def seed(self, items, key: str = TEST_KEY) -> None:
+        _set_key(key)
+        setattr(self.module, self.store_attr, SecureJsonStore(self.path, self.module.logger))
+        getattr(self.module, self.store_attr).save(items)
+
+    def store_under(self, key: str):
+        _set_key(key)
+        store = SecureJsonStore(self.path, self.module.logger)
+        setattr(self.module, self.store_attr, store)
+        return store
+
+    def load_under(self, key: str):
+        _set_key(key)
+        return SecureJsonStore(self.path, self.module.logger).load([])
+
+
+class _AppendSafetyMixin:
+    """一组断言：读失败时 append 必须整体放弃，文件一字节不动。"""
+
+    module_name = ""
+    append_name = ""
+    file_attr = ""
+    store_attr = ""
+
+    @property
+    def module(self):
+        import importlib
+        from runtime_fixture import ensure_ws_api_env
+
+        ensure_ws_api_env()
+        return importlib.import_module(self.module_name)
+
+    def _append(self, items):
+        import asyncio
+
+        asyncio.run(getattr(self.module, self.append_name)(items))
+
+    def test_append_aborts_when_decryption_fails(self):
+        module = self.module
+        with _TimelineHarness(module, self.file_attr, self.store_attr) as h:
+            h.seed(EXISTING_ITEMS, TEST_KEY)
+            before = _read_bytes(h.path)
+            self.assertEqual(len(h.load_under(TEST_KEY)), 3)
+
+            h.store_under(OTHER_KEY)
+            with self.assertRaises(Exception):
+                self._append(NEW_ITEMS)
+
+            self.assertEqual(_read_bytes(h.path), before)
+            restored = h.load_under(TEST_KEY)
+            self.assertEqual([x["messageId"] for x in restored], ["old_1", "old_2", "old_3"])
+
+    def test_append_aborts_when_file_is_corrupt(self):
+        module = self.module
+        with _TimelineHarness(module, self.file_attr, self.store_attr) as h:
+            h.seed(EXISTING_ITEMS, TEST_KEY)
+            with open(h.path, "w", encoding="utf-8") as f:
+                f.write('{"ver": 1, "alg": "AESGCM", "nonce": "!!!", "ciphertext": "truncated')
+            before = _read_bytes(h.path)
+
+            h.store_under(TEST_KEY)
+            with self.assertRaises(Exception):
+                self._append(NEW_ITEMS)
+
+            self.assertEqual(_read_bytes(h.path), before)
+
+    def test_append_still_works_when_file_missing(self):
+        module = self.module
+        with _TimelineHarness(module, self.file_attr, self.store_attr) as h:
+            h.store_under(TEST_KEY)
+            self._append(NEW_ITEMS)
+            items = h.load_under(TEST_KEY)
+            self.assertEqual([x["messageId"] for x in items], ["new_u", "new_b"])
+
+    def test_append_preserves_existing_items(self):
+        module = self.module
+        with _TimelineHarness(module, self.file_attr, self.store_attr) as h:
+            h.seed(EXISTING_ITEMS, TEST_KEY)
+            h.store_under(TEST_KEY)
+            self._append(NEW_ITEMS)
+            items = h.load_under(TEST_KEY)
+            self.assertEqual(
+                [x["messageId"] for x in items],
+                ["old_1", "old_2", "old_3", "new_u", "new_b"],
+            )
+
+
+class WsApiChatTimelineSafetyTestCase(_AppendSafetyMixin, unittest.TestCase):
+    module_name = "ws_api"
+    append_name = "append_timeline"
+    file_attr = "TIMELINE_FILE"
+    store_attr = "timeline_store"
+
+
+class WsApiMemoryTimelineSafetyTestCase(_AppendSafetyMixin, unittest.TestCase):
+    module_name = "ws_api"
+    append_name = "append_memory_timeline"
+    file_attr = "MEMORY_TIMELINE_FILE"
+    store_attr = "memory_timeline_store"
+
+
+class HttpApiChatTimelineSafetyTestCase(_AppendSafetyMixin, unittest.TestCase):
+    module_name = "http_api"
+    append_name = "append_timeline"
+    file_attr = "TIMELINE_FILE"
+    store_attr = "timeline_store"
+
+
+class HttpApiMemoryTimelineSafetyTestCase(_AppendSafetyMixin, unittest.TestCase):
+    module_name = "http_api"
+    append_name = "append_memory_timeline"
+    file_attr = "MEMORY_TIMELINE_FILE"
+    store_attr = "memory_timeline_store"
+
+
+class StoreJsonCorruptionTestCase(unittest.TestCase):
+    """Both read spellings reject corruption under FND-02."""
+
+    def test_load_raises_on_json_error(self):
+        import logging
+        from secure_storage import DataCorruptionError
+
+        with patch.dict(os.environ, {"DATA_ENC_KEY": TEST_KEY}):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "x.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("not json at all")
+                store = SecureJsonStore(path, logging.getLogger("test"))
+                with self.assertRaises(DataCorruptionError):
+                    store.load(["DEFAULT"])
+
+    def test_load_strict_raises_on_json_error(self):
+        import logging
+        from secure_storage import DataCorruptionError
+
+        with patch.dict(os.environ, {"DATA_ENC_KEY": TEST_KEY}):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "x.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("not json at all")
+                store = SecureJsonStore(path, logging.getLogger("test"))
+                with self.assertRaises(DataCorruptionError):
+                    store.load_strict(["DEFAULT"])
+
+
 if __name__ == "__main__":
     unittest.main()

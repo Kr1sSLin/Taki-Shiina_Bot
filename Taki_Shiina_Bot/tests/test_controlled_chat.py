@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from controlled_model_fixture import checker_response
+from runtime_fixture import checker_response
 from services.chat_runtime import ChatRuntime, ChatFailed, get_chat_runtime
 from services.contracts import ChatCommand, Domain
 from services.controlled_response import ControlledJSONResponse

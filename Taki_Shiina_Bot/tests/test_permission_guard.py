@@ -227,7 +227,13 @@ record = logger.makeRecord(logger.name, logging.INFO, '', 1, '%s - \\"%s %s HTTP
 rendered = handler.format(handler.filters[0].filter(record))
 assert 'synthetic-private' not in rendered
 """
-        process = subprocess.run([sys.executable, "-B", "-c", script], capture_output=True, text=True, timeout=30)
+        process = subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            cwd=str(pathlib.Path(__file__).resolve().parents[1]),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         self.assertEqual(process.returncode, 0, process.stderr)
 
     def test_uvicorn_access_formatter_is_replaced_without_restoring_sensitive_http_args(self):
