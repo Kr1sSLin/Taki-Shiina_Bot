@@ -1,13 +1,23 @@
+from __future__ import annotations
+
 import datetime
 import os
 import re
+from typing import Any
 
 import httpx
 from services.privacy import redact_locations
 
 
 class WeatherService:
-    def __init__(self, base_dir, api_key, my_lat, my_lon, api_host=None):
+    def __init__(
+        self,
+        base_dir: str,
+        api_key: str | None,
+        my_lat: Any,
+        my_lon: Any,
+        api_host: str | None = None,
+    ):
         self.base_dir = base_dir
         self.api_key = api_key
         self.my_lat = my_lat
@@ -80,10 +90,10 @@ class WeatherService:
                     self.cache = {"info": info, "time": now}
                     return info
             return "【当前天气】：获取失败"
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, TimeoutError):
             return "【当前天气】：暂时无法获取"
 
-    def set_city(self, city):
+    def set_city(self, city: str):
         city = city.strip()
         if redact_locations(city) != city:
             raise ValueError("仅接受城市名称，不保存详细坐标")

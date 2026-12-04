@@ -32,7 +32,7 @@ class RefreshTokenStore:
                 return {"version": 1, "tokens": []}
             data.setdefault("tokens", [])
             return data
-        except Exception:
+        except (OSError, json.JSONDecodeError, ValueError, TypeError):
             return {"version": 1, "tokens": []}
 
     def _save(self, data: dict) -> None:

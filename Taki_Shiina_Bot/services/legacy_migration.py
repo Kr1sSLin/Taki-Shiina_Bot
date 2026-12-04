@@ -1,4 +1,6 @@
 """Read-only legacy memory inventory and fail-closed, repeatable import."""
+from __future__ import annotations
+
 import hashlib
 import json
 import logging
@@ -8,6 +10,7 @@ from collections import defaultdict
 from secure_storage import EncryptionConfig, SecureJsonStore
 from services.contracts import Domain
 from services.domain_cipher import DomainCipher
+from services.foundation_store import PermissionDenied
 from services.reliable_chat_store import ReliableChatStore
 
 
@@ -41,7 +44,7 @@ def _records(data: dict):
             yield owner, text, f"legacy-{digest}", f"legacy/pending/{digest[:16]}"
 
 
-def import_legacy_pending(data: dict, store: ReliableChatStore, *, allow_unverified=False) -> dict:
+def import_legacy_pending(data: dict, store: ReliableChatStore, *, allow_unverified: bool = False) -> dict:
     """Unknown provenance stays blocked; repeated inputs keep the same fact IDs."""
     created = 0
     checked = 0
@@ -51,11 +54,10 @@ def import_legacy_pending(data: dict, store: ReliableChatStore, *, allow_unverif
             source = source.replace("legacy/pending/", "legacy/unverified/")
         try:
             existing = store.fact_detail(owner, fact_id)
-        except Exception as exc:
+        except PermissionDenied as exc:
             # An absent ID is the only expected lookup failure. Other storage/key
             # failures must remain visible and abort the import.
-            from services.foundation_store import PermissionDenied
-            if not isinstance(exc, PermissionDenied) or "unavailable" not in str(exc):
+            if "unavailable" not in str(exc):
                 raise
             existing = None
         if existing is None:
@@ -91,7 +93,7 @@ def import_legacy_pending(data: dict, store: ReliableChatStore, *, allow_unverif
             "event_head": store.change_head()}
 
 
-def migrate_file(source: str, destination: str, key: bytes, *, allow_unverified=False) -> dict:
+def migrate_file(source: str, destination: str, key: bytes, *, allow_unverified: bool = False) -> dict:
     source = os.path.abspath(source)
     destination = os.path.abspath(destination)
     if source == destination:

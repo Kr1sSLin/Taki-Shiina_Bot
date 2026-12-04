@@ -13,6 +13,7 @@ import os
 import sqlite3
 import tempfile
 import time
+from typing import Any, Callable, Iterable
 
 from secure_storage import DataCorruptionError
 from services.contracts import ChatCommand, Domain, FactRef, new_id
@@ -70,7 +71,7 @@ _SCHEMA = (
 
 
 class FoundationStore:
-    def __init__(self, path: str, cipher: DomainCipher, *, busy_timeout: float | None = None, clock=time.time):
+    def __init__(self, path: str, cipher: DomainCipher, *, busy_timeout: float | None = None, clock: Callable[[], float] = time.time):
         # 显式参数优先；None 时读取部署环境变量（未设置/非法回退 0.5s）。
         if busy_timeout is None:
             busy_timeout = _busy_timeout_from_environment()
@@ -105,7 +106,7 @@ class FoundationStore:
         return conn
 
     @contextmanager
-    def _transaction(self, *, write=True):
+    def _transaction(self, *, write: bool = True):
         conn = None
         try:
             conn = self._connect()
@@ -126,7 +127,7 @@ class FoundationStore:
             if conn is not None:
                 conn.close()
 
-    def _meta(self, conn):
+    def _meta(self, conn: sqlite3.Connection):
         try:
             row = conn.execute("SELECT body FROM meta WHERE id='format'").fetchone()
         except sqlite3.DatabaseError as exc:
@@ -142,11 +143,11 @@ class FoundationStore:
             raise DataCorruptionError("unsupported SQL schema")
         return value
 
-    def _set_meta(self, conn, data):
+    def _set_meta(self, conn: sqlite3.Connection, data: dict[str, Any]):
         body = self.cipher.encrypt(Domain.DERIVED, "system", "format", data)
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('format',?)", (body,))
 
-    def _require_ready(self, conn):
+    def _require_ready(self, conn: sqlite3.Connection):
         if not self._meta(conn).get("permissions_ready", False):
             raise PermissionDenied("restored permissions must be verified before business writes")
 
@@ -170,7 +171,7 @@ class FoundationStore:
             job_id = self._enqueue(conn, owner, "extract", message_id, {"kind": "extract", "message_id": message_id, "turn_id": turn_id, "dependencies": []})
             return {"message_id": message_id, "turn_id": turn_id, "job_id": job_id, "duplicate": False}
 
-    def _enqueue(self, conn, owner, kind, key, payload, *, max_attempts=3):
+    def _enqueue(self, conn: sqlite3.Connection, owner: str, kind: str, key: str, payload: dict[str, Any], *, max_attempts: int = 3):
         dedupe = self.cipher.index("job", owner, kind, key)
         row = conn.execute("SELECT id FROM jobs WHERE dedupe=?", (dedupe,)).fetchone()
         if row:
@@ -180,7 +181,7 @@ class FoundationStore:
         conn.execute("INSERT INTO jobs VALUES (?,?,?,'pending',0,?,?,NULL,NULL,?)", (job_id, owner, dedupe, max_attempts, self.clock(), body))
         return job_id
 
-    def enqueue(self, owner: str, kind: str, key: str, payload: dict, *, dependencies: tuple[FactRef, ...] = (), max_attempts=3):
+    def enqueue(self, owner: str, kind: str, key: str, payload: dict, *, dependencies: tuple[FactRef, ...] = (), max_attempts: int = 3):
         if not 1 <= max_attempts <= 10:
             raise ValueError("retry budget must be between 1 and 10")
         owner_key = self.cipher.index("owner", owner)
@@ -189,14 +190,14 @@ class FoundationStore:
             self._require_ready(conn)
             return self._enqueue(conn, owner_key, kind, key, value, max_attempts=max_attempts)
 
-    def _fact(self, conn, owner, fact_id):
+    def _fact(self, conn: sqlite3.Connection, owner: str, fact_id: str):
         row = conn.execute("SELECT * FROM facts WHERE id=? AND owner=?", (fact_id, owner)).fetchone()
         if row is None:
             raise PermissionDenied("fact unavailable")
         data = self.cipher.decrypt(Domain(row["domain"]), owner, f"{fact_id}:{row['revision']}", row["body"])
         return row, data
 
-    def _eligible(self, conn, owner, dependencies):
+    def _eligible(self, conn: sqlite3.Connection, owner: str, dependencies: Iterable[dict[str, Any]]):
         if not self._meta(conn)["permissions_ready"]:
             return False
         for dependency in dependencies:
@@ -208,7 +209,7 @@ class FoundationStore:
                 return False
         return True
 
-    def put_fact(self, owner: str, fact_id: str, domain: Domain, data: dict, *, expected_revision: int, targets=("sync",)):
+    def put_fact(self, owner: str, fact_id: str, domain: Domain, data: dict, *, expected_revision: int, targets: Iterable[str] = ("sync",)):
         if domain not in (Domain.USER_FACT, Domain.CHARACTER_DAILY, Domain.OFFICIAL_LORE):
             raise ValueError("invalid fact domain")
         if not isinstance(data.get("enabled"), bool):
@@ -231,11 +232,11 @@ class FoundationStore:
             self._change(conn, owner_key, fact_id, revision, "created" if not old else "updated", targets)
             return revision
 
-    def _write_fact(self, conn, owner, fact_id, domain, revision, data):
+    def _write_fact(self, conn: sqlite3.Connection, owner: str, fact_id: str, domain: Domain, revision: int, data: dict[str, Any]):
         body = self.cipher.encrypt(domain, owner, f"{fact_id}:{revision}", data)
         conn.execute("INSERT OR REPLACE INTO facts VALUES (?,?,?,?,?)", (fact_id, owner, domain.value, revision, body))
 
-    def _change(self, conn, owner, entity_id, revision, action, targets):
+    def _change(self, conn: sqlite3.Connection, owner: str, entity_id: str, revision: int, action: str, targets: Iterable[str]):
         event_id = new_id()
         event = {"event_id": event_id, "entity_id": entity_id, "revision": revision, "action": action, "created_at": self.clock()}
         conn.execute("INSERT INTO events(id,owner,entity_id,body) VALUES (?,?,?,?)", (event_id, owner, entity_id, self.cipher.encrypt(Domain.EVENT, owner, event_id, event)))
@@ -246,7 +247,7 @@ class FoundationStore:
             conn.execute("INSERT INTO outbox VALUES (?,?,?,?)", (delivery_id, event_id, job_id, self.cipher.encrypt(Domain.DELIVERY, owner, delivery_id, payload)))
         return event_id
 
-    def set_permission(self, owner: str, fact_id: str, *, enabled: bool, expected_revision: int, targets=("sync",)):
+    def set_permission(self, owner: str, fact_id: str, *, enabled: bool, expected_revision: int, targets: Iterable[str] = ("sync",)):
         if not isinstance(enabled, bool):
             raise ValueError("permission must be boolean")
         owner_key = self.cipher.index("owner", owner)
@@ -263,7 +264,7 @@ class FoundationStore:
             self._change(conn, owner_key, fact_id, revision, "restored" if enabled else "disabled", targets)
             return revision
 
-    def read_fact(self, owner: str, fact_id: str, *, for_model=False):
+    def read_fact(self, owner: str, fact_id: str, *, for_model: bool = False):
         owner_key = self.cipher.index("owner", owner)
         with self._transaction(write=False) as conn:
             row, data = self._fact(conn, owner_key, fact_id)
@@ -271,7 +272,7 @@ class FoundationStore:
                 raise PermissionDenied("fact is disabled or restore permissions are unverified")
             return {"fact_id": fact_id, "revision": row["revision"], "domain": row["domain"], "data": data}
 
-    def search(self, owner: str, domain: Domain, query: str, *, limit=100):
+    def search(self, owner: str, domain: Domain, query: str, *, limit: int = 100):
         if not 1 <= limit <= 1000:
             raise ValueError("search bound must be between 1 and 1000")
         owner_key = self.cipher.index("owner", owner)
@@ -289,7 +290,7 @@ class FoundationStore:
                             return found
             return found
 
-    def claim(self, *, lease_seconds=30, kinds=None, can_deliver=None):
+    def claim(self, *, lease_seconds: float = 30, kinds: Iterable[str] | None = None, can_deliver: Callable[..., bool] | None = None):
         if not 0 < lease_seconds <= 300:
             raise ValueError("invalid lease duration")
         now = self.clock()
@@ -314,10 +315,10 @@ class FoundationStore:
                 return {"job_id": row["id"], "lease_token": token, "attempt": row["attempts"] + 1, "payload": payload}
         return None
 
-    def _claim_allowed(self, conn, row, payload, *, kinds=None, can_deliver=None):
+    def _claim_allowed(self, conn: sqlite3.Connection, row: Any, payload: dict[str, Any], *, kinds: Iterable[str] | None = None, can_deliver: Callable[..., bool] | None = None):
         return True
 
-    def finish(self, job_id: str, lease_token: str, *, succeeded: bool, retry_delay=1):
+    def finish(self, job_id: str, lease_token: str, *, succeeded: bool, retry_delay: float = 1):
         if not 0 <= retry_delay <= 3600:
             raise ValueError("invalid retry delay")
         with self._transaction() as conn:
@@ -333,7 +334,7 @@ class FoundationStore:
             conn.execute("UPDATE jobs SET status=?,available=?,lease_token=NULL,lease_until=NULL WHERE id=?", (status, self.clock() + retry_delay, job_id))
             return status
 
-    def defer_delivery(self, job_id: str, lease_token: str, *, retry_delay=1):
+    def defer_delivery(self, job_id: str, lease_token: str, *, retry_delay: float = 1):
         with self._transaction() as conn:
             self._require_ready(conn)
             row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -344,7 +345,7 @@ class FoundationStore:
                 raise PermissionDenied("only delivery can wait for a recipient")
             conn.execute("UPDATE jobs SET status='pending',attempts=attempts-1,available=?,lease_token=NULL,lease_until=NULL WHERE id=?", (self.clock() + retry_delay, job_id))
 
-    def renew(self, job_id: str, lease_token: str, *, lease_seconds=30):
+    def renew(self, job_id: str, lease_token: str, *, lease_seconds: float = 30):
         if not 0 < lease_seconds <= 300:
             raise ValueError("invalid lease duration")
         with self._transaction() as conn:

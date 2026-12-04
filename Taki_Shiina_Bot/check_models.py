@@ -12,6 +12,8 @@ def main() -> int:
         return 2
 
     import google.generativeai as genai
+    from google.api_core.exceptions import GoogleAPIError
+    from google.auth.exceptions import GoogleAuthError
 
     try:
         genai.configure(api_key=key)
@@ -19,7 +21,7 @@ def main() -> int:
         for model in genai.list_models():
             if "generateContent" in model.supported_generation_methods:
                 print(model.name)
-    except Exception as exc:
+    except (GoogleAPIError, GoogleAuthError, OSError, ValueError, RuntimeError, TypeError, AttributeError) as exc:
         # 不打印 SDK 异常正文，避免 URL 或凭据进入终端记录。
         print(f"查询失败：{type(exc).__name__}")
         return 1

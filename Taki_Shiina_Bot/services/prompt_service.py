@@ -1,10 +1,14 @@
 """Versioned persona. Legacy scene endpoints cannot invent current activities."""
+from __future__ import annotations
+
+from typing import Any
+
 from services.public_policy import PERSONA, PERSONA_VERSION, RELATIONSHIP_VERSION
 from services.permission_guard import PermissionGuard
 
 
 class PromptService:
-    def __init__(self, client, memory_service, notify_owner, scene_cache, user_memo, logger):
+    def __init__(self, client: Any, memory_service: Any, notify_owner: Any, scene_cache: dict[Any, Any], user_memo: Any, logger: Any):
         self.client = client
         self.memory_service = memory_service
         self.notify_owner = notify_owner
@@ -13,23 +17,23 @@ class PromptService:
         self.logger = logger
         self.permission_guard = getattr(memory_service, "permission_guard", None) or PermissionGuard(getattr(memory_service, "base_dir", None))
 
-    def invalidate_scene(self, user_id):
+    def invalidate_scene(self, user_id: Any):
         self.scene_cache.pop(user_id, None)
         self.scene_cache.pop(str(user_id), None)
 
-    async def generate_scene(self, user_id):
+    async def generate_scene(self, user_id: Any):
         # Old schedulers/admin endpoints cannot invent an unrecorded activity.
         self.permission_guard.owner_context_allowed(user_id)
         self.invalidate_scene(user_id)
         return ""
 
-    async def get_random_scene(self, user_id):
+    async def get_random_scene(self, user_id: Any):
         return await self.generate_scene(user_id)
 
-    async def refresh_scene(self, user_id):
+    async def refresh_scene(self, user_id: Any):
         return await self.generate_scene(user_id)
 
-    async def get_system_prompt(self, user_id, *, allow_private_context=True):
+    async def get_system_prompt(self, user_id: Any, *, allow_private_context: bool = True):
         self.permission_guard.owner_context_allowed(user_id)
         self.invalidate_scene(user_id)
         # Unmapped legacy profile/memo/scene prose is not qualified evidence.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import os
 import tempfile
@@ -56,12 +57,12 @@ def load_encryption_config() -> EncryptionConfig:
     key = None
     try:
         key = _b64_decode(raw_key)
-    except Exception:
-        pass
+    except (ValueError, binascii.Error):
+        key = None
     if key is None or len(key) not in (16, 24, 32):
         try:
             key = bytes.fromhex(raw_key)
-        except Exception as exc:
+        except ValueError as exc:
             raise DataKeyError("DATA_ENC_KEY 格式错误（需 base64 或 hex）") from exc
 
     if key is None or len(key) not in (16, 24, 32):
@@ -83,7 +84,7 @@ def _is_encrypted_payload(obj: Any) -> bool:
 
 
 class SecureJsonStore:
-    def __init__(self, path: str, logger, config: EncryptionConfig | None = None):
+    def __init__(self, path: str, logger: Any, config: EncryptionConfig | None = None):
         self.path = path
         self.logger = logger
         self.config = config or load_encryption_config()
@@ -184,7 +185,7 @@ class SecureJsonStore:
         except OSError as exc:
             raise DataReadError("数据文件读取失败") from exc
 
-    def _decode(self, payload):
+    def _decode(self, payload: Any):
         if isinstance(payload, dict) and any(k in payload for k in ("ver", "alg", "nonce", "ciphertext")):
             return scrub_locations(self._decrypt(payload)), True
         return scrub_locations(payload), False

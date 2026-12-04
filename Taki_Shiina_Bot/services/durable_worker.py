@@ -17,7 +17,7 @@ import logging
 import math
 import re
 import time
-from typing import Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping
 
 current_job = ContextVar("durable_job", default=None)
 
@@ -37,7 +37,7 @@ class DeferredJob:
     pass
 
 
-def log_job_failure(logger, phase, error, job=None):
+def log_job_failure(logger: Any, phase: str, error: BaseException, job: dict[str, Any] | None = None):
     code = sqlite_error_code(error)
     kind = (job or {}).get("payload", {}).get("kind")
     kind = kind if kind in {"chat", "extract", "deliver", "daily", "proactive", "interaction_reconcile"} else "unknown"
@@ -52,16 +52,16 @@ def log_job_failure(logger, phase, error, job=None):
 class DurableWorker:
     def __init__(
         self,
-        store,
+        store: Any,
         handlers: Mapping[str, Callable[[dict], Awaitable[object]]],
         *,
         lease_seconds: float = 30,
         renew_interval: float | None = None,
         poll_interval: float = 1,
         retry_delay: float = 1,
-        sleep=asyncio.sleep,
-        clock=time.monotonic,
-        logger=None,
+        sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+        clock: Callable[[], float] = time.monotonic,
+        logger: Any = None,
     ):
         renew_interval = lease_seconds / 3 if renew_interval is None else renew_interval
         for value in (lease_seconds, renew_interval, poll_interval, retry_delay):
@@ -87,7 +87,7 @@ class DurableWorker:
         self._stopping = asyncio.Event()
         self._run_lock = asyncio.Lock()
 
-    def _log_failure(self, phase, error, job=None):
+    def _log_failure(self, phase: str, error: BaseException, job: dict[str, Any] | None = None):
         log_job_failure(self.logger, phase, error, job)
 
     def start(self):
@@ -97,7 +97,7 @@ class DurableWorker:
             self._task = asyncio.create_task(self._run(), name="durable-worker")
         return self._task
 
-    async def stop(self, *, timeout=5):
+    async def stop(self, *, timeout: float = 5):
         """Cancel local work and wait at most timeout; its lease remains retryable.
 
         Returns False if an uncooperative handler still needs to finish cancelling.
@@ -149,7 +149,7 @@ class DurableWorker:
             await self._execute(job, handler, lease_deadline=claim_started + self.lease_seconds)
             return True
 
-    async def _renew(self, job, lease_deadline):
+    async def _renew(self, job: dict[str, Any], lease_deadline: float):
         while True:
             deadline = min(self.clock() + self.renew_interval, lease_deadline - min(1, self.lease_seconds / 10))
             await self.sleep(max(0, deadline - self.clock()))
@@ -179,13 +179,13 @@ class DurableWorker:
                 break
 
     @staticmethod
-    async def _cancel_tasks(*tasks):
+    async def _cancel_tasks(*tasks: asyncio.Task[Any]):
         for task in tasks:
             if not task.done():
                 task.cancel()
         return await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _execute(self, job, handler, *, lease_deadline=None):
+    async def _execute(self, job: dict[str, Any], handler: Callable[[dict[str, Any]], Awaitable[object]], *, lease_deadline: float | None = None):
         if lease_deadline is not None and self.clock() >= lease_deadline - min(1, self.lease_seconds / 10):
             self._log_failure("renewal", VersionConflict("worker lease renewal deadline exceeded"), job)
             return

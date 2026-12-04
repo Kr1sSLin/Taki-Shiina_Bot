@@ -844,5 +844,113 @@ print(job['payload']['turn_id'] if job else 'none')
         self.assertEqual(result["requestIds"], ["request-legacy-text"])
 
 
+class ReliableChatStoreHookProbeTests(unittest.TestCase):
+    """AC-P2-02: Fault-injection probes proving collaborators dynamically look up facade hooks."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="tks-hook-probe-")
+        self.addCleanup(self.temp.cleanup)
+        self.path = str(pathlib.Path(self.temp.name) / "chat.db")
+        self.cipher = DomainCipher(b"p" * 32)
+        self.now = 2000.0
+        self.store = ReliableChatStore(self.path, self.cipher, busy_timeout=1, clock=lambda: self.now)
+
+    def _command(self, identity: str, *, owner: str = "owner", intent: str = "chat", metadata=None) -> ChatCommand:
+        return ChatCommand(
+            owner,
+            f"probe-req-{identity}",
+            f"probe-client-{identity}",
+            "ws-device",
+            f"probe input {identity}",
+            intent=intent,
+            metadata=metadata,
+        )
+
+    def test_hook_probe_enqueue_dynamic_lookup_via_accept(self):
+        hits = []
+
+        def probe(*args, **kwargs):
+            hits.append((args, kwargs))
+            raise OSError("probe:_enqueue")
+
+        with patch.object(self.store, "_enqueue", side_effect=probe):
+            with self.assertRaisesRegex(OSError, "probe:_enqueue"):
+                self.store.accept([self._command("enqueue")])
+        self.assertGreaterEqual(len(hits), 1)
+
+    def test_hook_probe_change_dynamic_lookup_via_commit_reply(self):
+        self.store.accept([self._command("change")])
+        job = self.store.claim(kinds={"chat"})
+        snapshot = self.store.begin_turn(job)
+        hits = []
+
+        def probe(*args, **kwargs):
+            hits.append((args, kwargs))
+            raise OSError("probe:_change")
+
+        with patch.object(self.store, "_change", side_effect=probe):
+            with self.assertRaisesRegex(OSError, "probe:_change"):
+                self.store.commit_reply(job, snapshot, {"reply": "synthetic probe reply"})
+        self.assertGreaterEqual(len(hits), 1)
+
+    def test_hook_probe_set_meta_dynamic_lookup_via_mark_restored(self):
+        hits = []
+
+        def probe(*args, **kwargs):
+            hits.append((args, kwargs))
+            raise OSError("probe:_set_meta")
+
+        with patch.object(self.store, "_set_meta", side_effect=probe):
+            with self.assertRaisesRegex(OSError, "probe:_set_meta"):
+                self.store.mark_restored()
+        self.assertGreaterEqual(len(hits), 1)
+
+    def test_hook_probe_check_reply_delivery_dynamic_lookup_via_history_page_and_turn_result(self):
+        receipt = self.store.accept([self._command("delivery-check")])[0]
+        job = self.store.claim(kinds={"chat"})
+        snapshot = self.store.begin_turn(job)
+        self.store.commit_reply(job, snapshot, {"reply": "synthetic probe reply"})
+
+        history_hits = []
+
+        def probe_history(*args, **kwargs):
+            history_hits.append((args, kwargs))
+            raise OSError("probe:_check_reply_delivery:history_page")
+
+        with patch.object(self.store, "_check_reply_delivery", side_effect=probe_history):
+            with self.assertRaisesRegex(OSError, "probe:_check_reply_delivery:history_page"):
+                self.store.history_page("owner", [])
+        self.assertGreaterEqual(len(history_hits), 1)
+
+        turn_hits = []
+
+        def probe_turn(*args, **kwargs):
+            turn_hits.append((args, kwargs))
+            raise PermissionDenied("probe:_check_reply_delivery:turn_result")
+
+        with patch.object(self.store, "_check_reply_delivery", side_effect=probe_turn):
+            with self.assertRaisesRegex(PermissionDenied, "probe:_check_reply_delivery:turn_result"):
+                self.store.turn_result("owner", receipt["turn_id"])
+        self.assertGreaterEqual(len(turn_hits), 1)
+
+    def test_hook_probe_confirm_payment_dynamic_lookup_via_confirm_interaction(self):
+        gift = self._command(
+            "confirm-payment",
+            intent="interaction",
+            metadata={"item": {"id": "coffee"}, "attachment": ""},
+        )
+        self.store.accept([gift], delay=20)
+        hits = []
+
+        def probe(*args, **kwargs):
+            hits.append((args, kwargs))
+            raise OSError("probe:_confirm_payment")
+
+        with patch.object(self.store, "_confirm_payment", side_effect=probe):
+            with self.assertRaisesRegex(OSError, "probe:_confirm_payment"):
+                self.store.confirm_interaction("owner", gift.request_id)
+        self.assertGreaterEqual(len(hits), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

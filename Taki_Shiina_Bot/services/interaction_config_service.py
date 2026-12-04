@@ -386,7 +386,7 @@ def validate_config(config: Any) -> dict[str, Any]:
 # ===================== 服务 =====================
 
 class InteractionConfigService:
-    def __init__(self, config_dir: str, logger, filename: str = DEFAULT_CONFIG_FILENAME, *, initialize=False):
+    def __init__(self, config_dir: str, logger: Any, filename: str = DEFAULT_CONFIG_FILENAME, *, initialize: bool = False):
         self.config_dir = config_dir
         self.path = os.path.join(config_dir, filename)
         self.last_good_path = self.path + ".last-good"
@@ -421,7 +421,7 @@ class InteractionConfigService:
         finally:
             self._lock.release()
 
-    def _write_atomic(self, config, path=None):
+    def _write_atomic(self, config: dict[str, Any], path: str | None = None):
         target = path or self.path
         fd, tmp = tempfile.mkstemp(prefix=".gamification-", dir=self.config_dir)
         try:
@@ -435,10 +435,10 @@ class InteractionConfigService:
                 os.unlink(tmp)
 
     @staticmethod
-    def _contents(config):
+    def _contents(config: dict[str, Any]):
         return {key: config[key] for key in ("version", *CONFIG_SECTIONS)}
 
-    def _read(self, path):
+    def _read(self, path: str):
         with open(path, encoding="utf-8") as handle:
             raw = json.load(handle)
         _require(isinstance(raw, dict) and all(key in raw for key in CONFIG_SECTIONS), "配置段缺失")
@@ -446,7 +446,7 @@ class InteractionConfigService:
         config["updated_at"] = raw.get("updated_at", config["updated_at"])
         return config
 
-    def _publish(self, config):
+    def _publish(self, config: dict[str, Any]):
         # 审计版本不可覆盖；两份持久副本均写成才向管理调用方报告成功。
         archive = self.path + f".revision-{config['revision']}"
         if not os.path.exists(archive):
@@ -456,7 +456,7 @@ class InteractionConfigService:
         self._cached = config
         self.degraded = False
 
-    def _next_revision(self, current):
+    def _next_revision(self, current: int):
         prefix = os.path.basename(self.path) + ".revision-"
         revisions = [int(name[len(prefix):]) for name in os.listdir(self.config_dir)
                      if name.startswith(prefix) and name[len(prefix):].isdigit()]
@@ -496,7 +496,7 @@ class InteractionConfigService:
         items = [item for item in self.get_config()["interaction_items"] if item["is_active"]]
         return sorted(items, key=lambda entry: (entry["sort_order"], entry["id"]))
 
-    def get_item(self, item_id):
+    def get_item(self, item_id: str):
         return next((item for item in self.get_config()["interaction_items"] if item["id"] == item_id), None)
 
     def _non_payment_config(self):
@@ -512,21 +512,21 @@ class InteractionConfigService:
     def get_points_rules(self):
         return self._non_payment_config()["points_rules"]
 
-    def get_prompt_template(self, template_id):
+    def get_prompt_template(self, template_id: str):
         return self.get_config()["prompt_templates"].get(template_id)
 
-    def render_prompt(self, item, *, config=None):
+    def render_prompt(self, item: dict[str, Any], *, config: dict[str, Any] | None = None):
         config = config if config is not None else self.get_config()
         template = config["prompt_templates"][item.get("prompt_template_id") or item["id"]]
         return template.format(item_name=item.get("name", ""), item_icon=item.get("icon", ""),
                                cost_points=item["cost_points"], item_id=item["id"])
 
-    def interaction_snapshot(self, item_id):
+    def interaction_snapshot(self, item_id: str):
         config = self.get_config()
         item = next((item for item in config["interaction_items"] if item["id"] == item_id), None)
         return config, item
 
-    def update_sections(self, payload, *, expected_revision=None):
+    def update_sections(self, payload: dict[str, Any], *, expected_revision: int | None = None):
         with self._publication_lock():
             unknown = set(payload) - set(CONFIG_SECTIONS)
             if unknown:
@@ -539,6 +539,6 @@ class InteractionConfigService:
             self._publish(config)
             return copy.deepcopy(config)
 
-    def reset_to_default(self, *, expected_revision=None):
+    def reset_to_default(self, *, expected_revision: int | None = None):
         return self.update_sections({key: default_config()[key] for key in CONFIG_SECTIONS},
                                     expected_revision=expected_revision)

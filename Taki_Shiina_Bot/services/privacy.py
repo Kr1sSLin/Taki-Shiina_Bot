@@ -13,6 +13,7 @@ import html
 from io import BytesIO
 import json
 import re
+from typing import Any
 from urllib.parse import unquote
 import warnings
 
@@ -80,12 +81,12 @@ def _decode_text(text: str) -> str:
 
 
 def _redact_plain(text: str) -> str:
-    def replace_pair(match):
+    def replace_pair(match: re.Match[str]) -> str:
         first, second = abs(float(match[1])), abs(float(match[2]))
         valid = (first <= 180 and second <= 90) or (first <= 90 and second <= 180)
         return REMOVED_LOCATION if valid else match[0]
 
-    def replace_url(match):
+    def replace_url(match: re.Match[str]) -> str:
         url = match[0]
         if _MAP_URL.search(url) or _PAIR.search(url) or _REVERSE_PAIR.search(url) or _FIELD.search(url):
             return REMOVED_LOCATION
@@ -122,7 +123,7 @@ def redact_locations(text: str) -> str:
     return cleaned if cleaned != decoded else text
 
 
-def scrub_locations(value):
+def scrub_locations(value: Any) -> Any:
     """Recursively sanitise existing JSON-compatible storage/model payloads."""
     if isinstance(value, str):
         return redact_locations(value)
@@ -173,5 +174,5 @@ def strip_image_metadata(image_bytes: bytes) -> bytes:
                 return output.getvalue()
     except PrivacyBoundaryError:
         raise
-    except Exception:
+    except (OSError, ValueError, TypeError, Warning, SyntaxError, RuntimeError, BufferError, EOFError):
         raise PrivacyBoundaryError("Image metadata could not be removed safely") from None

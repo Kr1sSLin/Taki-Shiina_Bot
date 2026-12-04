@@ -1,15 +1,18 @@
 """PRD-02 eligibility. Scores, evidence, time and permission are independent."""
+from __future__ import annotations
+
 from datetime import datetime, timezone
 import math
 import re
+from typing import Any
 import unicodedata
 
 
-def normalized(value):
+def normalized(value: str):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", value).casefold()).strip("。.!！")
 
 
-def memory_control(text):
+def memory_control(text: str):
     text = text.strip().strip("。.!！")
     restore = re.fullmatch(r"(.{1,200})(?:可以重新记着了|可以重新用了|可以再提了)", text)
     if restore:
@@ -18,7 +21,7 @@ def memory_control(text):
     return match.groups() if match else None
 
 
-def timestamp(value):
+def timestamp(value: Any):
     if value is None:
         return None
     if isinstance(value, bool):
@@ -38,7 +41,7 @@ def timestamp(value):
 def initial_weight():
     return 6
 
-def eligible(data, now, *, domain="user_fact", lore_version=None, historical=False):
+def eligible(data: dict[str, Any], now: float, *, domain: str = "user_fact", lore_version: Any = None, historical: bool = False):
     legacy_approved = (domain == "user_fact" and data.get("legacy_source") == "user_memories.json"
                        and data.get("legacy_use_approved") is True and data.get("truth_status") == "pending")
     if domain == "user_fact" and data.get("subject") != "user":
@@ -75,11 +78,11 @@ TEMPORAL_RECALL_QUERY = re.compile(
     r"|(?:计划日期过了[，,])?我说过(?:自己)?已经(?:拿到|买到|订到)[^。？！？，；\n]{1,12}吗"
     r"|(?:请)?(?:最后)?把现在(?:和|与)计划分开说"
 )
-def is_temporal_recall_query(text):
+def is_temporal_recall_query(text: str):
     return TEMPORAL_RECALL_QUERY.fullmatch(text.strip().rstrip("。？！?!")) is not None
 
 
-def relevance(query, text):
+def relevance(query: str, text: str):
     """Small deterministic lexical rank; no model is given ineligible bodies."""
     # 同义归一仅用于排序，不改变事实身份、证据和权限目标匹配。
     query, text = (normalized(value).replace("用户", "").replace("画画", "绘画") for value in (query, text))

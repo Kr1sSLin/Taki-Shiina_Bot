@@ -1,6 +1,10 @@
 """Bind model semantics to trusted candidate versions and relative-day windows."""
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 import re
+from typing import Any
 
 from services.memory_policy import timestamp
 from services.input_budget import CANDIDATE_BYTES, CANDIDATE_COUNT, ModelBudgetExceeded, json_bytes
@@ -64,12 +68,19 @@ class ExtractionFault(ModelBudgetExceeded):
 
 
 class ExtractionRepair:
-    def __init__(self):
+    def __init__(self) -> None:
         self.used = False
 
 
-def candidate_pages(candidates, *, page_bytes=CANDIDATE_BYTES, page_count=CANDIDATE_COUNT):
-    pages, page, size = [], [], 2
+def candidate_pages(
+    candidates: Iterable[dict[str, Any]],
+    *,
+    page_bytes: int = CANDIDATE_BYTES,
+    page_count: int = CANDIDATE_COUNT,
+) -> list[list[dict[str, Any]]]:
+    pages: list[list[dict[str, Any]]] = []
+    page: list[dict[str, Any]] = []
+    size = 2
     for candidate in candidates:
         cost = json_bytes(candidate) + 2
         if cost + 2 > CANDIDATE_BYTES:
@@ -86,7 +97,7 @@ def candidate_pages(candidates, *, page_bytes=CANDIDATE_BYTES, page_count=CANDID
     return pages
 
 
-def scan_matches(payload, page, text):
+def scan_matches(payload: Any, page: Sequence[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     matches = payload.get("matches") if isinstance(payload, dict) else None
     if not isinstance(matches, list):
         raise ExtractionFault("invalid_fields")
@@ -105,81 +116,142 @@ def scan_matches(payload, page, text):
     return matches
 
 
-def adjudicated_facts(payload, candidates, matches, facts, text, windows):
+def _consume_new_fact(facts: Sequence[Any], index: Any, seen_new: set[int], text: str) -> dict[str, Any]:
+    if type(index) is not int or not 0 <= index < len(facts) or index in seen_new:
+        raise ExtractionFault("relation_coverage")
+    seen_new.add(index)
+    item = facts[index]
+    if (
+        not isinstance(item, dict)
+        or not isinstance(item.get("text"), str)
+        or not item["text"].strip()
+        or not isinstance(item.get("evidence"), str)
+        or not item["evidence"].strip()
+        or item["evidence"] not in text
+        or item.get("subject") != "user"
+        or item.get("assertion") not in ("explicit", "inferred")
+        or item.get("temporal_type") not in ("past_event", "current_state", "preference", "plan")
+        or (item.get("temporal_validity") is not None and not isinstance(item["temporal_validity"], dict))
+    ):
+        raise ExtractionFault("evidence_span")
+    return {key: value for key, value in item.items() if key not in ("fact_id", "expected_revision", "target_text", "operation")}
+
+
+def _merge_evidence_span(text: str, relation_evidence: str, new_item: dict[str, Any] | None) -> str:
+    if not new_item:
+        return relation_evidence
+    start = min(text.index(relation_evidence), text.index(new_item["evidence"]))
+    end = max(text.index(relation_evidence) + len(relation_evidence), text.index(new_item["evidence"]) + len(new_item["evidence"]))
+    return text[start:end]
+
+
+def _evidence_matches_previous(item: dict[str, Any], previous: dict[str, Any]) -> bool:
+    validity = item.get("temporal_validity") or {}
+    previous_validity = previous.get("temporal_validity") or {}
+    return (
+        item.get("temporal_type") == previous["temporal_type"]
+        and all(timestamp(validity.get(key)) == timestamp(previous_validity.get(key)) for key in ("from", "until"))
+    )
+
+
+def _build_linked_fact(
+    operation: str,
+    identity: str,
+    previous: dict[str, Any],
+    relation: dict[str, Any],
+    new: dict[str, Any] | None,
+    text: str,
+) -> tuple[dict[str, Any] | None, str | None]:
+    if operation in ("correct", "change", "evidence") and new is None:
+        raise ExtractionFault("relation_coverage")
+    if operation in ("correct", "change") and new["assertion"] != "explicit":
+        raise ExtractionFault("evidence_span")
+    if operation == "confirm" and previous.get("truth_status") != "disputed":
+        raise ExtractionFault("relation_coverage")
+    if operation in ("dispute", "confirm"):
+        item: dict[str, Any] = {key: previous[key] for key in ("text", "temporal_type", "temporal_validity")}
+        item.update(subject="user", assertion="inferred" if operation == "dispute" else "explicit")
+    else:
+        item = new  # type: ignore[assignment]
+    evidence = _merge_evidence_span(text, relation["evidence"], new)
+    item.update(fact_id=identity, operation=operation, evidence=evidence)
+    if operation == "evidence" and not _evidence_matches_previous(item, previous):
+        return None, identity
+    return item, None
+
+
+def _adjudicate_link(
+    link: Any,
+    old: dict[str, dict[str, Any]],
+    relations: dict[str, dict[str, Any]],
+    facts: Sequence[Any],
+    text: str,
+    seen_old: set[str],
+    seen_new: set[int],
+) -> tuple[dict[str, Any] | None, str | None]:
+    if not isinstance(link, dict):
+        raise ExtractionFault("invalid_fields")
+    identity, operation, index = link.get("fact_id"), link.get("operation"), link.get("new_id")
+    if not isinstance(identity, str) or identity not in relations or identity in seen_old:
+        raise ExtractionFault("candidate_identity")
+    seen_old.add(identity)
+    relation, previous = relations[identity], old[identity]
+    if operation == "unrelated":
+        if index is not None:
+            raise ExtractionFault("relation_coverage")
+        return None, None
+    if operation == "defer":
+        if index is not None:
+            _consume_new_fact(facts, index, seen_new, text)
+        return None, identity
+    if operation not in (relation["operation"], "dispute"):
+        raise ExtractionFault("relation_coverage")
+    new = _consume_new_fact(facts, index, seen_new, text) if index is not None else None
+    return _build_linked_fact(operation, identity, previous, relation, new, text)
+
+
+def _adjudicate_new_decisions(
+    decisions: Sequence[Any],
+    facts: Sequence[Any],
+    seen_new: set[int],
+    text: str,
+) -> list[dict[str, Any]]:
+    retained: list[dict[str, Any]] = []
+    for decision in decisions:
+        if not isinstance(decision, dict) or decision.get("action") not in ("retain", "defer"):
+            raise ExtractionFault("invalid_fields")
+        index = decision.get("new_id")
+        item = _consume_new_fact(facts, index, seen_new, text)
+        if decision["action"] == "retain":
+            if facts[index].get("operation", "evidence") != "evidence" or facts[index].get("target_text"):
+                raise ExtractionFault("relation_coverage")
+            retained.append(item)
+    return retained
+
+
+def adjudicated_facts(
+    payload: Any,
+    candidates: Sequence[dict[str, Any]],
+    matches: Sequence[dict[str, Any]],
+    facts: Sequence[Any],
+    text: str,
+    windows: dict[str, dict[str, Any]],
+) -> tuple[list[Any], list[str]]:
     if not isinstance(payload, dict) or not isinstance(payload.get("links"), list) or not isinstance(payload.get("new"), list):
         raise ExtractionFault("invalid_fields")
     old = {item["fact_id"]: item for item in candidates}
     relations = {item["fact_id"]: item for item in matches}
-    seen_old, seen_new, result, deferred = set(), set(), [], []
-
-    def consume(index):
-        if type(index) is not int or not 0 <= index < len(facts) or index in seen_new:
-            raise ExtractionFault("relation_coverage")
-        seen_new.add(index)
-        item = facts[index]
-        if (not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip()
-                or not isinstance(item.get("evidence"), str) or not item["evidence"].strip()
-                or item["evidence"] not in text or item.get("subject") != "user"
-                or item.get("assertion") not in ("explicit", "inferred")
-                or item.get("temporal_type") not in ("past_event", "current_state", "preference", "plan")
-                or (item.get("temporal_validity") is not None and not isinstance(item["temporal_validity"], dict))):
-            raise ExtractionFault("evidence_span")
-        return {key: value for key, value in item.items() if key not in ("fact_id", "expected_revision", "target_text", "operation")}
-
+    seen_old: set[str] = set()
+    seen_new: set[int] = set()
+    result: list[dict[str, Any]] = []
+    deferred: list[str] = []
     for link in payload["links"]:
-        if not isinstance(link, dict):
-            raise ExtractionFault("invalid_fields")
-        identity, operation, index = link.get("fact_id"), link.get("operation"), link.get("new_id")
-        if not isinstance(identity, str) or identity not in relations or identity in seen_old:
-            raise ExtractionFault("candidate_identity")
-        seen_old.add(identity)
-        relation, previous = relations[identity], old[identity]
-        if operation == "unrelated":
-            if index is not None:
-                raise ExtractionFault("relation_coverage")
-            continue
-        if operation == "defer":
-            if index is not None:
-                consume(index)
-            deferred.append(identity)
-            continue
-        if operation not in (relation["operation"], "dispute"):
-            raise ExtractionFault("relation_coverage")
-        new = consume(index) if index is not None else None
-        if operation in ("correct", "change", "evidence") and new is None:
-            raise ExtractionFault("relation_coverage")
-        if operation in ("correct", "change") and new["assertion"] != "explicit":
-            raise ExtractionFault("evidence_span")
-        if operation == "confirm" and previous.get("truth_status") != "disputed":
-            raise ExtractionFault("relation_coverage")
-        if operation in ("dispute", "confirm"):
-            item = {key: previous[key] for key in ("text", "temporal_type", "temporal_validity")}
-            item.update(subject="user", assertion="inferred" if operation == "dispute" else "explicit")
-        else:
-            item = new
-        evidence = relation["evidence"]
-        if new:
-            start = min(text.index(evidence), text.index(new["evidence"]))
-            end = max(text.index(evidence) + len(evidence), text.index(new["evidence"]) + len(new["evidence"]))
-            evidence = text[start:end]
-        item.update(fact_id=identity, operation=operation, evidence=evidence)
-        if operation == "evidence":
-            validity = item.get("temporal_validity") or {}
-            previous_validity = previous.get("temporal_validity") or {}
-            if (item.get("temporal_type") != previous["temporal_type"]
-                    or any(timestamp(validity.get(key)) != timestamp(previous_validity.get(key)) for key in ("from", "until"))):
-                deferred.append(identity)
-                continue
-        result.append(item)
-    for decision in payload["new"]:
-        if not isinstance(decision, dict) or decision.get("action") not in ("retain", "defer"):
-            raise ExtractionFault("invalid_fields")
-        index = decision.get("new_id")
-        item = consume(index)
-        if decision["action"] == "retain":
-            if facts[index].get("operation", "evidence") != "evidence" or facts[index].get("target_text"):
-                raise ExtractionFault("relation_coverage")
+        item, deferred_id = _adjudicate_link(link, old, relations, facts, text, seen_old, seen_new)
+        if item is not None:
             result.append(item)
+        if deferred_id is not None:
+            deferred.append(deferred_id)
+    result.extend(_adjudicate_new_decisions(payload["new"], facts, seen_new, text))
     if len(result) > 20:
         raise ExtractionFault("output_budget")
     if seen_old != set(relations) or seen_new != set(range(len(facts))):
@@ -187,7 +259,7 @@ def adjudicated_facts(payload, candidates, matches, facts, text, windows):
     return bind_extractions(result, candidates, text, windows), deferred
 
 
-def relative_day_windows(text, now):
+def relative_day_windows(text: str, now: Any) -> dict[str, dict[str, Any]]:
     """A day window limits current use; it does not assert recovery/completion."""
     if now is None:
         return {}
@@ -201,7 +273,7 @@ def relative_day_windows(text, now):
     }
 
 
-def validate_extracted_facts(facts, text):
+def validate_extracted_facts(facts: list[Any], text: str) -> list[Any]:
     for item in facts:
         if not isinstance(item, dict):
             continue  # 旧字符串仍由存储层作为未验证候选处理。
@@ -224,45 +296,79 @@ def validate_extracted_facts(facts, text):
     return facts
 
 
-def bind_extractions(payload, candidates, text, windows):
+def _can_align_day_window(item: dict[str, Any], target: Any, text: str) -> bool:
+    validity = item.get("temporal_validity")
+    evidence = item.get("evidence")
+    return (
+        isinstance(validity, dict)
+        and isinstance(evidence, str)
+        and bool(evidence)
+        and evidence in text
+        and item.get("subject") == "user"
+        and item.get("assertion") == "explicit"
+        and item.get("temporal_type") in ("plan", "current_state")
+        and (not target or item.get("operation") == "change")
+        and validity.get("precision") != "ongoing"
+        and validity.get("until") is None
+    )
+
+
+def _align_relative_day_window(
+    item: dict[str, Any],
+    target: Any,
+    text: str,
+    windows: dict[str, dict[str, Any]],
+) -> None:
+    if not _can_align_day_window(item, target, text):
+        return
+    validity = item["temporal_validity"]
+    evidence = item["evidence"]
+    expression = validity.get("expression")
+    window = windows.get(expression) if isinstance(expression, str) else None
+    mentioned = [day for day in windows if day in evidence]
+    if not window or mentioned != [expression]:
+        return
+    try:
+        start = timestamp(validity.get("from"))
+    except (ValueError, TypeError, AttributeError, OverflowError) as error:
+        raise ExtractionFault("time_relation") from error
+    if start is None or start == timestamp(window["from"]):
+        item["temporal_validity"] = {**validity, **window}
+
+
+def _bind_single_extraction(
+    item: Any,
+    allowed: dict[str, dict[str, Any]],
+    text: str,
+    windows: dict[str, dict[str, Any]],
+) -> Any:
+    if isinstance(item, str):
+        return item  # Legacy strings remain unverified/pending in storage.
+    if not isinstance(item, dict):
+        raise ExtractionFault("invalid_fields")
+    bound_item = dict(item)
+    target = bound_item.get("fact_id")
+    if target is not None:
+        if not isinstance(target, str) or target not in allowed:
+            raise ExtractionFault("candidate_identity")
+        # The model selects an identity, never its CAS version. The store
+        # still rejects this snapshot version if it changed during the call.
+        bound_item["expected_revision"] = allowed[target]["revision"]
+    else:
+        bound_item.pop("expected_revision", None)
+    _align_relative_day_window(bound_item, target, text, windows)
+    return bound_item
+
+
+def bind_extractions(
+    payload: Any,
+    candidates: Sequence[dict[str, Any]],
+    text: str,
+    windows: dict[str, dict[str, Any]],
+) -> list[Any]:
     # Keep the existing list-returning entry point and legacy array responses.
     facts = payload.get("facts") if isinstance(payload, dict) else payload
     if not isinstance(facts, list):
         raise ExtractionFault("invalid_fields")
     allowed = {candidate["fact_id"]: candidate for candidate in candidates}
-    bound = []
-    for item in facts:
-        if isinstance(item, str):
-            bound.append(item)  # Legacy strings remain unverified/pending in storage.
-            continue
-        if not isinstance(item, dict):
-            raise ExtractionFault("invalid_fields")
-        item = dict(item)
-        target = item.get("fact_id")
-        if target is not None:
-            if not isinstance(target, str) or target not in allowed:
-                raise ExtractionFault("candidate_identity")
-            # The model selects an identity, never its CAS version. The store
-            # still rejects this snapshot version if it changed during the call.
-            item["expected_revision"] = allowed[target]["revision"]
-        else:
-            item.pop("expected_revision", None)
-        validity = item.get("temporal_validity")
-        evidence = item.get("evidence")
-        if (isinstance(validity, dict) and isinstance(evidence, str) and evidence and evidence in text
-                and item.get("subject") == "user" and item.get("assertion") == "explicit"
-                and item.get("temporal_type") in ("plan", "current_state")
-                and (not target or item.get("operation") == "change")
-                and validity.get("precision") != "ongoing" and validity.get("until") is None):
-            expression = validity.get("expression")
-            window = windows.get(expression) if isinstance(expression, str) else None
-            mentioned = [day for day in windows if day in evidence]
-            if window and mentioned == [expression]:
-                try:
-                    start = timestamp(validity.get("from"))
-                except (ValueError, TypeError, AttributeError, OverflowError) as error:
-                    raise ExtractionFault("time_relation") from error
-                if start is None or start == timestamp(window["from"]):
-                    item["temporal_validity"] = {**validity, **window}
-        bound.append(item)
-    return bound
+    return [_bind_single_extraction(item, allowed, text, windows) for item in facts]

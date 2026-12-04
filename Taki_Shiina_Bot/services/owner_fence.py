@@ -3,18 +3,21 @@
 No SQL transaction spans a network operation. The OS releases locks on crash.
 Acquisition in async code is nonblocking, so cancellation cannot leak a lock.
 """
+from __future__ import annotations
+
 import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from functools import wraps
 import os
 import time
+from typing import Any, Awaitable, Callable
 
 from services.file_lock import acquire_file_lock, release_file_lock, FileLockTimeoutError
 from services.foundation_store import StorageBusy
 
 
 @contextmanager
-def owner_fence(store, key, *, timeout=0.5):
+def owner_fence(store: Any, key: str, *, timeout: float = 0.5):
     directory = store.path + ".owners"
     os.makedirs(directory, exist_ok=True)
     with open(os.path.join(directory, key + ".lock"), "a+b") as handle:
@@ -29,7 +32,7 @@ def owner_fence(store, key, *, timeout=0.5):
 
 
 @asynccontextmanager
-async def async_owner_fence(store, owner, *, timeout=5):
+async def async_owner_fence(store: Any, owner: str, *, timeout: float = 5):
     deadline = time.monotonic() + timeout
     while True:
         manager = owner_fence(store, store.cipher.index("owner", owner), timeout=0)
@@ -46,10 +49,10 @@ async def async_owner_fence(store, owner, *, timeout=5):
         manager.__exit__(None, None, None)
 
 
-def serialized_owner(kind="owner"):
-    def decorate(method):
+def serialized_owner(kind: str = "owner"):
+    def decorate(method: Callable[..., Any]):
         @wraps(method)
-        def wrapped(self, value, *args, **kwargs):
+        def wrapped(self, value: Any, *args: Any, **kwargs: Any):
             if kind == "commands":
                 if not value:
                     return method(self, value, *args, **kwargs)
@@ -65,7 +68,14 @@ def serialized_owner(kind="owner"):
     return decorate
 
 
-async def start_guarded_call(store, owner, validate, factory, *, retry_seconds=0):
+async def start_guarded_call(
+    store: Any,
+    owner: str,
+    validate: Callable[[], Awaitable[Any]],
+    factory: Callable[[], Awaitable[Any]],
+    *,
+    retry_seconds: float = 0,
+):
     """Order call initiation with input/permission writes, then release the lock.
 
     An in-flight provider request can finish after revocation; its output still

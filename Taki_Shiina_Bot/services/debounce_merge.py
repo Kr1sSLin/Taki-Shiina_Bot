@@ -16,11 +16,11 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 
 class WebSocketSessions:
-    def __init__(self, logger):
+    def __init__(self, logger: Any):
         self.logger = logger
         self.connections = {}
         self.buffer = {}
@@ -32,7 +32,13 @@ class WebSocketSessions:
         self.tail_tasks = set()
         self.stopping = False
 
-    def ensure_worker(self, user_id, process, window_seconds, idle_timeout):
+    def ensure_worker(
+        self,
+        user_id: str,
+        process: Callable[[str], Awaitable[Any]],
+        window_seconds: Callable[[str], float],
+        idle_timeout: float,
+    ):
         previous = self.jobs.get(user_id)
         if previous and not previous.done():
             return
@@ -40,7 +46,13 @@ class WebSocketSessions:
         self.jobs[user_id] = asyncio.create_task(self._worker(user_id, process, window_seconds, idle_timeout))
         self.logger.info("[防抖] 启动用户 worker: user=%s", user_id)
 
-    async def _worker(self, user_id, process, window_seconds, idle_timeout):
+    async def _worker(
+        self,
+        user_id: str,
+        process: Callable[[str], Awaitable[Any]],
+        window_seconds: Callable[[str], float],
+        idle_timeout: float,
+    ):
         event = self.events[user_id]
         try:
             while True:
@@ -77,13 +89,13 @@ class WebSocketSessions:
                 for mapping in (self.events, self.last_message_at, self.processing, self.pending_flush, self.buffer):
                     mapping.pop(user_id, None)
 
-    async def tail_wakeup(self, user_id, delay):
+    async def tail_wakeup(self, user_id: str, delay: float):
         await asyncio.sleep(delay)
         event = self.events.get(user_id)
         if event:
             event.set()
 
-    def schedule_tail(self, user_id, delay):
+    def schedule_tail(self, user_id: str, delay: float):
         if self.stopping:
             return
         task = asyncio.create_task(self.tail_wakeup(user_id, delay))
@@ -113,7 +125,7 @@ async def collect_pending_after_quiet_window(
     poll_interval: float = 0.5,
     now: Callable[[], datetime] | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
-    logger=None,
+    logger: Any = None,
 ) -> list[dict]:
     """等静默窗口结束，然后摘走该用户缓冲中的消息。
 

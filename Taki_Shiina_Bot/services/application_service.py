@@ -1,7 +1,10 @@
 """Shared application slice for HTTP/WS/interaction; protocol policies stay in adapters."""
+from __future__ import annotations
+
 from contextlib import asynccontextmanager
 import asyncio
 import copy
+from typing import Any
 
 from services.privacy import scrub_locations
 from services.permission_guard import PermissionGuard
@@ -22,14 +25,14 @@ class SessionCoordinator:
         self._locks = {}
 
     @asynccontextmanager
-    async def session(self, owner):
+    async def session(self, owner: str):
         lock = self._locks.setdefault(owner, asyncio.Lock())
         async with lock:
             yield
 
 
 class ChatApplicationService:
-    def __init__(self, state, history_store, prompt_service, weather_service):
+    def __init__(self, state: Any, history_store: Any, prompt_service: Any, weather_service: Any):
         self.state = state
         self.history_store = history_store
         self.prompt_service = prompt_service
@@ -37,7 +40,7 @@ class ChatApplicationService:
         self.permission_guard = getattr(prompt_service, "permission_guard", None) or PermissionGuard()
         self.legacy_allowed = True
 
-    async def _prompt_and_weather(self, owner, *, allow_private_context=True):
+    async def _prompt_and_weather(self, owner: str, *, allow_private_context: bool = True):
         self.legacy_allowed = bool(self.permission_guard.owner_context_allowed(owner) and allow_private_context)
         weather = await self.weather_service.get_weather_str()
         if self.legacy_allowed:
@@ -49,12 +52,12 @@ class ChatApplicationService:
             prompt = await self.prompt_service.get_system_prompt(owner, allow_private_context=False)
         return prompt, weather
 
-    async def system_context(self, owner, *, at=None, allow_private_context=True):
+    async def system_context(self, owner: str, *, at: Any = None, allow_private_context: bool = True):
         prompt, weather = await self._prompt_and_weather(owner, allow_private_context=allow_private_context)
         time = build_time_block(at) if at is not None else build_time_block()
         return scrub_locations(prompt), scrub_locations(f"{prompt}\n{time}\n{weather}\n\n{TIME_ENFORCEMENT}")
 
-    async def cached_system_parts(self, owner, *, at=None, allow_private_context=False):
+    async def cached_system_parts(self, owner: str, *, at: Any = None, allow_private_context: bool = False):
         prompt, weather = await self._prompt_and_weather(owner, allow_private_context=allow_private_context)
         dup_prefix = f"persona_version={PERSONA_VERSION}\nrelationship_version={RELATIONSHIP_VERSION}\n{PERSONA}\n"
         deduped = prompt[len(dup_prefix):] if isinstance(prompt, str) and prompt.startswith(dup_prefix) else (prompt or "")
@@ -64,7 +67,7 @@ class ChatApplicationService:
         return scrub_locations(static_part), scrub_locations(dynamic_part)
 
     @staticmethod
-    def history_context(history, *, limit, after_separator):
+    def history_context(history: list[dict[str, Any]], *, limit: int, after_separator: bool):
         if after_separator:
             separator = next((i for i in range(len(history) - 1, -1, -1) if history[i].get("role") == "system" and history[i].get("content") == HISTORY_SEPARATOR), -1)
             history = history[separator + 1:]
@@ -72,10 +75,10 @@ class ChatApplicationService:
         return clean_short_term_history(scrub_locations(history[-limit:]), min_repeat=3)
 
     @staticmethod
-    def messages(system, history, anchor, user_message):
+    def messages(system: str, history: list[dict[str, Any]], anchor: str, user_message: Any):
         return scrub_locations([{"role": "system", "content": system}, *[with_history_timestamp(m) for m in history], {"role": "system", "content": anchor}, user_message])
 
-    def commit_history(self, owner, additions):
+    def commit_history(self, owner: str, additions: list[dict[str, Any]]):
         # Publish in-memory context only after durable save succeeds.
         updated = copy.deepcopy(self.state.user_chat_history)
         updated[owner] = [*updated.get(owner, []), *scrub_locations(additions)][-300:]

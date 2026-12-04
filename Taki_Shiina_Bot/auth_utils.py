@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -108,7 +109,7 @@ def decode_jwt(token: str, secret: str) -> dict[str, Any] | None:
     try:
         payload_raw = _b64url_decode(payload_b64)
         payload = json.loads(payload_raw.decode("utf-8"))
-    except Exception:
+    except (ValueError, TypeError, binascii.Error, UnicodeDecodeError):
         return None
     return payload if isinstance(payload, dict) else None
 
