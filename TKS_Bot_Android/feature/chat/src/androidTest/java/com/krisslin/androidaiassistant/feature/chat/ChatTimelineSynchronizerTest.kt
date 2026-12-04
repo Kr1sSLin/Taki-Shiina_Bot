@@ -126,13 +126,40 @@ class ChatTimelineSynchronizerTest {
         UserFactRepository(database, database.userFactDao()), auth, session,
         ChatImageAttachmentManager(context, repository, session, api))
 
-    private fun mountPreview(activity: HistoryPreviewActivity, gifts: GamificationApi, socket: BotWebSocketClient): ChatViewModel {
+    private fun createChatViewModel(
+        gifts: GamificationApi,
+        socket: BotWebSocketClient,
+        progress: UserProgressRepository = UserProgressRepository(database.userProgressDao()),
+        sessionAssembler: ChatSessionAssembler = ChatSessionAssembler()
+    ): ChatViewModel {
         val facts = UserFactRepository(database, database.userFactDao())
+        return ChatViewModel(
+            storage = ChatStorageGateway(
+                chatRepository = repository,
+                userFactRepository = facts,
+                botNotificationRepository = BotNotificationRepository(database.botNotificationDao()),
+                userProgressRepository = progress
+            ),
+            transport = ChatTransportGateway(
+                chatApi = api,
+                gamificationApi = gifts,
+                authRepository = auth,
+                memoryPermissionSync = MemoryPermissionSync(api, facts, auth),
+                botWebSocketClient = socket,
+                gson = Gson()
+            ),
+            platform = ChatPlatformGateway(
+                context = context,
+                reminderScheduler = ReminderScheduler(WorkManager.getInstance(context))
+            ),
+            sessionAssembler = sessionAssembler
+        )
+    }
+
+    private fun mountPreview(activity: HistoryPreviewActivity, gifts: GamificationApi, socket: BotWebSocketClient): ChatViewModel {
         val model = ViewModelProvider(activity, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(context, api, gifts, repository,
-                facts, BotNotificationRepository(database.botNotificationDao()), UserProgressRepository(database.userProgressDao()),
-                auth, MemoryPermissionSync(api, facts, auth), socket, ReminderScheduler(WorkManager.getInstance(context)), Gson()) as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = createChatViewModel(gifts, socket) as T
         })[ChatViewModel::class.java]
         ViewModelProvider(activity.auxiliaryModels, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -466,10 +493,7 @@ class ChatTimelineSynchronizerTest {
         instrumentation.runOnMainSync {
             model = ViewModelProvider(owner, object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(context, api, gifts, repository,
-                    UserFactRepository(database, database.userFactDao()), BotNotificationRepository(database.botNotificationDao()), progress,
-                    auth, MemoryPermissionSync(api, UserFactRepository(database, database.userFactDao()), auth), socket,
-                    ReminderScheduler(WorkManager.getInstance(context)), Gson()) as T
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = createChatViewModel(gifts, socket, progress) as T
             })[ChatViewModel::class.java]
         }
         try {
@@ -522,12 +546,9 @@ class ChatTimelineSynchronizerTest {
         val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
         lateinit var model: ChatViewModel
         fun openModel() = instrumentation.runOnMainSync {
-            val facts = UserFactRepository(database, database.userFactDao())
             model = ViewModelProvider(owner, object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(context, api, gifts, repository,
-                    facts, BotNotificationRepository(database.botNotificationDao()), UserProgressRepository(database.userProgressDao()),
-                    auth, MemoryPermissionSync(api, facts, auth), socket, ReminderScheduler(WorkManager.getInstance(context)), Gson()) as T
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = createChatViewModel(gifts, socket) as T
             })[ChatViewModel::class.java]
         }
         suspend fun await(predicate: suspend () -> Boolean) = withTimeout(15_000) {
