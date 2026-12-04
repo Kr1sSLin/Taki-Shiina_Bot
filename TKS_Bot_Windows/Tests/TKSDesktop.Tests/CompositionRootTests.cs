@@ -298,7 +298,10 @@ public sealed class CompositionRootTests
                     latestVisibleBeforePaging = publishedPages > 0;
                     return PortCall<ChatHistoryDataDto>.Ok(new()
                     {
-                        HistorySyncVersion = 1, DatasetGeneration = "startup-g", NextCursor = "startup-page", HasMore = true,
+                        HistorySyncVersion = 1,
+                        DatasetGeneration = "startup-g",
+                        NextCursor = "startup-page",
+                        HasMore = true,
                         Items = [new() { MessageId = "startup-older", Role = "user", Content = "较早对话", Timestamp = 100 }]
                     });
                 }
@@ -318,7 +321,9 @@ public sealed class CompositionRootTests
             syncedViewModel.ScrollToEndRequested += (_, _) => scrolls++;
             cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new()
             {
-                HistorySyncVersion = 1, DatasetGeneration = "startup-g", NextCursor = "startup-done",
+                HistorySyncVersion = 1,
+                DatasetGeneration = "startup-g",
+                NextCursor = "startup-done",
                 Items = [new() { MessageId = "startup-newest", Role = "user", Content = "后来对话", Timestamp = 2000000000001 }]
             });
             await cursorSync.SyncIncrementalAsync();

@@ -29,6 +29,14 @@
     <DefineConstants>$(DefineConstants);TKS_AUMID</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)' != 'Release'">
+    <DefineConstants>$(DefineConstants);TKS_INCLUDE_SELFTEST</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <Compile Remove="Diagnostics\SelfTestHost.cs;Diagnostics\SelfTestHost.*.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <!--
       ⚠️ WPF 项目的隐式 using 集合（System / Collections.Generic / Linq / Threading / Threading.Tasks）

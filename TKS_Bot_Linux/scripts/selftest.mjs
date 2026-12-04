@@ -3,7 +3,7 @@
  * 无界面集成自检的驱动器。
  *
  * 自动完成：起 Mock 后端（若指定 `SELFTEST_USE_MOCK=1` 或未提供真实地址）→
- * 在真实 Electron 主进程里跑 `out/main/selftest.js` → 汇总退出码。
+ * 在真实 Electron 主进程里跑 `out/selftest/index.js` → 汇总退出码。
  *
  * 该模式不创建窗口、不加载渲染进程，因此可在无显示器 / 无 GPU /
  * Chromium 渲染子进程无法启动的受限环境（CI 容器、bwrap 沙箱）里运行。
@@ -30,9 +30,9 @@ function killAll() {
 }
 
 async function main() {
-  const entry = join(ROOT, 'out/main/selftest.js')
+  const entry = join(ROOT, 'out/selftest/index.js')
   if (!existsSync(entry)) {
-    console.error(`未找到 ${entry}，先执行 npm run build 或 electron-vite build`)
+    console.error(`未找到 ${entry}，先执行 npm run build:selftest`)
     return 1
   }
 

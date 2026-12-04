@@ -52,32 +52,29 @@ $build = [ordered]@{ version=$version; buildId=$run; builtAtUtc=[DateTime]::UtcN
 $build | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $publish 'build-info.json') -Encoding UTF8
 & (Join-Path $PSScriptRoot 'smoke-startup.ps1') -Executable $exe
 
-# Validate the exact published binary, using local mock only; never inherit production selftest overrides.
-$mock = $null
-$probe = $null
+# Release artifacts exclude SelfTestHost (full --selftest runs in Debug via verify.ps1).
+# Verify the published binary handles --version (exit 0) and rejects --selftest (non-zero exit).
+$versionProbe = $null
+$selftestProbe = $null
 try {
-    try { $healthy = (Invoke-WebRequest 'http://127.0.0.1:8787/healthz' -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $healthy = $false }
-    if (-not $healthy) {
-        $mockScript = [IO.Path]::GetFullPath((Join-Path $repo '..\TKS_Bot_Linux\mock-server\server.mjs'))
-        $mock = Start-Process node -ArgumentList ('"' + $mockScript + '"') -WindowStyle Hidden -PassThru
-        for ($attempt=0; $attempt -lt 30 -and -not $healthy; $attempt++) {
-            Start-Sleep -Milliseconds 250
-            try { $healthy = (Invoke-WebRequest 'http://127.0.0.1:8787/healthz' -UseBasicParsing -TimeoutSec 1).StatusCode -eq 200 } catch { $healthy = $false }
-        }
-    }
-    if (-not $healthy) { throw 'Local mock unavailable.' }
-    $start = New-Object Diagnostics.ProcessStartInfo
-    $start.FileName=$exe; $start.Arguments='--selftest'; $start.UseShellExecute=$false
-    $start.EnvironmentVariables['TKS_SELFTEST_API']='http://127.0.0.1:8787/api/v1/'
-    $start.EnvironmentVariables['TKS_SELFTEST_WS']='ws://127.0.0.1:8787/ws/chat'
-    $start.EnvironmentVariables['TKS_SELFTEST_USER']='kris'; $start.EnvironmentVariables['TKS_SELFTEST_PASS']='taki'
-    $start.EnvironmentVariables['TKS_SELFTEST_DIR']=$stage
-    $probe=[Diagnostics.Process]::Start($start)
-    if (-not $probe.WaitForExit(60000)) { throw 'Published selftest timed out.' }
-    if ($probe.ExitCode -ne 0) { throw 'Published selftest failed.' }
+    $versionStart = New-Object Diagnostics.ProcessStartInfo
+    $versionStart.FileName = $exe
+    $versionStart.Arguments = '--version'
+    $versionStart.UseShellExecute = $false
+    $versionProbe = [Diagnostics.Process]::Start($versionStart)
+    if (-not $versionProbe.WaitForExit(15000)) { throw 'Published --version check timed out.' }
+    if ($versionProbe.ExitCode -ne 0) { throw "Published --version check failed (exit $($versionProbe.ExitCode))." }
+
+    $selftestStart = New-Object Diagnostics.ProcessStartInfo
+    $selftestStart.FileName = $exe
+    $selftestStart.Arguments = '--selftest'
+    $selftestStart.UseShellExecute = $false
+    $selftestProbe = [Diagnostics.Process]::Start($selftestStart)
+    if (-not $selftestProbe.WaitForExit(15000)) { throw 'Published --selftest exclusion probe timed out.' }
+    if ($selftestProbe.ExitCode -eq 0) { throw 'Published binary unexpectedly succeeded on --selftest; SelfTestHost must be excluded from Release builds.' }
 } finally {
-    if ($probe) { if (-not $probe.HasExited) { $probe.Kill() }; $probe.Dispose() }
-    if ($mock -and -not $mock.HasExited) { Stop-Process -Id $mock.Id }
+    if ($versionProbe) { if (-not $versionProbe.HasExited) { $versionProbe.Kill() }; $versionProbe.Dispose() }
+    if ($selftestProbe) { if (-not $selftestProbe.HasExited) { $selftestProbe.Kill() }; $selftestProbe.Dispose() }
 }
 Copy-Item -LiteralPath $publish -Destination $portable -Recurse
 Set-Content -LiteralPath (Join-Path $portable 'portable.flag') -Value 'portable' -Encoding ASCII
@@ -126,7 +123,7 @@ if (-not $SkipInstaller) {
     if ((Get-Item $setup).Length -gt 120MB) { throw 'Installer exceeds 120 MiB.' }
     $artifacts += $setup
 }
-$record=[ordered]@{ build=$build; unitAndStaticGates= $(if($SkipTests){'SKIPPED'}else{'PASS'}); publishedSelftest='PASS'; startupSmoke='PASS'; portableUncompressedBytes=$bytes; installerBuilt=(-not $SkipInstaller); releaseStatus='CANDIDATE_MANUAL_ACCEPTANCE_PENDING'; prerequisites=@{ healthLocations='UNVERIFIED'; uploadBodyLimit='UNVERIFIED'; pointsRouting8001='UNVERIFIED' }; manualAcceptance=@{ installUpgradeUninstall='PENDING'; toastActivation='PENDING'; portableScope='PENDING'; coldStartAndLatency='PENDING'; hiddenAndActiveMemory='PENDING' } }
+$record=[ordered]@{ build=$build; unitAndStaticGates= $(if($SkipTests){'SKIPPED'}else{'PASS'}); publishedSelftest='EXCLUDED_IN_RELEASE_VERIFIED_IN_DEBUG'; startupSmoke='PASS'; portableUncompressedBytes=$bytes; installerBuilt=(-not $SkipInstaller); releaseStatus='CANDIDATE_MANUAL_ACCEPTANCE_PENDING'; prerequisites=@{ healthLocations='UNVERIFIED'; uploadBodyLimit='UNVERIFIED'; pointsRouting8001='UNVERIFIED' }; manualAcceptance=@{ installUpgradeUninstall='PENDING'; toastActivation='PENDING'; portableScope='PENDING'; coldStartAndLatency='PENDING'; hiddenAndActiveMemory='PENDING' } }
 $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'release-record.json') -Encoding UTF8
 Copy-Item -LiteralPath $releaseNotesPath -Destination (Join-Path $output 'RELEASE-NOTES.md')
 $artifacts += (Join-Path $output 'release-record.json'),(Join-Path $output 'RELEASE-NOTES.md')

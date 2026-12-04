@@ -25,6 +25,7 @@ afterPack: scripts/after-pack.mjs
 # 只打进必要文件；把开发期产物、Mock 后端与文档排除在包外（NFR-3）
 files:
   - out/**/*
+  - '!out/selftest/**'
   - package.json
   - '!**/*.map'
   - '!**/{.eslintrc,.editorconfig,.npmrc,.gitignore}'

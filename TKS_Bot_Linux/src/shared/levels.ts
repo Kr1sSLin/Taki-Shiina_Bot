@@ -128,6 +128,8 @@ export const PROTOCOL = {
   /** 图片约束（FR-IMG-2，与服务端 `VISION_*` 一致）。 */
   MAX_IMAGE_COUNT: 3,
   MAX_IMAGE_BYTES: 20 * 1024 * 1024,
+  /** 单轮 inline 原图总字节预算（与服务端 `vision_limits.MAX_INLINE_IMAGE_BYTES` 对齐）。 */
+  MAX_INLINE_IMAGE_BYTES: 14_000_000,
   ALLOWED_IMAGE_MIME: ['image/jpeg', 'image/png'] as string[],
   /** 启动时过期提醒处理阈值（FR-REM-4）：超过 30 分钟丢弃。 */
   REMINDER_STALE_MS: 30 * 60 * 1000,

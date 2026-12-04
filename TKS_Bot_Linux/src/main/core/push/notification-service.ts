@@ -19,18 +19,18 @@ const log = createLogger('notify')
 
 export type NotificationKind = 'chat' | 'greeting' | 'reminder' | 'error' | 'progress'
 
-/** FR-NOTI-3：同类通知固定 ID，替换展示而非堆叠（对标 Android 1002–1008）。 */
+/** FR-NOTI-3：同类通知固定 ID，替换展示而非堆叠（与 Android / Windows 1002–1008 对齐）。 */
 export const NOTIFICATION_IDS: Record<NotificationKind, number> = {
   chat: 1002,
   greeting: 1003,
-  reminder: 1004,
-  error: 1005,
-  progress: 1006
+  error: 1004,
+  reminder: 1005,
+  progress: 1008
 }
 
-/** Android 端另有独立的等级 / 断签 ID（1007 / 1008），此处保留语义等价。 */
-export const NOTIFICATION_ID_LEVEL = 1007
-export const NOTIFICATION_ID_STREAK = 1008
+/** Android / Windows 端独立的等级 / 断签 ID（1006 / 1007），保持跨端一致。 */
+export const NOTIFICATION_ID_LEVEL = 1006
+export const NOTIFICATION_ID_STREAK = 1007
 
 /** FR-NOTI-6：超长内容截断，完整内容在应用内可见。 */
 const MAX_BODY = 160

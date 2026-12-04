@@ -30,7 +30,9 @@
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",
+    "src/selftest/**/*.ts",
     "scripts/**/*.mjs",
-    "electron.vite.config.ts"
+    "electron.vite.config.ts",
+    "vite.selftest.config.ts"
   ]
 }

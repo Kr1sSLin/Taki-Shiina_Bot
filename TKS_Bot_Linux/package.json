@@ -22,6 +22,7 @@
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web && npm run check:i18n",
     "build": "npm run typecheck && electron-vite build",
+    "build:selftest": "vite build --config vite.selftest.config.ts",
     "postinstall": "electron-builder install-app-deps",
     "icons": "node scripts/generate-icons.mjs",
     "mock": "node mock-server/server.mjs",
@@ -33,7 +34,7 @@
     "build:flatpak": "npm run build && electron-builder --linux flatpak",
     "release:checksums": "node scripts/checksums.mjs",
     "pack:dir": "npm run build && electron-builder --linux --dir",
-    "selftest": "electron-vite build && node scripts/selftest.mjs",
+    "selftest": "npm run build:selftest && node scripts/selftest.mjs",
     "check:i18n": "node scripts/check-i18n.mjs"
   },
   "dependencies": {

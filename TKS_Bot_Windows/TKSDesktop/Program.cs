@@ -58,7 +58,12 @@ public static class Program
         // --selftest：无图形界面路径（不创建 Application / Window）。
         if (options.SelfTest)
         {
+#if TKS_INCLUDE_SELFTEST
             return Diagnostics.SelfTestHost.RunAsync(options).GetAwaiter().GetResult();
+#else
+            Console.Error.WriteLine("Self-test host is excluded from Release builds.");
+            return 2;
+#endif
         }
 
         // ⚠️ 必须在创建任何窗口之前声明 AUMID，否则 Toast 无法与快捷方式匹配（§14.3）。

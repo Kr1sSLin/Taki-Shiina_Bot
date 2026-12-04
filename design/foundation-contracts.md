@@ -193,3 +193,17 @@ HTTP 请求：
 备份通过 SQLite 一致快照生成，未完成副本是 `.partial`，不会发布成可用库，也不覆盖已有备份。备份打开后 `permissions_ready=false`；必须用来自恢复集之外的可信最新事件水位执行 `verify_restored_permissions`。缺少最新禁用记录时保持关闭，不能从同一旧备份读取旧水位自证“最新”。密钥恢复目标、正式迁移、完整客户端副本与后续记忆业务仍按后续 PRD 验收。
 
 本文字段核对来源：`services/contracts.py`、`services/foundation_store.py`、`services/reliable_chat_store.py`、`services/chat_runtime.py`、`services/durable_worker.py`、`services/text_generation.py`、`handlers/interaction_handler.py`、`http_api.py`、`ws_api.py` 与 `unified_api.py`。验证结果与部署状态应查独立实施记录；不能用本文的逻辑契约代替生产演练证据。
+
+## 10. 跨端共享常量冻结与重连窗口发送差异化契约（FR-R4-03 / FR-R4-04 / OQ-3）
+
+1. **跨四端冻结常量**（权威机器真源见 `design/foundation-protocol-samples.json` 的 `crossPlatformConstants`，由 `scripts/check_cross_platform_contracts.py` 纳入 CI 自动化阻断校验）：
+   - 心跳保活周期：`25_000 ms`（服务端 `api/ws/chat_ws_router.py` 回显 `pong.pingTimestamp`；Android `OkHttpBotWebSocketClient.kt`、Linux `PROTOCOL.HEARTBEAT_INTERVAL_MS`、Windows `ProtocolConstants.HeartbeatIntervalMs`）；
+   - 流式超时：`150_000 ms`（Android `ChatSessionCoordinator.STREAMING_TIMEOUT_MS`、Linux `PROTOCOL.STREAMING_TIMEOUT_MS`、Windows `ProtocolConstants.StreamingTimeoutMs`）；
+   - 图片预算：单轮最多 `3` 张、单图上限 `20 MiB`（`20,971,520` 字节）、服务端与客户端整轮 inline 原图总预算 `14,000,000` 字节、允许 MIME 集合 `["image/jpeg", "image/png"]`（桌面端另保留 `24 MiB` 附件总容量防御 nginx 413）；
+   - 历史游标重置码：`40910`（`cursor_reset_required`）；
+   - 历史日切分隔符：`"──── 新的一天 ────"`；
+   - 语义通知 ID 映射：`chat=1002`、`greeting=1003`、`error=1004`、`reminder=1005`、`level=1006`、`streak=1007`、`progress=1008`（Linux、Windows、Android 三端严格对齐）；
+   - 恢复动作枚举：全集 `["resend_new_request", "poll_status", "edit_input", "retry_same_request", "refresh_then_retry"]`；客户端统一错误码映射覆盖 `["resend_new_request", "poll_status", "edit_input", "retry_same_request"]`。
+2. **重连/刷新窗口发送平台差异化契约（`OQ-3` 已定案）**：
+   - **Android 端**：保留 `OutboundMessageQueue` 在重连或 Token 刷新短暂窗口内暂存待发消息，连回后按同一 `requestId` 幂等补发；
+   - **Windows / Linux 桌面端**：保持断连状态明确禁发策略，不改动桌面端发送状态机——Linux `chat-service.ts` 在未连接时抛出 `NOT_CONNECTED`，Windows `ChatService` 在 `!_wss.IsConnected` 时返回 `NoticeNotConnected`（`"chat.notConnected"`）。

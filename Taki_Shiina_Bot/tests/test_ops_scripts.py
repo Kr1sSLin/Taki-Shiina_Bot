@@ -678,5 +678,280 @@ class MeasureRniTests(unittest.TestCase):
         self.assertIn("exceeded", fail_run.stderr.lower())
 
 
+class CrossPlatformContractsTests(unittest.TestCase):
+    """Positive and fault-injection tests for scripts/check_cross_platform_contracts.py."""
+
+    SCRIPT = ROOT / "scripts/check_cross_platform_contracts.py"
+    EXPECTED_CHECK_IDS = (
+        "heartbeat_interval_ms",
+        "streaming_timeout_ms",
+        "image_budget",
+        "cursor_reset_code",
+        "history_separator",
+        "notification_ids",
+        "recovery_actions",
+        "reconnect_send_policy",
+    )
+    AUTHORITATIVE_FILES = (
+        "design/foundation-protocol-samples.json",
+        "design/foundation-contracts.md",
+        "Taki_Shiina_Bot/api/ws/connection_manager.py",
+        "Taki_Shiina_Bot/api/ws/chat_ws_router.py",
+        "Taki_Shiina_Bot/core/config.py",
+        "Taki_Shiina_Bot/services/vision_limits.py",
+        "Taki_Shiina_Bot/services/text_generation.py",
+        "Taki_Shiina_Bot/api/v1/history_media.py",
+        "Taki_Shiina_Bot/services/application_service.py",
+        "Taki_Shiina_Bot/services/input_budget.py",
+        "Taki_Shiina_Bot/handlers/interaction_handler.py",
+        "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/ws/OkHttpBotWebSocketClient.kt",
+        "TKS_Bot_Android/core/push/src/main/java/com/krisslin/androidaiassistant/core/push/AppNotifier.kt",
+        "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatSessionCoordinator.kt",
+        "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatImageAttachmentManager.kt",
+        "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatTimelineSynchronizer.kt",
+        "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatModels.kt",
+        "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatErrorPolicy.kt",
+        "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/OutboundMessageQueue.kt",
+        "TKS_Bot_Linux/src/shared/levels.ts",
+        "TKS_Bot_Linux/src/main/core/chat/chat-service.ts",
+        "TKS_Bot_Linux/mock-server/server.mjs",
+        "TKS_Bot_Linux/src/main/core/push/notification-service.ts",
+        "TKS_Bot_Linux/src/shared/errors.ts",
+        "TKS_Bot_Windows/TKSDesktop/Contracts/ProtocolConstants.cs",
+        "TKS_Bot_Windows/TKSDesktop/Core/Services/Sync/SyncService.cs",
+        "TKS_Bot_Windows/TKSDesktop/Platform/Notification/SemanticNotificationId.cs",
+    )
+
+    def setUp(self):
+        self.mod = _load_script_module("check_cross_platform_contracts", self.SCRIPT)
+
+    def _mirror_repo(self) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        dst_root = Path(tmp.name)
+        for rel in self.AUTHORITATIVE_FILES:
+            src = ROOT / rel
+            dst = dst_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+        chat_dir = ROOT / "TKS_Bot_Windows/TKSDesktop/Core/Services/Chat"
+        for src in sorted(chat_dir.glob("ChatService*.cs")):
+            rel = src.relative_to(ROOT)
+            dst = dst_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+        return dst_root
+
+    def _replace_in_file(self, repo: Path, rel: str, old: str, new: str) -> None:
+        path = repo / rel
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text, f"Expected pattern {old!r} not found in {rel}")
+        path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+    def test_real_repo_contracts_pass_and_ci_wired(self):
+        json_run = subprocess.run(
+            [sys.executable, str(self.SCRIPT), "--root", str(ROOT), "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(json_run.returncode, 0, json_run.stderr or json_run.stdout)
+        payload = json.loads(json_run.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["summary"], {"total": 8, "passed": 8, "failed": 0})
+        self.assertEqual(tuple(c["id"] for c in payload["checks"]), self.EXPECTED_CHECK_IDS)
+        self.assertTrue(all(c["ok"] and not c["errors"] for c in payload["checks"]))
+
+        plain_run = subprocess.run(
+            [sys.executable, str(self.SCRIPT), "--root", str(ROOT)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(plain_run.returncode, 0, plain_run.stderr)
+        self.assertIn("PASS (8/8 passed)", plain_run.stdout)
+
+        workflow = (ROOT / ".github/workflows/backend.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/check_cross_platform_contracts.py", workflow)
+
+    def test_windows_partial_chat_service_split_supported(self):
+        repo = self._mirror_repo()
+        chat_dir = repo / "TKS_Bot_Windows/TKSDesktop/Core/Services/Chat"
+        for existing in chat_dir.glob("ChatService*.cs"):
+            existing.unlink()
+        (chat_dir / "ChatService.cs").write_text(
+            'namespace TKSDesktop.Core.Services.Chat;\npublic sealed partial class ChatService {\n    private const string NoticeNotConnected = "chat.notConnected";\n}\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        (chat_dir / "ChatService.Sending.cs").write_text(
+            "namespace TKSDesktop.Core.Services.Chat;\npublic sealed partial class ChatService {\n    public void Send() {\n        if (!_wss.IsConnected) { return NoticeNotConnected; }\n    }\n}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        report = self.mod.check_contracts(repo)
+        self.assertTrue(report["ok"], report)
+        oq3 = next(c for c in report["checks"] if c["id"] == "reconnect_send_policy")
+        self.assertEqual(
+            oq3["platforms"]["windows"]["matchedFiles"],
+            [
+                "TKS_Bot_Windows/TKSDesktop/Core/Services/Chat/ChatService.Sending.cs",
+                "TKS_Bot_Windows/TKSDesktop/Core/Services/Chat/ChatService.cs",
+            ],
+        )
+
+    def test_fault_injection_fails_all_eight_contracts(self):
+        mutations = [
+            (
+                "heartbeat_interval_ms",
+                "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/ws/OkHttpBotWebSocketClient.kt",
+                "delay(25_000L)",
+                "delay(30_000L)",
+            ),
+            (
+                "heartbeat_interval_ms",
+                "Taki_Shiina_Bot/api/ws/connection_manager.py",
+                'pong["pingTimestamp"] = ping_timestamp',
+                "pass",
+            ),
+            (
+                "streaming_timeout_ms",
+                "TKS_Bot_Windows/TKSDesktop/Contracts/ProtocolConstants.cs",
+                "StreamingTimeoutMs = 150_000;",
+                "StreamingTimeoutMs = 120_000;",
+            ),
+            (
+                "image_budget",
+                "Taki_Shiina_Bot/services/vision_limits.py",
+                "MAX_INLINE_IMAGE_BYTES = 14_000_000",
+                "MAX_INLINE_IMAGE_BYTES = 12_000_000",
+            ),
+            (
+                "image_budget",
+                "TKS_Bot_Linux/src/shared/levels.ts",
+                "MAX_IMAGE_COUNT: 3,",
+                "MAX_IMAGE_COUNT: 5,",
+            ),
+            (
+                "image_budget",
+                "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatImageAttachmentManager.kt",
+                'if (mimeType != "image/jpeg" && mimeType != "image/png")',
+                'if (mimeType != "image/jpeg" && mimeType != "image/webp")',
+            ),
+            (
+                "cursor_reset_code",
+                "Taki_Shiina_Bot/api/v1/history_media.py",
+                "40910,",
+                "40999,",
+            ),
+            (
+                "cursor_reset_code",
+                "TKS_Bot_Linux/mock-server/server.mjs",
+                "undefined, 40910, 'reset'",
+                "undefined, 40999, 'reset'",
+            ),
+            (
+                "history_separator",
+                "Taki_Shiina_Bot/services/application_service.py",
+                'HISTORY_SEPARATOR = "──── 新的一天 ────"',
+                'HISTORY_SEPARATOR = "--- new day ---"',
+            ),
+            (
+                "notification_ids",
+                "TKS_Bot_Linux/src/main/core/push/notification-service.ts",
+                "NOTIFICATION_ID_LEVEL = 1006",
+                "NOTIFICATION_ID_LEVEL = 1099",
+            ),
+            (
+                "notification_ids",
+                "TKS_Bot_Windows/TKSDesktop/Platform/Notification/SemanticNotificationId.cs",
+                "Error = 1004,",
+                "Error = 1044,",
+            ),
+            (
+                "recovery_actions",
+                "TKS_Bot_Linux/src/shared/errors.ts",
+                "'retry_same_request'",
+                "'retry_other_request'",
+            ),
+            (
+                "recovery_actions",
+                "Taki_Shiina_Bot/handlers/interaction_handler.py",
+                'return "refresh_then_retry"',
+                'return "reload_then_retry"',
+            ),
+            (
+                "reconnect_send_policy",
+                "TKS_Bot_Linux/src/main/core/chat/chat-service.ts",
+                "throw new Error('NOT_CONNECTED')",
+                "throw new Error('QUEUED_OFFLINE')",
+            ),
+            (
+                "reconnect_send_policy",
+                "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/OutboundMessageQueue.kt",
+                "class OutboundMessageQueue",
+                "class RemovedOutboundQueue",
+            ),
+        ]
+
+        for idx, (check_id, rel, old, new) in enumerate(mutations):
+            with self.subTest(check_id=check_id, rel=rel):
+                repo = self._mirror_repo()
+                self._replace_in_file(repo, rel, old, new)
+                report = self.mod.check_contracts(repo)
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["summary"]["failed"], 1)
+                failed = [c for c in report["checks"] if not c["ok"]]
+                self.assertEqual([c["id"] for c in failed], [check_id])
+                self.assertTrue(failed[0]["errors"])
+                if idx == 0:
+                    proc = subprocess.run(
+                        [sys.executable, str(self.SCRIPT), "--root", str(repo), "--json"],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                    )
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertFalse(json.loads(proc.stdout)["ok"])
+
+        # Fault-inject Windows OQ-3 across globbed ChatService*.cs files
+        with self.subTest(check_id="reconnect_send_policy", rel="ChatService*.cs"):
+            repo = self._mirror_repo()
+            chat_dir = repo / "TKS_Bot_Windows/TKSDesktop/Core/Services/Chat"
+            for path in chat_dir.glob("ChatService*.cs"):
+                text = path.read_text(encoding="utf-8")
+                if "!_wss.IsConnected" in text:
+                    path.write_text(text.replace("!_wss.IsConnected", "false"), encoding="utf-8", newline="\n")
+            report = self.mod.check_contracts(repo)
+            self.assertFalse(report["ok"])
+            self.assertEqual([c["id"] for c in report["checks"] if not c["ok"]], ["reconnect_send_policy"])
+
+    def test_missing_or_invalid_golden_source_returns_exit_code_1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_run = subprocess.run(
+                [sys.executable, str(self.SCRIPT), "--root", tmp, "--json"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(missing_run.returncode, 1)
+            missing_payload = json.loads(missing_run.stdout)
+            self.assertFalse(missing_payload["ok"])
+            self.assertEqual(missing_payload["checks"][0]["id"], "golden_source")
+
+            bad_json = Path(tmp) / "design/foundation-protocol-samples.json"
+            bad_json.parent.mkdir(parents=True, exist_ok=True)
+            bad_json.write_text("{not valid json", encoding="utf-8")
+            bad_run = subprocess.run(
+                [sys.executable, str(self.SCRIPT), "--root", tmp, "--json"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(bad_run.returncode, 1)
+            self.assertFalse(json.loads(bad_run.stdout)["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

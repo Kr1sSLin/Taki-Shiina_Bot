@@ -318,5 +318,49 @@
       "operations": []
     },
     "cursorSemantics": "Opaque owner-bound encrypted checkpoint; sample checkpoint is illustrative, not a server-valid cursor. Persist only after page rows and operations commit. Invalid/expired/generation mismatch: 40910 -> restart from start; no historySyncVersion: limited legacy sync, preserve checkpoint."
+  },
+  "crossPlatformConstants": {
+    "heartbeatIntervalMs": 25000,
+    "streamingTimeoutMs": 150000,
+    "imageBudget": {
+      "maxCount": 3,
+      "maxSingleImageBytes": 20971520,
+      "maxInlineTotalBytes": 14000000,
+      "desktopMaxTotalAttachmentBytes": 25165824,
+      "allowedMimeTypes": [
+        "image/jpeg",
+        "image/png"
+      ]
+    },
+    "cursorResetCode": 40910,
+    "historySeparator": "──── 新的一天 ────",
+    "notificationIds": {
+      "chat": 1002,
+      "greeting": 1003,
+      "error": 1004,
+      "reminder": 1005,
+      "level": 1006,
+      "streak": 1007,
+      "progress": 1008
+    },
+    "recoveryActions": [
+      "resend_new_request",
+      "poll_status",
+      "edit_input",
+      "retry_same_request",
+      "refresh_then_retry"
+    ],
+    "clientMappedRecoveryActions": [
+      "resend_new_request",
+      "poll_status",
+      "edit_input",
+      "retry_same_request"
+    ],
+    "reconnectSendPolicy": {
+      "android": "queue_outbound_same_request_id",
+      "windows": "reject_not_connected",
+      "linux": "reject_not_connected",
+      "rationale": "OQ-3: Android stages disconnected/refreshing sends in OutboundMessageQueue for same-requestId flush; Windows and Linux desktop clients explicitly reject sends with NOT_CONNECTED while disconnected."
+    }
   }
 }

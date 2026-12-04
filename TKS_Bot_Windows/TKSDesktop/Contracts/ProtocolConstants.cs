@@ -19,6 +19,7 @@ public static class ProtocolConstants
         "resend_new_request" => "RESEND_NEW_REQUEST",
         "edit_input" => "EDIT_INPUT",
         "poll_status" => "POLL_STATUS",
+        "retry_same_request" => "RETRY_SAME_REQUEST",
         _ => code,
     };
 
@@ -88,6 +89,9 @@ public static class ProtocolConstants
     /// 24MB 为「base64 膨胀 + JSON 包装」预留余量后的阈值。
     /// </summary>
     public const long MaxTotalAttachmentBytes = 24L * 1024 * 1024;
+
+    /// <summary>单轮 inline 原图总字节预算（与服务端 <c>vision_limits.MAX_INLINE_IMAGE_BYTES</c> 对齐）。</summary>
+    public const long MaxInlineImageBytes = 14_000_000;
 
     /// <summary>允许的图片 MIME（服务端 VISION_INVALID_MIME 判定集合）。</summary>
     public static readonly string[] AllowedImageMime = ["image/jpeg", "image/png"];
@@ -199,6 +203,9 @@ public static class ProtocolConstants
 
     public const string CursorKeyChat = "chat";
     public const string CursorKeyMemory = "memory";
+
+    /// <summary>历史同步检查点失效重置业务码（40910）。</summary>
+    public const int CursorResetErrorCode = 40910;
 
     /* ---- 图片消息占位正文（服务端常量） ---- */
 
