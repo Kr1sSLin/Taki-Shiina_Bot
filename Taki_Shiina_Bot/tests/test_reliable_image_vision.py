@@ -163,6 +163,24 @@ class ReliableImageVisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("看一下这张图片", str(self.calls[0]))
         self.assertNotIn("本轮图片内容", str(self.calls[0]))
 
+    async def test_lightweight_vision_attaches_description_directly_to_user_message(self):
+        async def vision(_images, _caption):
+            return "一只蹲在雪地里的三花猫。"
+
+        self.drafts = ["雪地里的三花猫？\n看着挺冷"]
+        store = FakeStore()
+        self.addCleanup(store.temp.cleanup)
+        snapshot = self.snapshot(images=[self.encoded()])
+        snapshot["recent_exchanges"] = [
+            {"turn_id": "prev-img", "user": [{"source_id": "prev:1", "text": "看一下这张图片"}], "bot_reply": "真龙啊。"}
+        ]
+        with patch.dict("os.environ", {"LLM_REPLY_CHECK_ENABLED": "0"}):
+            result = await self.generator(vision)(snapshot, store)
+        self.assertEqual(result["reply"], "雪地里的三花猫？\n看着挺冷")
+        final_user_msg = self.calls[0][-1]
+        self.assertEqual(final_user_msg["role"], "user")
+        self.assertIn("【本轮图片内容】：一只蹲在雪地里的三花猫。", final_user_msg["content"])
+
     async def test_missing_vision_provider_fails_before_text_model(self):
         with self.assertRaisesRegex(RuntimeError, "vision model is not configured"):
             await self.generator()(self.snapshot(images=[self.encoded()]), FakeStore())

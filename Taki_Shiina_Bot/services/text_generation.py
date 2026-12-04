@@ -311,7 +311,11 @@ class PromptMessageAssembler:
         raw_messages: list[dict[str, Any]] = [{"role": "system", "content": scrub_locations(system_static)}, *history_messages]
         if tail_parts:
             raw_messages.append({"role": "system", "content": scrub_locations("\n\n".join(tail_parts))})
-        raw_messages.append({"role": "user", "content": turn.raw_user_text})
+        user_content = (
+            f"{turn.raw_user_text}\n\n【本轮图片内容】：{turn.clean_image_desc}"
+            if turn.images else turn.raw_user_text
+        )
+        raw_messages.append({"role": "user", "content": scrub_locations(user_content)})
         return _AssembledPrompt(public_messages(raw_messages, "chat"), json_bytes(history_messages), False)
 
     @staticmethod
