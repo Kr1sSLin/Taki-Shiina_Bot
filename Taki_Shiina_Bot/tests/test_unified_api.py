@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-import os
-import sys
-import unittest
-import tempfile
 import asyncio
-import importlib
-import subprocess
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
+import base64
 from collections import Counter
+import importlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
 
 from runtime_fixture import ensure_ws_api_env
 
@@ -154,6 +158,20 @@ class UnifiedApiTestCase(unittest.TestCase):
                                 ("pending_flush", "pending_flush")):
             self.assertIs(getattr(unified_api.ws_api, name), getattr(sessions, attribute))
 
+    def test_unified_assembly_shares_single_container(self):
+        from core.container import active_container_ids, get_role_container
+
+        ids = active_container_ids()
+        self.assertEqual(len(ids), 1)
+        http_container = get_role_container("http")
+        ws_container = get_role_container("ws")
+        unified_container = get_role_container("unified")
+        self.assertIs(http_container, ws_container)
+        self.assertIs(http_container, unified_container)
+        self.assertEqual(ids, {id(unified_container)})
+        self.assertIs(unified_api.http_api.state, unified_api.ws_api.state)
+        self.assertIs(unified_api.http_api.timeline_store, unified_api.ws_api.timeline_store)
+
     def test_supported_entrypoints_in_fresh_processes(self):
         for directory, first in ((REPO_ROOT, "Taki_Shiina_Bot.unified_api"),
                                  (REPO_ROOT, "Taki_Shiina_Bot.ws_api"),
@@ -261,6 +279,418 @@ assert importlib.import_module("Taki_Shiina_Bot.main").app
         self.assertEqual(permission.status_code, 401)
         self.assertEqual(client.get("/api/v1/settings/proactive").status_code, 401)
         self.assertEqual(client.put("/api/v1/settings/proactive", json={"enabled": False}).status_code, 401)
+
+
+def _allocate_free_ports(count: int) -> list[int]:
+    sockets: list[socket.socket] = []
+    ports: list[int] = []
+    try:
+        for _ in range(count):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.bind(("127.0.0.1", 0))
+            ports.append(int(sock.getsockname()[1]))
+            sockets.append(sock)
+    finally:
+        for sock in sockets:
+            sock.close()
+    return ports
+
+
+def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+
+
+class ThreeProcessTopologyConcurrencyTestCase(unittest.IsolatedAsyncioTestCase):
+    """AC-P1-02: 现网三进程拓扑（ws_api + http_api + main）共享 SQLite 并发验收。"""
+
+    async def _wait_ready(
+        self,
+        client,
+        endpoints: list[tuple[str, str, subprocess.Popen[bytes], Path]],
+        *,
+        timeout: float = 30.0,
+    ) -> None:
+        deadline = time.monotonic() + timeout
+        ready: set[str] = set()
+        while len(ready) < len(endpoints):
+            if time.monotonic() >= deadline:
+                diagnostics = []
+                for name, url, proc, err_path in endpoints:
+                    if name not in ready:
+                        text = err_path.read_text(encoding="utf-8", errors="replace") if err_path.exists() else ""
+                        diagnostics.append(f"{name}({url}, rc={proc.poll()}): {text[-1000:]}")
+                self.fail("Three-process topology failed to become ready:\n" + "\n".join(diagnostics))
+            for name, url, proc, err_path in endpoints:
+                if name in ready:
+                    continue
+                if proc.poll() is not None:
+                    text = err_path.read_text(encoding="utf-8", errors="replace") if err_path.exists() else ""
+                    self.fail(f"Subprocess {name} exited early (rc={proc.returncode}):\n{text}")
+                try:
+                    resp = await client.get(url)
+                    if resp.status_code == 200:
+                        ready.add(name)
+                except Exception:
+                    pass
+            if len(ready) < len(endpoints):
+                await asyncio.sleep(0.15)
+
+    async def test_three_process_topology_shared_sqlite_concurrency(self):
+        import httpx
+        import websockets
+        from fake_openai_server import FakeOpenAIServer
+
+        ws_port, http_port, auth_port = _allocate_free_ports(3)
+        refresh_file = Path(PACKAGE_ROOT) / "refresh_tokens.json"
+        had_refresh = refresh_file.exists()
+        refresh_backup = refresh_file.read_bytes() if had_refresh else None
+
+        with FakeOpenAIServer(chat_reply="收到啦。") as fake_ai, \
+             tempfile.TemporaryDirectory(prefix="tks-three-proc-") as data_dir:
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key not in (
+                    "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy",
+                    "HTTPS_PROXY", "https_proxy", "PYTHONPATH",
+                )
+            }
+            env.update(
+                {
+                    "NO_PROXY": "127.0.0.1,localhost",
+                    "PYTHONUNBUFFERED": "1",
+                    "BOT_DATA_DIR": data_dir,
+                    "DEEPSEEK_API_KEY": "synthetic-three-proc-key",
+                    "DEEPSEEK_BASE_URL": fake_ai.base_url,
+                    "GEMINI_API_KEY": "",
+                    "QWEATHER_API_KEY": "",
+                    "DATA_ENC_KEY": base64.urlsafe_b64encode(b"9" * 32).decode("ascii").rstrip("="),
+                    "DATA_AUTO_MIGRATE": "0",
+                    "DATA_BACKUP_ON_MIGRATE": "0",
+                    "FOUNDATION_ENABLED": "1",
+                    "PROACTIVE_MESSAGES_ENABLED": "0",
+                    "CHARACTER_DAILY_ENABLED": "0",
+                    "MEMORY_COLLECTION_ENABLED": "0",
+                    "AUTH_JWT_SECRET": "three-proc-jwt-secret",
+                    "AUTH_USERNAME": "topo_user",
+                    "AUTH_USER_ID": "topo_user",
+                    "AUTH_PASSWORD": "topo_password",
+                    "AUTH_PASSWORD_HASH": "",
+                    "AUTH_PASSWORD_SALT": "",
+                    "AUTH_ACCESS_TTL_MINUTES": "15",
+                    "AUTH_MAX_DEVICES": "0",
+                    "BOT_DEVICE_TOKENS": "",
+                    "BOT_HTTP_TOKEN": "",
+                    "BOT_WS_TOKEN": "",
+                    "ADMIN_API_TOKEN": "three-proc-admin-token",
+                }
+            )
+
+            specs = (
+                ("ws_api", "ws_api:app", PACKAGE_ROOT, ws_port, f"http://127.0.0.1:{ws_port}/healthz"),
+                ("http_api", "http_api:app", PACKAGE_ROOT, http_port, f"http://127.0.0.1:{http_port}/healthz"),
+                ("main", "Taki_Shiina_Bot.main:app", REPO_ROOT, auth_port, f"http://127.0.0.1:{auth_port}/api/v1/health"),
+            )
+            procs: list[tuple[str, subprocess.Popen[bytes], Path]] = []
+            stderr_handles = []
+            ready_entries: list[tuple[str, str, subprocess.Popen[bytes], Path]] = []
+
+            def _spawn_service(spec: tuple[str, str, str, int, str]) -> tuple[str, str, subprocess.Popen[bytes], Path]:
+                name, target, cwd, port, health_url = spec
+                err_path = Path(data_dir) / f"{name}.stderr.log"
+                handle = open(err_path, "wb")
+                stderr_handles.append(handle)
+                proc = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "uvicorn",
+                        target,
+                        "--host",
+                        "127.0.0.1",
+                        "--port",
+                        str(port),
+                        "--log-level",
+                        "warning",
+                    ],
+                    cwd=cwd,
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=handle,
+                )
+                procs.append((name, proc, err_path))
+                entry = (name, health_url, proc, err_path)
+                ready_entries.append(entry)
+                return entry
+
+            try:
+                timeout = httpx.Timeout(30.0, connect=5.0)
+                async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
+                    # Cold-start ws_api first so it initializes foundation.sqlite3 cleanly
+                    # before http_api opens the shared SQLite file under INV-02 0-byte guard.
+                    _spawn_service(specs[0])
+                    await self._wait_ready(client, [ready_entries[0]])
+
+                    for spec in specs[1:]:
+                        _spawn_service(spec)
+
+                    self.assertEqual(len({proc.pid for _, proc, _ in procs}), 3)
+                    await self._wait_ready(client, ready_entries[1:])
+
+                    # 1. Authenticate via taki-auth (main:app) to obtain a real JWT accessToken.
+                    login_resp = await client.post(
+                        f"http://127.0.0.1:{auth_port}/api/v1/auth/login",
+                        json={"username": "topo_user", "password": "topo_password", "deviceId": "topo-device-1"},
+                    )
+                    self.assertEqual(login_resp.status_code, 200, login_resp.text)
+                    login_body = login_resp.json()
+                    access_token = login_body["accessToken"]
+                    self.assertEqual(access_token.count("."), 2)
+                    self.assertEqual(login_body["userId"], "topo_user")
+                    auth_headers = {"Authorization": f"Bearer {access_token}"}
+
+                    # 2. Establish a real WebSocket session to ws_api and verify ping -> pong.
+                    ws_url = f"ws://127.0.0.1:{ws_port}/ws/chat"
+                    http_base = f"http://127.0.0.1:{http_port}"
+                    ws_base = f"http://127.0.0.1:{ws_port}"
+
+                    async with websockets.connect(
+                        ws_url,
+                        additional_headers=auth_headers,
+                        proxy=None,
+                        open_timeout=10,
+                    ) as ws:
+                        ping_ts = 1_700_000_123_456
+                        await ws.send(json.dumps({"type": "ping", "timestamp": ping_ts}))
+                        pong = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+                        self.assertEqual(pong.get("type"), "pong")
+                        self.assertEqual(pong.get("pingTimestamp"), ping_ts)
+
+                        # Seed one committed turn so initial datasetGeneration & cursor are established.
+                        seed_resp = await client.post(
+                            f"{http_base}/api/v1/chat",
+                            json={"requestId": "req-seed-0", "message": "初始化三进程会话"},
+                            headers=auth_headers,
+                        )
+                        self.assertEqual(seed_resp.status_code, 200, seed_resp.text)
+                        self.assertEqual(seed_resp.json()["code"], 0, seed_resp.text)
+
+                        seed_hist = await client.get(
+                            f"{http_base}/api/v1/chat/history",
+                            params={"cursor": "start", "limit": 2},
+                            headers=auth_headers,
+                        )
+                        self.assertEqual(seed_hist.status_code, 200, seed_hist.text)
+                        seed_hist_body = seed_hist.json()
+                        self.assertEqual(seed_hist_body["code"], 0)
+                        initial_generation = seed_hist_body["data"]["datasetGeneration"]
+
+                        # 3. Run concurrent WS writes/deliveries + >=50 HTTP requests on shared SQLite.
+                        ws_frames: list[dict] = []
+                        ws_reader_done = asyncio.Event()
+
+                        async def ws_reader() -> None:
+                            try:
+                                while not ws_reader_done.is_set():
+                                    raw = await asyncio.wait_for(ws.recv(), timeout=0.25)
+                                    ws_frames.append(json.loads(raw))
+                            except asyncio.TimeoutError:
+                                if not ws_reader_done.is_set():
+                                    await ws_reader()
+                            except (asyncio.CancelledError, websockets.exceptions.ConnectionClosed):
+                                return
+
+                        async def ws_background_activity() -> None:
+                            for idx in range(4):
+                                await ws.send(
+                                    json.dumps(
+                                        {
+                                            "type": "chat.message",
+                                            "requestId": f"ws-bg-{idx}",
+                                            "payload": {"content": f"WS 并发消息 {idx}"},
+                                        }
+                                    )
+                                )
+                                items_resp = await client.get(
+                                    f"{ws_base}/api/v1/interaction/items",
+                                    headers=auth_headers,
+                                )
+                                self.assertNotEqual(items_resp.status_code, 500, items_resp.text)
+                                self.assertIn(items_resp.status_code, (200, 503), items_resp.text)
+                                await asyncio.sleep(0.12)
+
+                        total_http_requests = 0
+                        status_500_count = 0
+                        unexpected_40910_count = 0
+                        observed_generations: set[str] = {initial_generation}
+                        cursor_advancements = 0
+                        chat_sem = asyncio.Semaphore(2)
+                        chat_ids = [f"http-concurrent-{i}" for i in range(12)]
+
+                        async def post_chat_with_convergence(req_id: str, index: int) -> None:
+                            nonlocal total_http_requests, status_500_count
+                            last_body = None
+                            async with chat_sem:
+                                for attempt in range(5):
+                                    resp = await client.post(
+                                        f"{http_base}/api/v1/chat",
+                                        json={"requestId": req_id, "message": f"HTTP 并发写入 {index}"},
+                                        headers=auth_headers,
+                                    )
+                                    total_http_requests += 1
+                                    if resp.status_code == 500:
+                                        status_500_count += 1
+                                        self.fail(f"POST /api/v1/chat returned 500 for {req_id}: {resp.text}")
+                                    body = resp.json()
+                                    last_body = body
+                                    if resp.status_code == 200 and body.get("code") == 0:
+                                        return
+                                    self.assertEqual(resp.status_code, 503, f"Unexpected status for {req_id}: {resp.text}")
+                                    self.assertIn(body.get("code"), (50301, 50302), f"Unexpected code for {req_id}: {body}")
+                                    await asyncio.sleep(0.1 * (attempt + 1))
+                                self.fail(f"POST /api/v1/chat did not converge after retries for {req_id}: last_body={last_body}")
+
+                        async def history_pager_worker(steps: int) -> None:
+                            nonlocal total_http_requests, status_500_count, unexpected_40910_count, cursor_advancements
+                            cursor = "start"
+                            for _ in range(steps):
+                                resp = await client.get(
+                                    f"{http_base}/api/v1/chat/history",
+                                    params={"cursor": cursor, "limit": 1},
+                                    headers=auth_headers,
+                                )
+                                total_http_requests += 1
+                                if resp.status_code == 500:
+                                    status_500_count += 1
+                                    self.fail(f"GET /api/v1/chat/history returned 500: {resp.text}")
+                                body = resp.json()
+                                if resp.status_code == 409 or body.get("code") == 40910:
+                                    unexpected_40910_count += 1
+                                    self.fail(f"Unexpected 40910 cursor reset: {body}")
+                                if resp.status_code == 200:
+                                    self.assertEqual(body.get("code"), 0, body)
+                                    page = body["data"]
+                                    observed_generations.add(page["datasetGeneration"])
+                                    next_cursor = page["nextCursor"]
+                                    if page["hasMore"]:
+                                        self.assertNotEqual(next_cursor, cursor)
+                                        cursor_advancements += 1
+                                    cursor = next_cursor
+                                else:
+                                    self.assertEqual(resp.status_code, 503, resp.text)
+                                    self.assertEqual(body.get("code"), 50301, body)
+                                await asyncio.sleep(0.03)
+
+                        async def memory_facts_worker(index: int) -> None:
+                            nonlocal total_http_requests, status_500_count
+                            params = {"cursor": 0, "limit": 50} if index % 2 == 0 else {"limit": 50}
+                            resp = await client.get(
+                                f"{http_base}/api/v1/memory/facts",
+                                params=params,
+                                headers=auth_headers,
+                            )
+                            total_http_requests += 1
+                            if resp.status_code == 500:
+                                status_500_count += 1
+                                self.fail(f"GET /api/v1/memory/facts returned 500: {resp.text}")
+                            body = resp.json()
+                            if resp.status_code == 200:
+                                self.assertEqual(body.get("code"), 0, body)
+                            else:
+                                self.assertEqual(resp.status_code, 503, resp.text)
+                                self.assertEqual(body.get("code"), 50301, body)
+
+                        reader_task = asyncio.create_task(ws_reader())
+                        try:
+                            http_tasks = [
+                                *(post_chat_with_convergence(req_id, i) for i, req_id in enumerate(chat_ids)),
+                                *(history_pager_worker(6) for _ in range(4)),
+                                *(memory_facts_worker(i) for i in range(20)),
+                            ]
+                            await asyncio.gather(ws_background_activity(), *http_tasks)
+                            # Allow brief window for ws_api DurableWorker to push remaining chat.reply.stream frames.
+                            await asyncio.sleep(0.25)
+                        finally:
+                            ws_reader_done.set()
+                            reader_task.cancel()
+                            await asyncio.gather(reader_task, return_exceptions=True)
+
+                    # 4. Final full incremental pagination check from cursor=start.
+                    collected_ids: list[str] = []
+                    cursor = "start"
+                    for _ in range(50):
+                        page_resp = await client.get(
+                            f"{http_base}/api/v1/chat/history",
+                            params={"cursor": cursor, "limit": 4},
+                            headers=auth_headers,
+                        )
+                        self.assertEqual(page_resp.status_code, 200, page_resp.text)
+                        page_body = page_resp.json()
+                        self.assertEqual(page_body["code"], 0, page_body)
+                        page = page_body["data"]
+                        self.assertEqual(page["datasetGeneration"], initial_generation)
+                        collected_ids.extend(item["messageId"] for item in page["items"])
+                        if not page["hasMore"]:
+                            break
+                        self.assertNotEqual(page["nextCursor"], cursor)
+                        cursor = page["nextCursor"]
+                    else:
+                        self.fail("Final incremental history pagination did not terminate")
+
+                    self.assertGreaterEqual(total_http_requests, 50)
+                    self.assertEqual(status_500_count, 0)
+                    self.assertEqual(unexpected_40910_count, 0)
+                    self.assertEqual(observed_generations, {initial_generation})
+                    self.assertGreaterEqual(cursor_advancements, 1)
+                    for req_id in ("req-seed-0", *chat_ids):
+                        self.assertIn(req_id, collected_ids)
+                    self.assertGreaterEqual(len(fake_ai.requests), 2)
+                    self.assertTrue(
+                        any(frame.get("type") == "chat.message.echo" for frame in ws_frames),
+                        f"Expected chat.message.echo frames, got {[f.get('type') for f in ws_frames]}",
+                    )
+                    self.assertTrue(
+                        any(frame.get("type") == "chat.reply.stream" for frame in ws_frames),
+                        f"Expected chat.reply.stream frames from ws_api DurableWorker, got {[f.get('type') for f in ws_frames]}",
+                    )
+                    fatal_ws_errors = [
+                        frame
+                        for frame in ws_frames
+                        if frame.get("type") == "bot.error"
+                        and frame.get("payload", {}).get("errorCode") != "SERVICE_UNAVAILABLE"
+                    ]
+                    self.assertEqual(fatal_ws_errors, [])
+                    self.assertTrue((Path(data_dir) / "foundation.sqlite3").exists())
+            finally:
+                for _name, proc, _err_path in procs:
+                    _terminate_process(proc)
+                for handle in stderr_handles:
+                    handle.close()
+                if had_refresh and refresh_backup is not None:
+                    refresh_file.write_bytes(refresh_backup)
+                else:
+                    refresh_file.unlink(missing_ok=True)
+
+            # 5. Inspect stderr of all 3 processes for uncaught SQLite lock errors or Tracebacks.
+            for name, _proc, err_path in procs:
+                stderr_text = err_path.read_text(encoding="utf-8", errors="replace") if err_path.exists() else ""
+                self.assertNotIn(
+                    "OperationalError: database is locked",
+                    stderr_text,
+                    f"{name} stderr contained uncaught SQLite lock error:\n{stderr_text}",
+                )
+                self.assertNotIn(
+                    "Traceback",
+                    stderr_text,
+                    f"{name} stderr contained Traceback:\n{stderr_text}",
+                )
 
 
 if __name__ == "__main__":

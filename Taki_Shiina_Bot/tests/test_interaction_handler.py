@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from unittest.mock import patch
 
 from gamification_fixture import TEST_USER, d, make_rig  # noqa: F401
+from services.contracts import ChatCommand
+from services.file_lock import FileLockTimeoutError
 from services.progress_store import (
     REASON_DAILY_FIRST_CHAT,
     REASON_ITEM_REFUND,
@@ -82,11 +85,13 @@ class InteractionHandlerTestCase(unittest.TestCase):
         self.assertEqual(reply_event["interactionItemId"], "coffee")
         self.assertTrue(reply_event["done"])
 
-        # 时间线写入用户侧动作与 Taki 回复，走与普通聊天一致的历史通道（FR-8）
-        self.assertEqual(len(self.rig.timeline), 2)
-        self.assertEqual(self.rig.timeline[0]["role"], "user")
-        self.assertEqual(self.rig.timeline[0]["itemId"], "coffee")
-        self.assertEqual(self.rig.timeline[1]["role"], "bot")
+        # 可靠存储写入用户侧动作与 Taki 回复，走与普通聊天一致的历史通道（FR-8），不写旧 JSON
+        history = self.rig.store.history(TEST_USER)
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["role"], "user")
+        self.assertEqual(history[0]["itemId"], "coffee")
+        self.assertEqual(history[1]["role"], "bot")
+        self.assertEqual(self.rig.timeline, [])
 
     def test_send_retries_then_succeeds(self):
         self.set_balance(20)
@@ -127,6 +132,10 @@ class InteractionHandlerTestCase(unittest.TestCase):
     # ---------- 失败退款（FR-9 / EDGE-2） ----------
     def test_ai_failure_refunds_points_and_records_ledger(self):
         self.set_balance(20)
+        rules = self.rig.gamification.config.get_points_rules()
+        self.rig.gamification.config.update_sections(
+            {"points_rules": {**rules, "deepseek_retry": {**FAST_RETRY, "max_retries": 0}}}
+        )
         self.rig.client.completions.outcomes = [
             asyncio.TimeoutError(),
             RuntimeError("boom"),
@@ -140,7 +149,7 @@ class InteractionHandlerTestCase(unittest.TestCase):
         self.assertEqual(result.balance, 20)  # 失败不是有效对话，只退回原扣款。
         self.assertNotIn(REASON_DAILY_FIRST_CHAT, self.ledger_reasons())
         self.assertEqual(self.rig.gamification.progress_store.snapshot()["daily_activity_log"], {})
-        self.assertEqual(result.attempts, 3)
+        self.assertEqual(self.rig.client.completions.calls, 3)
 
         reasons = self.ledger_reasons()
         self.assertIn(REASON_ITEM_SEND, reasons)
@@ -149,10 +158,12 @@ class InteractionHandlerTestCase(unittest.TestCase):
         self.assertEqual(refund["change_amount"], 5, "退回记录记为正数")
         self.assertEqual(refund["related_item_id"], "coffee")
 
-        fallback = self.rig.events_of("chat.reply.stream")[-1]["payload"]
-        self.assertEqual(fallback["messageKind"], "interaction_failed")
-        self.assertEqual(fallback["finalContent"], result.fallback_text)
+        error_event = self.rig.events_of("bot.error")[-1]["payload"]
+        self.assertEqual(error_event["errorCode"], "AI_FAILED_REFUNDED")
+        self.assertEqual(result.fallback_text, "这次没能完成，请稍后再试。")
+        self.assertEqual(self.rig.store.history(TEST_USER), [])
         self.assertTrue(self.rig.alerts, "最终失败应触发飞书告警（PRD 九·可观测性）")
+        self.assertNotIn(TEST_USER, self.rig.alerts[-1])
 
     def test_refund_is_idempotent(self):
         self.set_balance(20)
@@ -166,17 +177,15 @@ class InteractionHandlerTestCase(unittest.TestCase):
 
     def test_timeline_failure_refunds_once_and_never_sends_done(self):
         self.set_balance(20)
-
-        async def broken_timeline(_items):
-            raise RuntimeError("disk unavailable")
-
-        self.rig.handler.append_timeline = broken_timeline
-        result = run(self.rig.handler.send(TEST_USER, "coffee", request_id="storage-fail"))
+        self.rig.client.completions.outcomes = ["啧，谁让你买的。\n……收下了。"] * 3
+        with patch.object(self.rig.store, "commit_reply", side_effect=OSError("disk unavailable")):
+            result = run(self.rig.handler.send(TEST_USER, "coffee", request_id="storage-fail"))
         self.assertFalse(result.ok)
         self.assertEqual(result.error_code, 40205)
         self.assertTrue(result.refunded)
         self.assertEqual(self.rig.points.get_balance(TEST_USER), 20)
         self.assertNotIn(REASON_DAILY_FIRST_CHAT, self.ledger_reasons())
+        self.assertEqual(self.rig.store.history(TEST_USER), [])
         self.assertFalse(any(event.get("payload", {}).get("done") is True for _user, event in self.rig.events))
         self.assertEqual(self.rig.events_of("bot.error")[-1]["payload"]["errorCode"], "STORAGE_FAILED_REFUNDED")
         self.assertGreater(self.rig.events_of("bot.error")[-1]["payload"]["timestamp"], 0)
@@ -188,17 +197,18 @@ class InteractionHandlerTestCase(unittest.TestCase):
 
     # ---------- 幂等与并发（FR-13 / EDGE-1） ----------
     def test_history_failure_refunds_and_never_reports_success(self):
-        from unittest.mock import patch
         self.set_balance(20)
         original = dict(self.rig.state.user_chat_history)
-        with patch.object(self.rig.handler.history_store, "save", side_effect=OSError("synthetic disk full")):
+        with patch.object(self.rig.store, "confirm_interaction", side_effect=FileLockTimeoutError("synthetic disk full")):
             result = run(self.rig.handler.send(TEST_USER, "coffee", request_id="history-fail"))
         self.assertFalse(result.ok)
         self.assertEqual(result.error_code, 40205)
         self.assertTrue(result.refunded)
         self.assertEqual(self.rig.points.get_balance(TEST_USER), 20)
         self.assertNotIn(REASON_DAILY_FIRST_CHAT, self.ledger_reasons())
-        self.assertEqual(self.rig.state.user_chat_history, original if original else {TEST_USER: []})
+        self.assertEqual(self.rig.state.user_chat_history, original)
+        self.assertEqual(self.rig.store.history(TEST_USER), [])
+        self.assertEqual(self.rig.events_of("bot.error")[-1]["payload"]["errorCode"], "STORAGE_FAILED_REFUNDED")
         self.assertFalse(any(event.get("payload", {}).get("done") is True for _user, event in self.rig.events))
 
     def test_duplicate_request_is_not_charged_twice(self):
@@ -315,18 +325,18 @@ class InteractionHandlerTestCase(unittest.TestCase):
         self.assertEqual(preview["messages"][-1]["role"], "user")
         self.assertEqual(preview["attachment"], "今天好累啊")
 
-        # 历史与会话时间线都要带上附言，保证模型与客户端看到同一条
-        history = self.rig.state.user_chat_history[TEST_USER]
-        self.assertIn("今天好累啊", history[-2]["content"])
-        self.assertIn("今天好累啊", self.rig.timeline[0]["content"])
-        self.assertEqual(self.rig.timeline[0]["attachment"], "今天好累啊")
+        # 模型输入与可靠存储历史都要带上附言，保证模型与客户端看到同一条
+        history = self.rig.store.history(TEST_USER)
+        self.assertIn("今天好累啊", str(self.rig.client.completions.recorded_messages[-1]))
+        self.assertIn("今天好累啊", history[0]["content"])
+        self.assertEqual(history[0]["attachment"], "今天好累啊")
 
     def test_without_attachment_turn_is_plain_item(self):
         self.set_balance(50)
         run(self.rig.handler.send(TEST_USER, "coffee", request_id="o5-2"))
         preview = run(self.rig.handler.build_prompt_preview(TEST_USER, "coffee"))
         self.assertEqual(preview["messages"][-1]["content"], "（☕咖啡）")
-        self.assertIsNone(self.rig.timeline[0]["attachment"])
+        self.assertIsNone(self.rig.store.history(TEST_USER)[0]["attachment"])
 
     def test_pending_buffer_text_is_visible_to_gift_reply(self):
         """先发文字、防抖没到就送礼：礼物回复也要知道那句话（客户端零改动兜底）。"""
@@ -353,10 +363,12 @@ class InteractionHandlerTestCase(unittest.TestCase):
         self.assertNotIn("【他刚刚还说】", with_attachment["messages"][-2]["content"])
 
     # ---------- B 方案：文字 + 礼物合并成一条回复 ----------
-    def _rig_with_merge(self, merged_items: list[dict], outcomes=None):
+    def _rig_with_merge(self, merged_items: list[dict], outcomes=None, *, delay: float = 20):
         self._tmp.cleanup()
+        self._merge_waiter_calls = 0
 
         async def waiter(_user_id: str):
+            self._merge_waiter_calls += 1
             return list(merged_items)
 
         self._tmp, self.rig = make_rig(
@@ -364,6 +376,12 @@ class InteractionHandlerTestCase(unittest.TestCase):
             retry_rules=FAST_RETRY,
             pending_flush_waiter=waiter,
         )
+        for m in merged_items:
+            self.rig.store.accept(
+                [ChatCommand(TEST_USER, m["requestId"], m["requestId"], "ws", m["content"], channel="ws")],
+                delay=delay,
+                merge_pending=True,
+            )
 
     def test_buffered_messages_are_merged_into_single_interaction_reply(self):
         self._rig_with_merge(
@@ -380,38 +398,32 @@ class InteractionHandlerTestCase(unittest.TestCase):
 
         # 客户端据此把「文字」气泡标记为已发送（否则会一直停在发送中）
         reply_event = self.rig.events_of("chat.reply.stream")[-1]["payload"]
-        self.assertEqual(reply_event["requestIds"], ["merge-1", "chat-1", "chat-2"])
+        self.assertEqual(set(reply_event["requestIds"]), {"merge-1", "chat-1", "chat-2"})
         self.assertEqual(reply_event["messageKind"], "interaction")
         self.assertEqual(result.to_http_data()["mergedCount"], 2)
 
-        # 合并进来的文字进入模型历史（模型据此一起回答）
-        history = self.rig.state.user_chat_history[TEST_USER]
-        self.assertIn("今天好累啊", history[-2]["content"])
-        self.assertIn("陪我一会儿", history[-2]["content"])
+        # 合并进来的文字进入模型上下文（模型据此一起回答）
+        model_input = str(self.rig.client.completions.recorded_messages[-1])
+        self.assertIn("今天好累啊", model_input)
+        self.assertIn("陪我一会儿", model_input)
 
-        # 时间线里的礼物气泡只标物品（文字在客户端本来就是独立气泡，避免重复展示）
-        #
-        # 注：断言从「timeline[0]」改成按确定性 messageId 查找。
-        # 摘走的文字消息现在**也会各自写一行**（messageId == 客户端 requestId），
-        # 它们在时序上早于礼物，因此排在礼物行之前 —— 用下标取值会随行数变化而脆断，
-        # 而这里真正要锁的是「礼物行内容只标物品」这条语义。
-        gift_row = next(x for x in self.rig.timeline if x["messageId"] == "interaction_user_merge-1")
+        # 可靠存储中的礼物气泡只标物品，被合并的文字各自写一行
+        history = self.rig.store.history(TEST_USER)
+        gift_row = next(x for x in history if x["messageId"] == "interaction_user_merge-1")
         self.assertEqual(gift_row["content"], "☕ 咖啡")
         self.assertIsNone(gift_row.get("attachment"))
 
-        # 被摘走的文字消息必须逐条写进时间线：客户端本地那几条气泡在 live 帧丢失后
-        # 只能靠 GET /chat/history 和解回 sent，缺行就是永久「发送失败」。
-        merged_rows = [x for x in self.rig.timeline if x["messageId"] in ("chat-1", "chat-2")]
+        merged_rows = [x for x in history if x["messageId"] in ("chat-1", "chat-2")]
         self.assertEqual(
             [(x["messageId"], x["content"]) for x in merged_rows],
             [("chat-1", "今天好累啊"), ("chat-2", "陪我一会儿")],
             "被合并的消息必须各写一行，且内容是该条自己的文本",
         )
         # 时序：被摘消息 < 礼物行 < Bot 回复，且不得出现时间戳并列
-        stamps = [x["timestamp"] for x in self.rig.timeline]
-        self.assertEqual(len(stamps), len(set(stamps)), f"时间线时间戳不得并列: {stamps}")
+        stamps = [x["timestamp"] for x in history]
+        self.assertEqual(len(stamps), len(set(stamps)), f"历史时间戳不得并列: {stamps}")
         self.assertLess(
-            next(x["timestamp"] for x in self.rig.timeline if x["messageId"] == "chat-2"),
+            next(x["timestamp"] for x in history if x["messageId"] == "chat-2"),
             gift_row["timestamp"],
             "被摘走的文字在时序上必须早于礼物行",
         )
@@ -419,18 +431,30 @@ class InteractionHandlerTestCase(unittest.TestCase):
 
     def test_no_merge_when_client_sends_attachment(self):
         """客户端已把输入框内容作为附言送出时，不再去摘缓冲（两者不叠加）。"""
-        self._rig_with_merge([{"requestId": "chat-1", "content": "不该被用到的文字"}])
+        self._rig_with_merge(
+            [{"requestId": "chat-1", "content": "不该被用到的文字"}],
+            outcomes=["文字回复。", "行吧，收下了。"],
+            delay=0.05,
+        )
         self.set_balance(50)
         result = run(
             self.rig.handler.send(TEST_USER, "coffee", request_id="merge-2", attachment="在忙")
         )
         self.assertTrue(result.ok)
         self.assertEqual(result.merged_request_ids, [])
+        self.assertEqual(self._merge_waiter_calls, 0)
+        self.assertNotEqual(
+            self.rig.store.request(TEST_USER, "chat-1")["turn_id"],
+            self.rig.store.request(TEST_USER, "merge-2")["turn_id"],
+        )
         reply_event = self.rig.events_of("chat.reply.stream")[-1]["payload"]
         self.assertEqual(reply_event["requestIds"], ["merge-2"])
-        history = self.rig.state.user_chat_history[TEST_USER]
-        self.assertIn("在忙", history[-2]["content"])
-        self.assertNotIn("不该被用到的文字", history[-2]["content"])
+        history = self.rig.store.history(TEST_USER)
+        gift_row = next(x for x in history if x["messageId"] == "interaction_user_merge-2")
+        self.assertIn("在忙", gift_row["content"])
+        self.assertNotIn("不该被用到的文字", gift_row["content"])
+        self.assertIn("在忙", self.rig.client.completions.recorded_messages[-1][-1]["content"])
+        self.assertNotIn("不该被用到的文字", self.rig.client.completions.recorded_messages[-1][-1]["content"])
 
     def test_merge_failure_falls_back_to_immediate_reply(self):
         self._tmp.cleanup()

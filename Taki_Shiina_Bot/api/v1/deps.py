@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import uuid
 from typing import Any
 
@@ -17,9 +18,15 @@ from services.input_budget import error_data
 from auth_utils import AuthContext, DeviceEntry, resolve_auth_context
 
 
-async def storage_busy_response(request, _error):
-    return business_error(50301, "存储暂时繁忙，请使用原请求重试", {"retryable": True, "recoveryAction": "retry_same_request"},
-                          resolve_trace_id(request), http_status=503)
+async def storage_busy_response(request: Any, _error: Any) -> JSONResponse:
+    return business_error(
+        50301,
+        "存储暂时繁忙，请使用原请求重试",
+        {"retryable": True, "recoveryAction": "retry_same_request"},
+        resolve_trace_id(request),
+        http_status=503,
+    )
+
 
 # 业务错误码（HTTP 层统一返回 200 + code，便于客户端按 code 判定业务结果）
 CODE_OK = 0
@@ -56,7 +63,9 @@ class AuthRuntime:
 
 
 _runtime: AuthRuntime | None = None
+_auth_provider: Callable[[], AuthRuntime] | None = None
 _gamification: Any = None
+_gamification_provider: Callable[[], Any] | None = None
 
 
 def configure_auth(runtime: AuthRuntime) -> None:
@@ -64,21 +73,35 @@ def configure_auth(runtime: AuthRuntime) -> None:
     _runtime = runtime
 
 
+def configure_auth_provider(provider: Callable[[], AuthRuntime]) -> None:
+    """Register a lazy zero-I/O AuthRuntime provider (INV-07)."""
+    global _auth_provider
+    _auth_provider = provider
+
+
 def register_gamification(service: Any) -> None:
     global _gamification
     _gamification = service
 
 
-def get_gamification():
-    if _gamification is None:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": CODE_NOT_READY, "message": "积分/等级服务未初始化", "data": None},
-        )
-    return _gamification
+def register_gamification_provider(provider: Callable[[], Any]) -> None:
+    """Register a lazy zero-I/O GamificationService provider (INV-07)."""
+    global _gamification_provider
+    _gamification_provider = provider
 
 
-def resolve_trace_id(request) -> str:
+def get_gamification() -> Any:
+    if _gamification is not None:
+        return _gamification
+    if _gamification_provider is not None:
+        return _gamification_provider()
+    raise HTTPException(
+        status_code=503,
+        detail={"code": CODE_NOT_READY, "message": "积分/等级服务未初始化", "data": None},
+    )
+
+
+def resolve_trace_id(request: Any) -> str:
     header = request.headers.get("x-trace-id") if request is not None else None
     return (header or "").strip() or f"trace_{uuid.uuid4().hex}"
 
@@ -102,18 +125,19 @@ def business_error(
 
 
 def require_auth(authorization: str | None, trace_id: str) -> AuthContext:
-    if _runtime is None:
+    runtime = _runtime if _runtime is not None else (_auth_provider() if _auth_provider is not None else None)
+    if runtime is None:
         raise HTTPException(
             status_code=503,
             detail=response_body(CODE_NOT_READY, "鉴权未初始化", None, trace_id),
         )
     auth = resolve_auth_context(
         token=authorization or "",
-        jwt_secret=_runtime.jwt_secret,
-        device_allowlist=_runtime.device_allowlist,
-        legacy_token_map=_runtime.legacy_token_map,
-        fallback_tokens=_runtime.fallback_tokens,
-        default_user_id=_runtime.default_user_id,
+        jwt_secret=runtime.jwt_secret,
+        device_allowlist=runtime.device_allowlist,
+        legacy_token_map=runtime.legacy_token_map,
+        fallback_tokens=runtime.fallback_tokens,
+        default_user_id=runtime.default_user_id,
     )
     if not auth:
         raise HTTPException(

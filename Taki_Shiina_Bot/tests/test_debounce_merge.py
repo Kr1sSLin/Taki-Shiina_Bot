@@ -6,9 +6,12 @@
 from __future__ import annotations
 
 import asyncio
-import unittest
 import logging
+import pathlib
+import tempfile
+import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
 
 from gamification_fixture import setup_crypto_env  # noqa: F401  (夹具已处理 sys.path)
 from services.debounce_merge import (
@@ -231,45 +234,131 @@ class BuildUserTimelineItemsTestCase(unittest.TestCase):
         self.assertEqual(rows[0]["content"], "", "纯图片消息没有文本，不得写成 None")
 
 
-class BothWritePathsUseTheSharedBuilderTestCase(unittest.TestCase):
-    """两个「摘走消息」的写入路径都必须调用本构造函数。"""
+class BothWritePathsUseTheSharedBuilderTestCase(unittest.IsolatedAsyncioTestCase):
+    """WS 聊天与礼物合并两条可靠写入路径，都必须按 requestId 独立落盘用户行与回复行。"""
 
-    def test_ws_chat_path_writes_per_request_id_rows(self):
-        import inspect
+    async def test_ws_chat_path_writes_per_request_id_rows(self):
+        from app_state import AppState
         from runtime_fixture import ensure_ws_api_env
+        from services.chat_runtime import ChatRuntime
+        from services.domain_cipher import DomainCipher
+        from services.reliable_chat_store import ReliableChatStore
 
         ensure_ws_api_env()
         import ws_api
 
-        source = inspect.getsource(ws_api._process_buffered_messages)
-        self.assertIn(
-            "build_user_timeline_items(buffered",
-            source,
-            "聊天主链路必须把整批 buffered 消息逐条写入时间线",
+        tmp = tempfile.TemporaryDirectory(prefix="tks-debounce-ws-")
+        self.addCleanup(tmp.cleanup)
+        store = ReliableChatStore(
+            str(pathlib.Path(tmp.name) / "foundation.sqlite3"),
+            DomainCipher(b"w" * 32),
+            busy_timeout=1,
         )
 
-    def test_interaction_path_writes_per_request_id_rows(self):
-        import inspect
-        from handlers.interaction_handler import InteractionHandler
+        async def generate(snapshot, _store):
+            if len(snapshot["sources"]) < 2:
+                await asyncio.sleep(0.05)
+            return {"reply": "合并后的单条回复", "model": "synthetic", "usage": {"totalTokens": 1}}
 
-        source = inspect.getsource(InteractionHandler._send)
-        self.assertIn(
-            "build_user_timeline_items(merged_items",
-            source,
-            "礼物链路必须把摘走的缓冲消息逐条写入时间线",
+        async def extract(_text):
+            return []
+
+        runtime = ChatRuntime(store, generate, extract, ws_api.deliver_reliable, poll_interval=0.005)
+        self.addAsyncCleanup(runtime.stop)
+
+        shared_state = AppState(history_file=str(pathlib.Path(tmp.name) / "unused-history.json"))
+        frames = []
+
+        async def capture_frame(owner, frame):
+            frames.append((owner, frame))
+            return 1
+
+        buffered = {
+            USER: [
+                {
+                    "requestId": "req-a",
+                    "clientMessageId": "req-a",
+                    "deviceId": "ws-device",
+                    "content": "第一条防抖消息",
+                    "images": [],
+                },
+                {
+                    "requestId": "req-b",
+                    "clientMessageId": "req-b",
+                    "deviceId": "ws-device",
+                    "content": "第二条防抖消息",
+                    "images": [],
+                },
+            ]
+        }
+        with patch.object(ws_api, "get_reliable_runtime", return_value=runtime), \
+             patch.object(ws_api, "message_buffer", buffered), \
+             patch.object(ws_api, "state", shared_state), \
+             patch.object(ws_api, "broadcast_json", AsyncMock(side_effect=capture_frame)):
+            await asyncio.wait_for(ws_api.process_buffered_messages(USER), timeout=5)
+
+        history = store.history(USER)
+        self.assertEqual([row["role"] for row in history], ["user", "user", "bot"])
+        self.assertEqual([row["messageId"] for row in history[:2]], ["req-a", "req-b"])
+        self.assertEqual([row["content"] for row in history[:2]], ["第一条防抖消息", "第二条防抖消息"])
+        self.assertEqual(history[2]["content"], "合并后的单条回复")
+        stamps = [row["timestamp"] for row in history]
+        self.assertEqual(stamps, sorted(stamps))
+        self.assertEqual(len(set(stamps)), 3)
+
+    async def test_interaction_path_writes_per_request_id_rows(self):
+        from gamification_fixture import TEST_USER, make_rig
+        from services.contracts import ChatCommand
+        from services.progress_store import PointsStore
+
+        tmp, rig = make_rig(
+            ai_outcomes=["收下咖啡了。"],
+            retry_rules={"max_retries": 2, "total_timeout_seconds": 1.5, "attempt_timeout_seconds": 0.2},
         )
+        self.addCleanup(tmp.cleanup)
+        self.addAsyncCleanup(rig.runtime.stop)
+
+        with rig.gamification.points_store.transaction() as data:
+            PointsStore.ensure_account(data, TEST_USER)["balance"] = 50
+
+        for request_id, content in (("chat-a", "刚写完代码"), ("chat-b", "顺手给你带杯咖啡")):
+            rig.store.accept(
+                [ChatCommand(TEST_USER, request_id, request_id, "ws", content, channel="ws")],
+                delay=20,
+                merge_pending=True,
+            )
+
+        result = await rig.handler.send(TEST_USER, "coffee", request_id="gift-merge")
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(result.merged_request_ids, ["chat-a", "chat-b"])
+
+        history = rig.store.history(TEST_USER)
+        self.assertEqual([row["role"] for row in history], ["user", "user", "user", "bot"])
+        self.assertEqual(
+            [row["messageId"] for row in history[:3]],
+            ["chat-a", "chat-b", "interaction_user_gift-merge"],
+        )
+        self.assertEqual(
+            [row["content"] for row in history[:3]],
+            ["刚写完代码", "顺手给你带杯咖啡", "☕ 咖啡"],
+        )
+        self.assertEqual(history[3]["messageId"], result.message_id)
+        self.assertEqual(history[3]["content"], "收下咖啡了。")
+        stamps = [row["timestamp"] for row in history]
+        self.assertEqual(stamps, sorted(stamps))
+        self.assertEqual(len(set(stamps)), 4)
 
 
 class TestChatHandlerUtils(unittest.TestCase):
     def test_compute_debounce_window_without_last_reply(self):
-        from handlers.chat_handler import compute_debounce_window
+        from text_utils import compute_debounce_window
 
         now_utc = datetime.now(timezone.utc)
         result = compute_debounce_window(None, now_utc, 8.0, 20.0, 40.0)
         self.assertEqual(result, 8.0)
 
     def test_compute_debounce_window_with_recent_reply(self):
-        from handlers.chat_handler import compute_debounce_window
+        from text_utils import compute_debounce_window
 
         now_utc = datetime.now(timezone.utc)
         bot_last = now_utc - timedelta(seconds=10)
@@ -277,7 +366,7 @@ class TestChatHandlerUtils(unittest.TestCase):
         self.assertEqual(result, 20.0)
 
     def test_compute_debounce_window_with_old_reply(self):
-        from handlers.chat_handler import compute_debounce_window
+        from text_utils import compute_debounce_window
 
         now_utc = datetime.now(timezone.utc)
         bot_last = now_utc - timedelta(seconds=100)
@@ -285,7 +374,7 @@ class TestChatHandlerUtils(unittest.TestCase):
         self.assertEqual(result, 8.0)
 
     def test_extract_timer_instruction_with_timer(self):
-        from handlers.chat_handler import extract_timer_instruction
+        from text_utils import extract_timer_instruction
 
         raw = "啧，知道了。 [[TIMER:02:00|去睡觉]]"
         cleaned, target, reminder = extract_timer_instruction(raw)
@@ -294,7 +383,7 @@ class TestChatHandlerUtils(unittest.TestCase):
         self.assertEqual(reminder, "去睡觉")
 
     def test_extract_timer_instruction_without_timer(self):
-        from handlers.chat_handler import extract_timer_instruction
+        from text_utils import extract_timer_instruction
 
         raw = "今天就先这样。"
         cleaned, target, reminder = extract_timer_instruction(raw)

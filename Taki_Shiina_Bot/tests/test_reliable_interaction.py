@@ -18,7 +18,7 @@ from services.chat_runtime import ChatRuntime
 from services.chat_runtime import ChatFailed
 from services.contracts import ChatCommand, Domain
 from services.domain_cipher import DomainCipher
-from services.foundation_store import VersionConflict
+from services.foundation_store import PermissionDenied, VersionConflict
 from services.progress_store import PointsStore, REASON_ITEM_REFUND, REASON_ITEM_SEND, REASON_DAILY_FIRST_CHAT, REASON_STREAK_3_DAY
 from services.reliable_chat_store import ReliableChatStore
 from services.text_generation import TextGenerator
@@ -298,8 +298,7 @@ class ReliableInteractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private-profile-marker", str(preview["messages"]))
         self.assertIn("current input", str(preview["messages"]))
 
-    async def test_legacy_request_cache_does_not_replay_another_owners_result(self):
-        self.rig.handler.runtime_provider = None
+    async def test_reliable_request_isolation_across_owners_and_fail_closed_without_runtime(self):
         self.rig.client.completions.outcomes = ["第一位用户的回复。", "第二位用户的回复。"]
         other = "synthetic-other-owner"
         with self.rig.gamification.points_store.transaction() as data:
@@ -311,7 +310,31 @@ class ReliableInteractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.user_id, other)
         self.assertFalse(second.duplicate)
         self.assertNotEqual(second.message_id, first.message_id)
+        self.assertNotEqual(
+            self.store.request(TEST_USER, "same-client-key")["turn_id"],
+            self.store.request(other, "same-client-key")["turn_id"],
+        )
         self.assertIsNotNone(self.rig.points.find_ledger_entry(other, f"item_send:{other}:same-client-key"))
+
+        balance_before = self.rig.points.get_balance(TEST_USER)
+        self.rig.handler.runtime_provider = None
+        closed = await self.rig.handler.send(TEST_USER, "coffee", "no-runtime-key")
+        self.assertFalse(closed.ok)
+        self.assertEqual(closed.error_code, 50301)
+        self.assertEqual(closed.charged, 0)
+        self.assertFalse(closed.refunded)
+        self.assertEqual(self.rig.points.get_balance(TEST_USER), balance_before)
+        self.assertIsNone(self.rig.points.find_ledger_entry(TEST_USER, f"item_send:{TEST_USER}:no-runtime-key"))
+        self.assertEqual(self.rig.timeline, [])
+        self.assertEqual(self.rig.history_store.save_count, 0)
+
+        self.rig.handler.runtime_provider = Mock(side_effect=PermissionDenied("disabled"))
+        denied = await self.rig.handler.send(TEST_USER, "coffee", "denied-runtime-key")
+        self.assertFalse(denied.ok)
+        self.assertEqual(denied.error_code, 50301)
+        self.assertEqual(self.rig.points.get_balance(TEST_USER), balance_before)
+        self.assertEqual(self.rig.timeline, [])
+        self.assertEqual(self.rig.history_store.save_count, 0)
 
     async def test_disconnected_waiter_does_not_refund_an_accepted_gift(self):
         started, release = asyncio.Event(), asyncio.Event()

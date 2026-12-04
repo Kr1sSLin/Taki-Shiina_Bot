@@ -1,4 +1,4 @@
-"""互动积分/等级体系测试夹具：在临时目录里装配一整套服务（含 Fake DeepSeek）。"""
+"""互动积分/等级体系测试夹具：在临时目录里装配一整套服务（含 Fake DeepSeek 与可靠运行时）。"""
 
 from __future__ import annotations
 
@@ -18,9 +18,14 @@ for _path in (PACKAGE_ROOT, CURRENT_DIR):
         sys.path.insert(0, _path)
 
 from app_state import AppState  # noqa: E402
-from handlers.interaction_handler import InteractionHandler  # noqa: E402
+from handlers.interaction_handler import InteractionHandler, parse_timer_instruction  # noqa: E402
 from jobs.points_jobs import PointsJobs  # noqa: E402
+from runtime_fixture import checker_response  # noqa: E402
+from services.chat_runtime import ChatRuntime  # noqa: E402
+from services.domain_cipher import DomainCipher  # noqa: E402
 from services.gamification_service import GamificationService  # noqa: E402
+from services.reliable_chat_store import ReliableChatStore  # noqa: E402
+from services.text_generation import TextGenerator  # noqa: E402
 
 TEST_USER = "test-user"
 TEST_KEY = base64.urlsafe_b64encode(b"1" * 32).decode("utf-8").rstrip("=")
@@ -39,16 +44,22 @@ class FakeCompletions:
         # outcomes 元素为字符串（成功）或异常实例（失败）
         self.outcomes = list(outcomes)
         self.calls = 0
+        self.recorded_messages: list[Any] = []
 
-    async def create(self, **_kwargs):
+    async def create(self, **kwargs):
+        checked = checker_response(kwargs)
+        if checked is not None:
+            return checked
         self.calls += 1
+        self.recorded_messages.append(kwargs.get("messages"))
         if not self.outcomes:
             raise RuntimeError("no_more_outcomes")
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, BaseException):
             raise outcome
         return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=outcome))]
+            choices=[SimpleNamespace(message=SimpleNamespace(content=outcome))],
+            usage=None,
         )
 
 
@@ -78,8 +89,16 @@ class FakeHistoryStore:
         self.save_count += 1
 
 
+class _TestChatRuntime(ChatRuntime):
+    async def wait(self, owner: str, turn_id: str, *, timeout: float = 125) -> dict[str, Any]:
+        result = await super().wait(owner, turn_id, timeout=timeout)
+        while any([await worker.run_once() for worker in self.workers]):
+            pass
+        return result
+
+
 class Rig:
-    """一整套服务 + 事件收集器。"""
+    """一整套服务 + 可靠运行时 + 事件收集器。"""
 
     def __init__(
         self,
@@ -106,6 +125,30 @@ class Rig:
         self.client = FakeDeepSeekClient(ai_outcomes)
         self.state = AppState(history_file=os.path.join(tmp_dir, "chat_history.json"))
         self.history_store = FakeHistoryStore()
+        self.prompt_service = FakePromptService()
+        self.weather_service = FakeWeatherService()
+
+        self.store = ReliableChatStore(
+            os.path.join(tmp_dir, "foundation.sqlite3"), DomainCipher(b"r" * 32)
+        )
+        self.generator = TextGenerator(
+            self.state,
+            self.history_store,
+            self.prompt_service,
+            self.weather_service,
+            self.client,
+            parse_timer_instruction,
+            interaction_retry_provider=lambda: self.gamification.config.get_points_rules().get("deepseek_retry", {}),
+        )
+
+        async def _extract(_text: str) -> list[dict[str, Any]]:
+            return []
+
+        self.runtime = _TestChatRuntime(
+            self.store, self.generator, _extract, self._deliver_reliable, poll_interval=0.005
+        )
+        for worker in self.runtime.workers:
+            worker.retry_delay = 0
 
         self.handler = InteractionHandler(
             config_service=self.gamification.config,
@@ -113,8 +156,8 @@ class Rig:
             makeup_card_service=self.gamification.makeup,
             level_service=self.gamification.level,
             client=self.client,
-            prompt_service=FakePromptService(),
-            weather_service=FakeWeatherService(),
+            prompt_service=self.prompt_service,
+            weather_service=self.weather_service,
             state=self.state,
             history_store=self.history_store,
             append_timeline=self._append_timeline,
@@ -123,7 +166,9 @@ class Rig:
             pending_flush_waiter=pending_flush_waiter,
             logger=self.logger,
             alert_sender=self.alerts.append,
+            runtime_provider=lambda: self.runtime,
         )
+        self.runtime.configure_interactions(self.handler.reconcile_reliable)
         self.gamification.interaction = self.handler
         self.jobs = PointsJobs(
             gamification=self.gamification,
@@ -131,6 +176,40 @@ class Rig:
             broadcast_json=self._broadcast,
             alert_sender=self.alerts.append,
         )
+
+    async def _deliver_reliable(self, delivery: dict[str, Any]) -> None:
+        if delivery.get("target") != "chat":
+            return
+        result = delivery["result"]
+        payload: dict[str, Any] = {
+            "delta": "",
+            "done": True,
+            "messageId": result["messageId"],
+            "finalContent": result["reply"],
+            "timestamp": result["timestamp"],
+            "requestIds": result["requestIds"],
+            "contentType": result.get("contentType", "text"),
+            "modelProvider": "deepseek",
+            "eventId": result["eventId"],
+            "deliveryId": result["deliveryId"],
+            **result.get("interaction", {}),
+        }
+        if result.get("interaction"):
+            gift = result["interaction"]
+            payload.update(
+                {
+                    "messageKind": "interaction",
+                    "interactionItemId": gift.get("itemId"),
+                    "interactionItemName": gift.get("itemName"),
+                    "interactionItemIcon": gift.get("itemIcon"),
+                }
+            )
+        if "timerInstruction" in result:
+            payload["timerInstruction"] = result["timerInstruction"]
+        event: dict[str, Any] = {"type": "chat.reply.stream", "payload": payload}
+        if result.get("requestIds"):
+            event["requestId"] = result["requestIds"][-1]
+        await self._broadcast(delivery["owner"], event)
 
     async def _broadcast(self, user_id: str, event: dict):
         self.events.append((user_id, event))

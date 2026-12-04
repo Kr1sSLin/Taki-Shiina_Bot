@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from services.async_storage import gamification_call
 
 from fastapi import APIRouter, Header, Query, Request
@@ -136,8 +138,8 @@ async def makeup_card_use(
                 auth.user_id,
                 makeup_card_changed_event(await gamification_call(gamification.makeup.get_summary, auth.user_id), "USED"),
             )
-        except Exception:
-            pass
+        except (ConnectionError, OSError, RuntimeError, TimeoutError) as push_err:
+            logging.getLogger(__name__).debug("makeup push skipped (%s)", type(push_err).__name__)
 
     return ok(result.to_dict(), trace_id)
 

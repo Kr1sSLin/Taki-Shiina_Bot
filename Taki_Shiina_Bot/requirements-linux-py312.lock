@@ -47,7 +47,6 @@ Pygments==2.21.0
 pyparsing==3.3.3
 pytest==9.1.1
 python-dotenv==1.2.4
-python-telegram-bot==22.8
 PyYAML==6.0.3
 reportlab==5.0.1
 requests==2.34.2

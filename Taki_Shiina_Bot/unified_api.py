@@ -1,37 +1,38 @@
-"""Recommended single-process entry point for all HTTP and WebSocket routes."""
+"""Single-process unified entrypoint for local development and compatibility (FR-R1-01, INV-07)."""
 
 from __future__ import annotations
 
 import os
 import sys
 import uuid
+from typing import Any
 
-from dotenv import load_dotenv
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+for _path in (_BASE_DIR, os.path.dirname(_BASE_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
-_base_dir = os.path.dirname(os.path.abspath(__file__))
-for path in (_base_dir, os.path.dirname(_base_dir)):
-    if path not in sys.path:
-        sys.path.insert(0, path)
-sys.modules.setdefault("unified_api", sys.modules[__name__])
-sys.modules.setdefault("Taki_Shiina_Bot.unified_api", sys.modules[__name__])
-load_dotenv(os.path.join(_base_dir, ".env"))
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
-# 兼容入口仍负责装配；统一入口复用相同对象。
-import http_api
-import ws_api
+from core.config import VISION_WS_MAX_SIZE, load_dotenv_if_present, settings  # noqa: E402
+from core.container import bind_unified_container, register_entrypoint_module  # noqa: E402
+
+_self = sys.modules[__name__]
+register_entrypoint_module("unified_api", _self)
+load_dotenv_if_present(_BASE_DIR)
+
+import http_api  # noqa: E402
+import ws_api  # noqa: E402
+from Taki_Shiina_Bot.api.v1.auth import router as auth_router  # noqa: E402
 
 
 def configure_unified_runtime() -> None:
-    """Make ws_api's runtime the sole owner of mutable chat state and stores."""
-    http_api.configure_unified_runtime(ws_api)
+    """Bind HTTP and WS facades to one shared ``BackendContainer(role='unified')``."""
+    bind_unified_container(ws_api, http_api)
 
 
 configure_unified_runtime()
-
-from Taki_Shiina_Bot.api.v1.auth import router as auth_router
-from Taki_Shiina_Bot.core.config import settings
 
 app = FastAPI(title="TakiShiina Bot Unified API")
 http_api.install_http_errors(app)
@@ -46,24 +47,23 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def trace_middleware(request: Request, call_next):
-    """Preserve http_api's trace contract for every unified HTTP route."""
+async def trace_middleware(request: Request, call_next: Any) -> Any:
+    """Preserve trace header contract across all unified HTTP routes."""
     trace_id = request.headers.get("x-trace-id") or f"trace_{uuid.uuid4().hex}"
     request.state.trace_id = trace_id
     response = await call_next(request)
     response.headers["x-trace-id"] = trace_id
     return response
+
+
 app.include_router(ws_api.interaction_router, prefix="/api/v1", tags=["interaction"])
 app.include_router(ws_api.points_router, prefix="/api/v1", tags=["points"])
 app.include_router(ws_api.level_router, prefix="/api/v1", tags=["level"])
 app.include_router(ws_api.admin_router, prefix="/api/v1", tags=["admin"])
-
-
-# Auth routes are not present in either legacy app.
 app.include_router(auth_router, prefix=settings.API_PREFIX, tags=["auth"])
 
 
-def _mount_unique(routes, *, include) -> None:
+def _mount_unique(routes: Any, *, include: Any) -> None:
     existing = {
         (getattr(route, "path", None), tuple(sorted(getattr(route, "methods", ()) or ())))
         for route in app.routes
@@ -79,44 +79,33 @@ def _mount_unique(routes, *, include) -> None:
         existing.add(key)
 
 
-_mount_unique(
-    http_api.app.routes,
-    include=lambda path, _route: path in {
-        "/api/v1/chat/history",
-        "/api/v1/chat/requests/{request_id}",
-        "/api/v1/chat/images/{request_id}/{index}",
-        "/api/v1/memory/facts",
-        "/api/v1/memory/facts/{fact_id}",
-        "/api/v1/memory/facts/{fact_id}/permission",
-        "/api/v1/memory/facts/{fact_id}/correction",
-        "/api/v1/settings/proactive",
-        "/api/v1/settings/city",
-        "/api/v1/chat",
-    },
-)
-_mount_unique(
-    ws_api.app.routes,
-    include=lambda path, _route: path in {"/ws/chat", "/internal/scene/refresh"},
-)
+_HTTP_PATHS = {
+    "/api/v1/chat/history",
+    "/api/v1/chat/requests/{request_id}",
+    "/api/v1/chat/images/{request_id}/{index}",
+    "/api/v1/memory/facts",
+    "/api/v1/memory/facts/{fact_id}",
+    "/api/v1/memory/facts/{fact_id}/permission",
+    "/api/v1/memory/facts/{fact_id}/correction",
+    "/api/v1/settings/proactive",
+    "/api/v1/settings/city",
+    "/api/v1/chat",
+}
+_mount_unique(http_api.app.routes, include=lambda path, _r: path in _HTTP_PATHS)
+_mount_unique(ws_api.app.routes, include=lambda path, _r: path in {"/ws/chat", "/internal/scene/refresh"})
 
-# 仅挂接一次 WS 生命周期；可靠任务和积分任务仍由原运行时持有。
 app.router.add_event_handler("startup", ws_api.validate_security_config)
 app.router.add_event_handler("startup", ws_api.on_startup)
 app.router.add_event_handler("shutdown", ws_api.stop_reliable_runtime)
 
 
 @app.get("/healthz")
-async def healthz(request: Request):
+async def healthz(request: Request) -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "unified_api",
         "mode": "unified",
-        "subservices": {
-            "auth": "up",
-            "http_api": "up",
-            "ws_api": "up",
-            "gamification": "up",
-        },
+        "subservices": {"auth": "up", "http_api": "up", "ws_api": "up", "gamification": "up"},
         "traceId": request.state.trace_id,
     }
 
@@ -124,6 +113,11 @@ async def healthz(request: Request):
 if __name__ == "__main__":
     import uvicorn
 
-    host = os.getenv("BOT_UNIFIED_HOST", "127.0.0.1")
-    port = int(os.getenv("BOT_UNIFIED_PORT", "8000"))
-    uvicorn.run(app, host=host, port=port, reload=False, ws_max_size=ws_api.VISION_WS_MAX_SIZE, ws_max_queue=4)
+    uvicorn.run(
+        app,
+        host=os.getenv("BOT_UNIFIED_HOST", "127.0.0.1"),
+        port=int(os.getenv("BOT_UNIFIED_PORT", "8000")),
+        reload=False,
+        ws_max_size=VISION_WS_MAX_SIZE,
+        ws_max_queue=4,
+    )

@@ -10,25 +10,38 @@ from services.application_service import ChatApplicationService, HISTORY_SEPARAT
 
 
 class ApplicationTests(unittest.TestCase):
-    def test_legacy_photo_provider_has_input_output_and_sdk_retry_limits(self):
+    def test_vision_provider_has_input_output_and_sdk_retry_limits(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock, patch
-        from handlers.basic_handlers import create_handle_photo_handler
+        from services.input_budget import MODEL_INPUT_BYTES, ModelBudgetExceeded
+        from services.vision_generation import describe_images
+
         async def replay():
-            create = Mock(return_value=SimpleNamespace(text="合规图片回复", candidates=[]))
-            file = SimpleNamespace(file_size=100, download_to_drive=AsyncMock())
-            message = SimpleNamespace(caption="合成附言", photo=[SimpleNamespace(get_file=AsyncMock(return_value=file))], reply_text=AsyncMock())
-            update = SimpleNamespace(effective_chat=SimpleNamespace(id="synthetic"), message=message)
-            handler = create_handle_photo_handler("synthetic", {}, SimpleNamespace(models=SimpleNamespace(generate_content=create)), lambda text: text, lambda text: text, Mock())
-            with patch("handlers.basic_handlers.PIL.Image.open"), patch("handlers.basic_handlers.os.remove"), patch("handlers.basic_handlers.ALERT_ENABLED", False):
-                await handler(update, SimpleNamespace(bot=SimpleNamespace(send_chat_action=AsyncMock())))
-                self.assertEqual(create.call_args.kwargs["config"]["max_output_tokens"], 1024)
-                self.assertEqual(create.call_args.kwargs["config"]["http_options"]["retry_options"]["attempts"], 1)
-                message.reply_text.assert_awaited_with("合规图片回复")
-                message.caption = "中" * 8001
-                create.reset_mock()
-                await handler(update, SimpleNamespace(bot=SimpleNamespace(send_chat_action=AsyncMock())))
-                create.assert_not_called()
+            generate = AsyncMock(return_value=SimpleNamespace(text="合规图片回复", candidates=[]))
+
+            class _FakeAio:
+                async def __aenter__(self):
+                    return SimpleNamespace(models=SimpleNamespace(generate_content=generate))
+
+                async def __aexit__(self, *_exc):
+                    return False
+
+            client_cls = Mock(return_value=SimpleNamespace(aio=_FakeAio()))
+            sample_images = [{"raw": b"\x89PNG\r\n\x1a\n" + b"0" * 32, "mimeType": "image/png"}]
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "synthetic-vision-key"}), patch(
+                "services.vision_generation.genai.Client", client_cls
+            ):
+                reply = await describe_images(sample_images, "合成附言")
+                self.assertEqual(reply, "合规图片回复")
+                self.assertEqual(generate.await_args.kwargs["config"].max_output_tokens, 1024)
+                self.assertEqual(client_cls.call_args.kwargs["http_options"].retry_options.attempts, 1)
+
+                generate.reset_mock()
+                oversize_caption = "中" * (MODEL_INPUT_BYTES // 3 + 100)
+                with self.assertRaises(ModelBudgetExceeded):
+                    await describe_images(sample_images, oversize_caption)
+                generate.assert_not_awaited()
+
         asyncio.run(replay())
 
     def test_context_preserves_protocol_windows_and_separator_policy(self):

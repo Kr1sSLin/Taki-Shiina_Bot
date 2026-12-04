@@ -5,7 +5,6 @@ from io import StringIO
 import logging
 import os
 import pathlib
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -15,12 +14,13 @@ from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from app_state import AppState
-from handlers.chat_handler import create_chat_handler
+from handlers.interaction_handler import InteractionHandler
 from secure_storage import DataCorruptionError, DataDecryptError, DataReadError
 from services.application_service import ChatApplicationService
 from services.contracts import Domain
 from services.domain_cipher import DomainCipher
 from services.foundation_store import PermissionDenied
+from services.gamification_service import GamificationService
 from services.memory_service import MemoryService
 from services.permission_guard import PermissionGuard, require_supported_telegram_runtime
 from services.privacy_logging import install_privacy_logging
@@ -160,50 +160,73 @@ class PermissionGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unified_api"):
             require_supported_telegram_runtime(self.temp.name)
 
-    def test_bot_entry_refuses_before_initialising_model_client_or_legacy_stores(self):
+    def test_retired_telegram_modules_removed_and_runtime_gate_retained(self):
+        package_root = pathlib.Path(__file__).resolve().parents[1]
+        for rel in (
+            "bot.py",
+            "handlers/chat_handler.py",
+            "handlers/basic_handlers.py",
+            "jobs/scheduler_jobs.py",
+        ):
+            self.assertFalse((package_root / rel).exists(), f"废弃 Telegram 模块 {rel} 应已物理删除")
         self.sql_store()
-        with patch("dotenv.load_dotenv"), patch("openai.AsyncOpenAI") as model_client, patch("services.memory_service.MemoryService") as memory:
-            with self.assertRaisesRegex(RuntimeError, "unified_api"):
-                runpy.run_path(str(pathlib.Path(__file__).resolve().parents[1] / "bot.py"), run_name="__privacy_startup_probe__")
-        model_client.assert_not_called()
-        memory.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError, "unified_api"):
+            require_supported_telegram_runtime(self.temp.name)
 
-    def test_old_chat_factory_quarantines_history_and_skips_extraction(self):
+    def test_active_chat_service_and_interaction_quarantine_history_and_fail_closed(self):
+        gamification = GamificationService(
+            base_dir=self.temp.name,
+            logger=logging.getLogger("synthetic.guard.interaction"),
+            default_user_id="owner",
+        )
         memory, prompt, client = self.service()
         self.disable_fact()
-        client.chat.completions.create.return_value = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="合成回复"))])
-        history = {"owner": [{"role": "user", "content": "synthetic-private-history"}]}
-        queued = []
-
-        def run_once(callback, *args, **kwargs):
-            queued.append(callback)
-            return Mock()
-
-        context = SimpleNamespace(
-            chat_data={}, job_queue=SimpleNamespace(run_once=run_once),
-            bot=SimpleNamespace(send_chat_action=AsyncMock(), send_message=AsyncMock()),
-        )
-        update = SimpleNamespace(message=SimpleNamespace(text="当前输入足够长用于测试", message_id=1), effective_chat=SimpleNamespace(id="owner"), effective_user=SimpleNamespace(username="synthetic", first_name="synthetic"))
-        handler = create_chat_handler(
-            "owner", AsyncMock(), {}, {}, {}, {}, 8, 20, 40, history, Mock(), client,
-            prompt.get_system_prompt, AsyncMock(return_value="天气"), {}, {}, Mock(), memory,
-            lambda value: value, lambda value: value, logging.getLogger("synthetic.old_chat"),
+        state = AppState(history_file=str(pathlib.Path(self.temp.name) / "chat_history.json"))
+        state.user_chat_history["owner"] = [{"role": "user", "content": "synthetic-private-history"}]
+        history_store = Mock()
+        weather = SimpleNamespace(get_weather_str=AsyncMock(return_value="天气"))
+        timeline = AsyncMock()
+        broadcast = AsyncMock()
+        handler = InteractionHandler(
+            config_service=gamification.config,
+            points_service=gamification.points,
+            makeup_card_service=gamification.makeup,
+            level_service=gamification.level,
+            client=client,
+            prompt_service=prompt,
+            weather_service=weather,
+            state=state,
+            history_store=history_store,
+            append_timeline=timeline,
+            broadcast_json=broadcast,
+            runtime_provider=None,
         )
 
         async def scenario():
-            await handler(update, context)
-            context.job = SimpleNamespace(chat_id="owner", data={"token": context.chat_data["debounce_token"]})
-            with patch("handlers.chat_handler.asyncio.sleep", new=AsyncMock()):
-                await queued[0](context)
-            await asyncio.sleep(0)
+            service = ChatApplicationService(state, history_store, prompt, weather)
+            _, system = await service.system_context("owner")
+            self.assertFalse(service.legacy_allowed)
+            self.assertNotIn("synthetic-private", system)
+
+            preview = await handler.build_prompt_preview(
+                "owner", "coffee", attachment="当前输入足够长用于测试"
+            )
+            self.assertIsNotNone(preview)
+            self.assertNotIn("synthetic-private", str(preview["messages"]))
+            self.assertIn("当前输入足够长用于测试", str(preview["messages"]))
+
+            closed = await handler.send(
+                "owner", "coffee", request_id="guard-no-runtime", attachment="当前输入足够长用于测试"
+            )
+            self.assertFalse(closed.ok)
+            self.assertEqual(closed.error_code, 50301)
 
         asyncio.run(scenario())
-        client.chat.completions.create.assert_awaited_once()
-        messages = client.chat.completions.create.await_args.kwargs["messages"]
-        self.assertNotIn("synthetic-private", str(messages))
-        self.assertIn("当前输入足够长用于测试", str(messages))
+        client.chat.completions.create.assert_not_awaited()
+        timeline.assert_not_awaited()
+        history_store.save.assert_not_called()
         self.assertEqual(len(memory.data["owner"]), 1)
-        self.assertEqual(history["owner"][0]["content"], "synthetic-private-history")
+        self.assertEqual(state.user_chat_history["owner"][0]["content"], "synthetic-private-history")
 
 
 class GlobalPrivacyLoggingTests(unittest.TestCase):

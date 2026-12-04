@@ -1,4 +1,3 @@
-python-telegram-bot
 openai
 httpx
 python-dotenv

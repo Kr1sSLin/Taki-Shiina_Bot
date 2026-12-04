@@ -17,6 +17,7 @@ from __future__ import annotations
 from services.async_storage import gamification_call
 
 import hmac
+import logging
 import os
 import time
 from typing import Any
@@ -209,8 +210,8 @@ async def adjust_points(
             await gamification.interaction.push_event(
                 target, points_changed_event(reward.entry, balance=data["balance"])
             )
-        except Exception:
-            pass
+        except (ConnectionError, OSError, RuntimeError, TimeoutError) as push_err:
+            logging.getLogger(__name__).debug("admin points push skipped (%s)", type(push_err).__name__)
     return ok(data, trace_id, message="积分已调整")
 
 
@@ -260,8 +261,8 @@ async def backfill_progress(
             await gamification.interaction.push_event(
                 target, {"type": "level.changed", "payload": {**data["level"], "timestamp": int(time.time() * 1000)}}
             )
-        except Exception:
-            pass
+        except (ConnectionError, OSError, RuntimeError, TimeoutError) as push_err:
+            logging.getLogger(__name__).debug("admin backfill push skipped (%s)", type(push_err).__name__)
     return ok(data, trace_id, message="已构造连续陪伴天数")
 
 

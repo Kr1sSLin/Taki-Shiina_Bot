@@ -81,8 +81,6 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
             (ws_api, "ACTIVE_CONNECTIONS", {}),
             (http_api, "_load_timeline_async", AsyncMock(return_value=[])),
             (http_api, "_load_memory_timeline_async", AsyncMock(return_value=[])),
-            (http_api, "_chat_turn", AsyncMock(side_effect=AssertionError("legacy HTTP path must not run"))),
-            (ws_api, "_process_buffered_messages", AsyncMock(side_effect=AssertionError("legacy WS path must not run"))),
             (ws_api, "broadcast_json", AsyncMock(side_effect=self.capture_frame)),
             (ws_api, "record_chat_activity", AsyncMock()),
         )
@@ -475,6 +473,47 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.model_calls, [])
         self.assertEqual(self.counts()["requests"], 0)
 
+    async def test_retired_legacy_paths_removed_and_disabled_runtime_fails_closed(self):
+        self.assertFalse(hasattr(http_api, "_chat_turn"))
+        self.assertFalse(hasattr(ws_api, "_process_buffered_messages"))
+        self.assertFalse(hasattr(ws_api, "history_separator_scheduler"))
+
+        json_before = set(pathlib.Path(self.temp.name).glob("*.json"))
+        with patch.object(http_api, "get_reliable_runtime", return_value=None), \
+             patch.object(ws_api, "get_reliable_runtime", return_value=None), \
+             patch.object(http_api, "append_timeline", AsyncMock()) as http_timeline, \
+             patch.object(ws_api, "append_timeline", AsyncMock()) as ws_timeline, \
+             patch("services.history_store.HistoryStore.save") as history_save, \
+             patch("services.timeline_store.TimelineStore.append_async", AsyncMock()) as timeline_append:
+            response = await self.http_chat("disabled-http", text="停用态 HTTP 消息")
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(self.body(response)["code"], 50301)
+
+            socket = SyntheticSocket(
+                self.ws_token,
+                [{"type": "chat.message", "requestId": "disabled-ws", "payload": {"content": "停用态 WS 消息"}}],
+            )
+            await ws_api.websocket_chat(socket)
+            ws_errors = [frame for frame in socket.sent if frame.get("type") == "bot.error"]
+            self.assertTrue(ws_errors)
+            self.assertEqual(ws_errors[-1]["requestId"], "disabled-ws")
+            self.assertEqual(ws_errors[-1]["payload"]["errorCode"], "SERVICE_UNAVAILABLE")
+
+            self.queue_ws("disabled-ws-buffered", text="停用态缓冲消息")
+            await ws_api.process_buffered_messages("authenticated-owner")
+            buffered_errors = [frame for _, frame in self.frames if frame.get("type") == "bot.error"]
+            self.assertTrue(buffered_errors)
+            self.assertEqual(buffered_errors[-1]["payload"]["errorCode"], "SERVICE_UNAVAILABLE")
+
+            http_timeline.assert_not_awaited()
+            ws_timeline.assert_not_awaited()
+            history_save.assert_not_called()
+            timeline_append.assert_not_awaited()
+        self.assertEqual(self.model_calls, [])
+        self.assertEqual(self.counts()["requests"], 0)
+        self.assertEqual(ws_api.message_buffer, {})
+        self.assertEqual(set(pathlib.Path(self.temp.name).glob("*.json")), json_before)
+
     async def test_restored_history_and_memory_endpoints_report_503(self):
         self.store.mark_restored()
         history = await http_api.chat_history(self.request(), authorization="Bearer " + self.token)
@@ -623,7 +662,33 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ModelBudgetExceeded, "识图输出未完整结束"):
                     await ws_api.describe_images([{"mimeType": "image/png", "raw": b"image"}], "caption")
                 thinking = generate.await_args.kwargs["config"].thinking_config
-                self.assertEqual(thinking.thinking_budget if thinking is not None else None, budget)
+                if budget is None:
+                    self.assertIsNone(thinking)
+                else:
+                    self.assertIsNotNone(thinking)
+                    self.assertEqual(thinking.thinking_budget, budget)
+
+        for model in ("gemini-3.5-flash-lite", "models/gemini-3.5-flash-lite"):
+            with self.subTest(model=model), patch.dict(os.environ, {"GEMINI_API_KEY": "synthetic-key", "GEMINI_MODEL": model}), \
+                 patch.object(vision_generation.genai.models.AsyncModels, "generate_content", return_value=response) as generate:
+                with self.assertRaisesRegex(ModelBudgetExceeded, "识图输出未完整结束"):
+                    await ws_api.describe_images([{"mimeType": "image/png", "raw": b"image"}], "caption")
+                self.assertEqual(generate.await_args.kwargs["model"], model)
+                thinking = generate.await_args.kwargs["config"].thinking_config
+                self.assertIsNotNone(thinking)
+                self.assertEqual(thinking.thinking_level, vision_generation.types.ThinkingLevel.MINIMAL)
+                self.assertIsNone(thinking.thinking_budget)
+
+        with self.subTest(model="default-fallback"), patch.dict(os.environ, {"GEMINI_API_KEY": "synthetic-key"}):
+            os.environ.pop("GEMINI_MODEL", None)
+            with patch.object(vision_generation.genai.models.AsyncModels, "generate_content", return_value=response) as generate:
+                with self.assertRaisesRegex(ModelBudgetExceeded, "识图输出未完整结束"):
+                    await ws_api.describe_images([{"mimeType": "image/png", "raw": b"image"}], "caption")
+                self.assertEqual(generate.await_args.kwargs["model"], "gemini-3.5-flash-lite")
+                thinking = generate.await_args.kwargs["config"].thinking_config
+                self.assertIsNotNone(thinking)
+                self.assertEqual(thinking.thinking_level, vision_generation.types.ThinkingLevel.MINIMAL)
+                self.assertIsNone(thinking.thinking_budget)
 
     async def test_http_fact_cursor_pages_past_500_equal_timestamps_and_final_disable(self):
         self.store.clock = lambda: 1000.0

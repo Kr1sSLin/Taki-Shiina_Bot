@@ -113,4 +113,4 @@ async def interaction_send(
         CODE_INVALID_PARAM: (CODE_INVALID_PARAM, "参数错误"),
     }
     error_code, message = mapping.get(code, (code, result.message or "互动失败"))
-    return business_error(error_code, message, result.to_http_data(), trace_id)
+    return business_error(error_code, message, result.to_http_data(), trace_id, http_status=503 if error_code == 50301 else 200)
