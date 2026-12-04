@@ -3,26 +3,13 @@ import re
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
-from app_constants import KEYWORD_TO_EMOJI
-
 
 def inject_emojis(text):
     if random.random() < 0.90:
         text = re.sub(r'^[…。\.\s]+', '', text)
 
     emoji_pattern = re.compile(r'[\U0001F600-\U0001F64F\U0001F300-\U0001F5FF\U0001F680-\U0001F6FF\U0001F900-\U0001F9FF\u2600-\u27BF\u2300-\u23FF]+')
-    clean_text = emoji_pattern.sub('', text).strip()
-
-    final_text = clean_text
-
-    for _, data in KEYWORD_TO_EMOJI.items():
-        for word in data["words"]:
-            if word in clean_text:
-                if random.random() < 0.15:
-                    emoji = random.choice(data["emojis"])
-                    final_text += f" {emoji}"
-                    return final_text
-    return final_text
+    return emoji_pattern.sub('', text).strip()
 
 
 _TIME_STAMP_TOKEN_RE = re.compile(
@@ -37,8 +24,6 @@ _TIME_STAMP_TOKEN_RE = re.compile(
 
 
 def sanitize_taki_reply(text):
-    taki_fillers = ["哈？", "喂", "啧", "受不了你", "麻烦死了", "拿你没办法", "服了你了", "唉……", "笨蛋", ""]
-
     # 先过滤动作叙事，减少模型输出中不符合聊天体的描述。
     text = re.sub(r'\*[^*\n]+\*', '', text)
     text = re.sub(r'（[^）\n]{2,}）', '', text)
@@ -47,21 +32,6 @@ def sanitize_taki_reply(text):
 
     # 剥离模型模仿输出的时间戳，如 [8-22 17:22]、【08-22 17:22】、[17:22]
     text = _TIME_STAMP_TOKEN_RE.sub('', text).lstrip()
-
-    if "真是的" in text and random.random() < 0.95:
-        text = text.replace("真是的", random.choice(taki_fillers), 1)
-
-    text = re.sub(r'啧', lambda _: random.choice(taki_fillers), text)
-
-    if text.startswith("……") and random.random() < 0.90:
-        text = text[1:].lstrip("…。. ")
-
-    def strip_line_ellipsis(line):
-        if re.match(r'^[…]+', line) and random.random() < 0.80:
-            return re.sub(r'^[…]+\s*', '', line)
-        return line
-
-    text = '\n'.join(strip_line_ellipsis(line) for line in text.split('\n'))
 
     while "………" in text:
         text = text.replace("………", "……")
@@ -72,6 +42,105 @@ def sanitize_taki_reply(text):
     text = text.replace("？？", "？")
 
     return text
+
+
+_OPEN_TO_CLOSE_QUOTE = {"“": "”", "「": "」", "『": "』"}
+_CLOSE_QUOTES = set(_OPEN_TO_CLOSE_QUOTE.values())
+_SENTENCE_END_CHARS = frozenset("。！？；")
+
+
+def _split_long_sentence_line(line: str, threshold: int = 22) -> list[str]:
+    if len(line) <= threshold:
+        return [line]
+    parts: list[str] = []
+    buf: list[str] = []
+    quote_stack: list[str] = []
+    n = len(line)
+    for idx, ch in enumerate(line):
+        buf.append(ch)
+        if ch in _OPEN_TO_CLOSE_QUOTE:
+            quote_stack.append(_OPEN_TO_CLOSE_QUOTE[ch])
+            continue
+        if quote_stack and ch == quote_stack[-1]:
+            quote_stack.pop()
+            continue
+        if not quote_stack and ch in _SENTENCE_END_CHARS and idx < n - 1:
+            if line[idx + 1] in _SENTENCE_END_CHARS or line[idx + 1] in _CLOSE_QUOTES:
+                continue
+            seg = "".join(buf).strip()
+            if seg:
+                parts.append(seg)
+            buf = []
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts or [line]
+
+
+def _split_comma_runon_line(line: str, threshold: int = 28) -> list[str]:
+    if len(line) <= threshold:
+        return [line]
+    quote_stack: list[str] = []
+    comma_positions: list[int] = []
+    for idx, ch in enumerate(line):
+        if ch in _OPEN_TO_CLOSE_QUOTE:
+            quote_stack.append(_OPEN_TO_CLOSE_QUOTE[ch])
+        elif quote_stack and ch == quote_stack[-1]:
+            quote_stack.pop()
+        elif not quote_stack and ch == "，":
+            comma_positions.append(idx)
+    if len(comma_positions) < 2:
+        return [line]
+    valid = [pos for pos in comma_positions if pos >= 6 and (len(line) - pos - 1) >= 6]
+    if not valid:
+        return [line]
+    mid = len(line) // 2
+    split_at = min(valid, key=lambda pos: abs(pos - mid))
+    left = line[:split_at].strip()
+    right = line[split_at + 1 :].strip()
+    return [p for p in (left, right) if p] or [line]
+
+
+def _merge_two_bubbles(left: str, right: str) -> str:
+    if not left:
+        return right
+    if not right:
+        return left
+    if left[-1] in "，、":
+        return f"{left}{right}"
+    if left[-1] in "。！？；…":
+        return f"{left}{right}"
+    return f"{left}，{right}"
+
+
+def normalize_bubbles(text: str, max_bubbles: int = 3) -> str:
+    raw_lines = [line.strip() for line in (text or "").split("\n") if line.strip()]
+    if not raw_lines:
+        return (text or "").strip()
+
+    expanded: list[str] = []
+    for line in raw_lines:
+        for seg in _split_long_sentence_line(line, threshold=22):
+            expanded.extend(_split_comma_runon_line(seg, threshold=28))
+
+    bubbles = [b.strip() for b in expanded if b.strip()]
+    while len(bubbles) > max_bubbles:
+        best_idx = min(
+            range(len(bubbles) - 1),
+            key=lambda i: len(bubbles[i]) + len(bubbles[i + 1]),
+        )
+        merged = _merge_two_bubbles(bubbles[best_idx], bubbles[best_idx + 1])
+        bubbles = bubbles[:best_idx] + [merged] + bubbles[best_idx + 2 :]
+
+    period_keep_limit = 8 if len(bubbles) == 1 else 6
+    cleaned: list[str] = []
+    for bubble in bubbles:
+        if len(bubble) > period_keep_limit and bubble.endswith("。") and not bubble.endswith("……。"):
+            bubble = bubble[:-1].rstrip()
+        if bubble:
+            cleaned.append(bubble)
+
+    return "\n".join(cleaned)
 
 
 def _normalize_for_similarity(text: str) -> str:

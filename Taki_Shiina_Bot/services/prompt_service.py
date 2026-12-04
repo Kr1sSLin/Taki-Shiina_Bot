@@ -39,4 +39,4 @@ class PromptService:
         # Unmapped legacy profile/memo/scene prose is not qualified evidence.
         return (f"persona_version={PERSONA_VERSION}\nrelationship_version={RELATIONSHIP_VERSION}\n{PERSONA}\n"
                 "用户事实、官方剧情和原创日常仅使用本轮提供的获准来源。缺少依据时自然接话或简短澄清。\n"
-                "提醒指令格式为 [[TIMER:HH:MM|提醒语]]，HH:MM 为北京时间；没有实际执行依据不能声称已经设置成功。")
+                "当用户要求在具体北京时间设置提醒时，先用立希口吻简短答应，再在回复最末尾附带隐藏系统标签 [[TIMER:HH:MM|提醒语]]（HH:MM 为 24 小时制北京时间）；该标签会被系统自动截取并生效，用户看不到，绝不要提及格式或让用户自己输入。未附带该标签时不得声称已设置成功。")

@@ -42,7 +42,7 @@ from services.reply_check import (
     stated_location_acknowledgement, stated_plan_answer, stated_speech_correction, stated_summary_answer,
 )
 from services.vision_limits import MAX_INLINE_IMAGE_BYTES, VisionTimeout, VisionUnavailable
-from text_utils import inject_emojis, sanitize_taki_reply, strip_polluted_tail
+from text_utils import inject_emojis, normalize_bubbles, sanitize_taki_reply, strip_polluted_tail
 
 _ALLOWED_VIOLATION_KEYS: tuple[str, ...] = (
     "evidence", "subject", "negation", "time", "relationship",
@@ -475,7 +475,10 @@ class DraftGenerationRunner:
             ))
         if response is not None:
             cleaned, timer_at, timer_text = self._generator.parse_timer(response.choices[0].message.content or "")
-        final = scrub_locations(inject_emojis(sanitize_taki_reply(strip_polluted_tail(cleaned, turn.tails))))
+        final = inject_emojis(sanitize_taki_reply(strip_polluted_tail(cleaned, turn.tails)))
+        if not turn.use_llm_checker:
+            final = normalize_bubbles(final)
+        final = scrub_locations(final)
         if not final.strip():
             raise ValueError("model returned no usable reply")
         return self._build_result_payload(final, response, turn.interactions, attempts, timer_at, timer_text)
@@ -529,7 +532,10 @@ class DraftGenerationRunner:
             messages=public_messages(rewrite_messages, retry_task), input_allowance=rewrite_allowance, temperature=0.5,
         ))
         cleaned, timer_at, timer_text = self._generator.parse_timer(retry.choices[0].message.content or "")
-        result["reply"] = scrub_locations(inject_emojis(sanitize_taki_reply(strip_polluted_tail(cleaned, turn.tails))))
+        rewritten = inject_emojis(sanitize_taki_reply(strip_polluted_tail(cleaned, turn.tails)))
+        if not turn.use_llm_checker:
+            rewritten = normalize_bubbles(rewritten)
+        result["reply"] = scrub_locations(rewritten)
         if not result["reply"].strip():
             raise ReplyRejected("rewrite returned an empty reply")
         result.pop("timerInstruction", None)
