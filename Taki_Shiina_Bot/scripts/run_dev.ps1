@@ -64,7 +64,7 @@ $VenvSetupHint = @(
     '    cd "{0}"' -f $ProjectDir
     '    py -3.14 -m venv .venv        # 或： python -m venv .venv'
     '    .\.venv\Scripts\python.exe -m pip install -U pip'
-    '    .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt'
+    '    .\.venv\Scripts\python.exe -m pip install -r requirements\requirements.txt -r requirements\requirements-dev.txt'
 ) -join "`n"
 
 # ==================== 输出小工具 ====================
@@ -326,7 +326,7 @@ if ($missingDeps.Count -eq 0) {
 } else {
     Write-Note ("当前虚拟环境缺少：" + ($missingDeps -join '、'))
     Write-Host '       安装/补齐（两条 requirements 都要装）：'
-    Write-Host '         .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt'
+    Write-Host '         .\.venv\Scripts\python.exe -m pip install -r requirements\requirements.txt -r requirements\requirements-dev.txt'
 
     if ($Target -in @('unified', 'auth', 'http', 'all') -and $missingCore.Count -gt 0) {
         $fatal.Add("核心依赖缺失: $($missingCore -join '、')") | Out-Null
@@ -351,10 +351,10 @@ if ($fatal.Count -gt 0) {
 }
 Write-Ok '前置检查通过'
 
-$cmdUnified = "cd `"$ProjectDir`"; `$env:PYTHONPATH=`"$ProjectDir;$RepoRoot`"; & `"$VenvPython`" unified_api.py"
-$cmdAuth = "cd `"$RepoRoot`"; `$env:PYTHONPATH=`"$ProjectDir;$RepoRoot`"; & `"$VenvPython`" -m uvicorn main:app --port $($authPort.Value)"
-$cmdHttp = "cd `"$ProjectDir`"; `$env:PYTHONPATH=`"$ProjectDir;$RepoRoot`"; & `"$VenvPython`" http_api.py"
-$cmdWs = "cd `"$ProjectDir`"; `$env:PYTHONPATH=`"$ProjectDir;$RepoRoot`"; & `"$VenvPython`" ws_api.py"
+$cmdUnified = "cd `"$ProjectDir`"; `$env:PYTHONPATH=`"$ProjectDir;$RepoRoot`"; & `"$VenvPython`" entrypoints\unified_api.py"
+$cmdAuth = "cd `"$RepoRoot`"; `$env:PYTHONPATH=`"$ProjectDir;$RepoRoot`"; & `"$VenvPython`" -m uvicorn Taki_Shiina_Bot.entrypoints.main:app --port $($authPort.Value)"
+$cmdHttp = "cd `"$ProjectDir`"; `$env:PYTHONPATH=`"$ProjectDir;$RepoRoot`"; & `"$VenvPython`" entrypoints\http_api.py"
+$cmdWs = "cd `"$ProjectDir`"; `$env:PYTHONPATH=`"$ProjectDir;$RepoRoot`"; & `"$VenvPython`" entrypoints\ws_api.py"
 
 Write-Host ''
 Write-Host '等价手写命令：'
@@ -408,35 +408,35 @@ if ($Target -eq 'all') {
 
 switch ($Target) {
     'unified' {
-        Write-Head "启动统一 API（python unified_api.py，$($unifiedHost.Value):$($unifiedPort.Value)）"
+        Write-Head "启动统一 API（python entrypoints\unified_api.py，$($unifiedHost.Value):$($unifiedPort.Value)）"
         Write-Host "命令: $cmdUnified"
         if ($DryRun) { Write-Note 'DryRun：未启动'; exit 0 }
         Set-DevPythonPath
         Set-Location -LiteralPath $ProjectDir
-        & $VenvPython (Join-Path $ProjectDir 'unified_api.py')
+        & $VenvPython (Join-Path $ProjectDir 'entrypoints\unified_api.py')
     }
     'auth' {
-        Write-Head "启动认证服务（uvicorn main:app --port $($authPort.Value)，工作目录=仓库根）"
+        Write-Head "启动认证服务（uvicorn Taki_Shiina_Bot.entrypoints.main:app --port $($authPort.Value)，工作目录=仓库根）"
         Write-Host "命令: $cmdAuth"
         if ($DryRun) { Write-Note 'DryRun：未启动'; exit 0 }
         Set-DevPythonPath
         Set-Location -LiteralPath $RepoRoot
-        & $VenvPython -m uvicorn main:app --port $authPort.Value
+        & $VenvPython -m uvicorn Taki_Shiina_Bot.entrypoints.main:app --port $authPort.Value
     }
     'http' {
-        Write-Head "启动 HTTP API（python http_api.py，端口由 BOT_HTTP_PORT 决定：$($httpPort.Value)）"
+        Write-Head "启动 HTTP API（python entrypoints\http_api.py，端口由 BOT_HTTP_PORT 决定：$($httpPort.Value)）"
         Write-Host "命令: $cmdHttp"
         if ($DryRun) { Write-Note 'DryRun：未启动'; exit 0 }
         Set-DevPythonPath
         Set-Location -LiteralPath $ProjectDir
-        & $VenvPython (Join-Path $ProjectDir 'http_api.py')
+        & $VenvPython (Join-Path $ProjectDir 'entrypoints\http_api.py')
     }
     'ws' {
-        Write-Head "启动 WebSocket API（python ws_api.py，端口由 BOT_WS_PORT 决定：$($wsPort.Value)）"
+        Write-Head "启动 WebSocket API（python entrypoints\ws_api.py，端口由 BOT_WS_PORT 决定：$($wsPort.Value)）"
         Write-Host "命令: $cmdWs"
         if ($DryRun) { Write-Note 'DryRun：未启动'; exit 0 }
         Set-DevPythonPath
         Set-Location -LiteralPath $ProjectDir
-        & $VenvPython (Join-Path $ProjectDir 'ws_api.py')
+        & $VenvPython (Join-Path $ProjectDir 'entrypoints\ws_api.py')
     }
 }

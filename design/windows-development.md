@@ -33,4 +33,4 @@ Windows 客户端在其目录运行 `dotnet test Tests/TKSDesktop.Tests/TKSDeskt
 - Electron 原生依赖按其 README 安装；Windows 能运行开发客户端，不代表已验证原生 Linux 安装包。
 - PowerShell 5.1 脚本需要 UTF-8 BOM；原生命令最终以退出码判断，不能仅因 stderr 有日志就报失败。
 
-本指南取代根 README 对本地未入库 `docs/开发环境_Windows.md` 的依赖；原文的历史结果不作为当前候选证明。当前结果与未测设备/GUI/发布项写在 [P6 记录](fix-refactor-p6.md)，旧阶段来源见[分期索引](phase-index.md)。
+本指南取代根 README 对本地未入库 `docs/开发环境_Windows.md` 的依赖；原文的历史结果不作为当前候选证明。当前结果与未测设备/GUI/发布项写在 [P6 记录](archive/fix-refactor-p6.md)，旧阶段来源见[分期索引](phase-index.md)。

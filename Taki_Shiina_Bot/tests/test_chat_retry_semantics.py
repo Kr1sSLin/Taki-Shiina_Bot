@@ -31,17 +31,17 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from services.chat_runtime import ChatFailed, ChatRuntime
+from services.chat.chat_runtime import ChatFailed, ChatRuntime
 from services.contracts import ChatCommand
-from services.domain_cipher import DomainCipher
-from services.foundation_store import VersionConflict
-from services.input_budget import ModelBudgetExceeded
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import VersionConflict
+from services.chat.input_budget import ModelBudgetExceeded
 from services.reliable_chat_store import (
     TURN_DRAFT_BUDGET,
     TURN_GENERATION_BUDGET,
     ReliableChatStore,
 )
-from services.reply_check import (
+from services.chat.reply_check import (
     CheckerFault,
     CheckerUnavailable,
     DraftBudgetExceeded,
@@ -408,9 +408,9 @@ class ChatRuntimeLockRetryTest(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         import os
-        from services import chat_runtime as chat_runtime_module
-        from services.foundation_store import StorageBusy
-        from services.vision_limits import VisionTimeout
+        from services.chat import chat_runtime as chat_runtime_module
+        from services.chat_store.foundation_store import StorageBusy
+        from services.chat.vision_limits import VisionTimeout
 
         self._chat_runtime_module = chat_runtime_module
         self._StorageBusy = StorageBusy
@@ -519,7 +519,7 @@ class ChatRuntimeLockRetryTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_wait_keeps_polling_through_a_lock_that_never_clears(self):
         with patch.object(self.store, "turn_result", side_effect=self._StorageBusy("synthetic lock")):
-            with self.assertLogs("services.chat_runtime", level="WARNING") as logs:
+            with self.assertLogs("services.chat.chat_runtime", level="WARNING") as logs:
                 with self.assertRaises(TimeoutError):
                     await asyncio.wait_for(
                         self.runtime.wait("owner", "missing-turn", timeout=0.3), 5

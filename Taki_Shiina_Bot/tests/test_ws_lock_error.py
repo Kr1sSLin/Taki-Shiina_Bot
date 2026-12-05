@@ -12,18 +12,18 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from runtime_fixture import ensure_ws_api_env
+from support.runtime_fixture import ensure_ws_api_env
 
 ensure_ws_api_env()
-import ws_api
-from services.async_storage import gamification_call
-from services.chat_runtime import ChatRuntime
+from entrypoints import ws_api
+from services.chat_store.async_storage import gamification_call
+from services.chat.chat_runtime import ChatRuntime
 from services.contracts import ChatCommand
-from services.domain_cipher import DomainCipher
-from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import PermissionDenied, StorageBusy, VersionConflict
 from services.reliable_chat_store import ReliableChatStore
-from services.file_lock import acquire_file_lock, release_file_lock
-from gamification_fixture import TEST_USER, make_rig
+from services.chat_store.file_lock import acquire_file_lock, release_file_lock
+from support.gamification_fixture import TEST_USER, make_rig
 from fastapi import WebSocketDisconnect
 
 

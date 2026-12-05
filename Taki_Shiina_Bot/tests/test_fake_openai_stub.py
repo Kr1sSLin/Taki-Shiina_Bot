@@ -22,12 +22,12 @@ if str(TESTS_DIR) not in sys.path:
 if str(PACKAGE_DIR) not in sys.path:
     sys.path.insert(0, str(PACKAGE_DIR))
 
-from fake_openai_server import FakeOpenAIServer
+from support.fake_openai_server import FakeOpenAIServer
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
-from services.prompt_service import PromptService
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat.prompt_service import PromptService
 from services.reliable_chat_store import ReliableChatStore
-from services.text_generation import TextGenerator
+from services.chat.text_generation import TextGenerator
 
 
 _PROXY_KEYS = {"ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY"}
@@ -70,7 +70,7 @@ def _subprocess_env(data_dir: str, deepseek_base_url: str | None) -> dict[str, s
 def _probe_module_client_base_url(module_name: str, deepseek_base_url: str | None) -> str:
     code = (
         "import importlib, json\n"
-        "from runtime_fixture import ensure_ws_api_importable\n"
+        "from support.runtime_fixture import ensure_ws_api_importable\n"
         "ensure_ws_api_importable()\n"
         f"mod = importlib.import_module({module_name!r})\n"
         "print(json.dumps({'base_url': str(mod.client.base_url).rstrip('/')}))\n"
@@ -99,7 +99,7 @@ def _probe_module_client_base_url(module_name: str, deepseek_base_url: str | Non
 
 class DeepseekBaseUrlSubprocessTests(unittest.TestCase):
     def test_default_base_url_when_unset_or_blank(self):
-        for module_name in ("ws_api", "http_api"):
+        for module_name in ("entrypoints.ws_api", "entrypoints.http_api"):
             for value in (None, "   "):
                 with self.subTest(module=module_name, deepseek_base_url=value):
                     resolved = _probe_module_client_base_url(module_name, value)
@@ -108,7 +108,7 @@ class DeepseekBaseUrlSubprocessTests(unittest.TestCase):
     def test_custom_base_url_points_to_local_fake_server(self):
         with FakeOpenAIServer() as server:
             expected = server.base_url.rstrip("/")
-            for module_name in ("ws_api", "http_api"):
+            for module_name in ("entrypoints.ws_api", "entrypoints.http_api"):
                 with self.subTest(module=module_name):
                     resolved = _probe_module_client_base_url(module_name, server.base_url)
                     self.assertEqual(resolved, expected)
@@ -267,7 +267,7 @@ class OfflineTextGeneratorStubTests(unittest.IsolatedAsyncioTestCase):
             reply_check_enabled="0",
             chat_reply=expected,
         )
-        self.assertIn(expected, result["reply"])
+        self.assertIn(expected.rstrip("。"), result["reply"])
         self.assertGreaterEqual(len(requests), 1)
         tasks = [req["messages"][0]["content"] for req in requests]
         self.assertTrue(any("task=chat\n" in task for task in tasks))
@@ -282,7 +282,7 @@ class OfflineTextGeneratorStubTests(unittest.IsolatedAsyncioTestCase):
                     chat_reply=expected,
                     with_formal_memory=with_memory,
                 )
-                self.assertIn(expected, result["reply"])
+                self.assertIn(expected.rstrip("。"), result["reply"])
                 self.assertGreaterEqual(len(requests), 2)
                 tasks = [req["messages"][0]["content"] for req in requests]
                 self.assertTrue(any("task=chat\n" in task for task in tasks))

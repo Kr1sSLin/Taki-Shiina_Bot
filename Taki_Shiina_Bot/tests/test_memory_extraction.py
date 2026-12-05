@@ -9,14 +9,14 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import VersionConflict
-from services.memory_extraction import bind_extractions, relative_day_windows, candidate_pages, scan_matches, adjudicated_facts, should_extract_user_facts, ADJUDICATION_RULES
-from services.input_budget import CANDIDATE_BYTES, ModelBudgetExceeded, json_bytes
-from services.chat_runtime import ChatRuntime
-from services.memory_policy import timestamp
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import VersionConflict
+from services.memory.memory_extraction import bind_extractions, relative_day_windows, candidate_pages, scan_matches, adjudicated_facts, should_extract_user_facts, ADJUDICATION_RULES
+from services.chat.input_budget import CANDIDATE_BYTES, ModelBudgetExceeded, json_bytes
+from services.chat.chat_runtime import ChatRuntime
+from services.memory.memory_policy import timestamp
 from services.reliable_chat_store import ReliableChatStore
-from services.text_generation import TextGenerator
+from services.chat.text_generation import TextGenerator
 
 NOW = timestamp("2026-10-16T12:00:00+08:00")
 
@@ -418,7 +418,7 @@ class MemoryExtractionModelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_runtime_runs_chat_before_extract_without_revoking_own_reply(self):
         from services.application_service import ChatApplicationService
-        from services.prompt_service import PromptService
+        from services.chat.prompt_service import PromptService
 
         with tempfile.TemporaryDirectory() as directory:
             store = ReliableChatStore(str(Path(directory) / "race.sqlite3"), DomainCipher(b"r" * 32))

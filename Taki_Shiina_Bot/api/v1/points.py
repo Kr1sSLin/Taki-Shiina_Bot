@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 
-from services.async_storage import gamification_call
+from services.chat_store.async_storage import gamification_call
 
 from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel
@@ -31,13 +31,13 @@ from api.v1.deps import (
     require_auth,
     resolve_trace_id,
 )
-from services.makeup_card_service import (
+from services.gamification.makeup_card_service import (
     ERROR_CARD_NOT_ENOUGH,
     ERROR_DATE_ALREADY_ACTIVE,
     ERROR_INVALID_TARGET_DATE,
     ERROR_TARGET_IN_FUTURE,
 )
-from services.points_events import level_changed_event, makeup_card_changed_event, points_changed_event
+from services.gamification.points_events import level_changed_event, makeup_card_changed_event, points_changed_event
 
 router = APIRouter()
 

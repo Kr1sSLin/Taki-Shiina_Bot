@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from runtime_fixture import ensure_ws_api_env
+from support.runtime_fixture import ensure_ws_api_env
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PACKAGE_ROOT = os.path.dirname(CURRENT_DIR)
@@ -33,7 +33,7 @@ os.environ["AUTH_USERNAME"] = "test_user"
 os.environ["AUTH_PASSWORD"] = "test_password"
 os.environ["BOT_WS_TOKEN"] = "test-access-token"
 os.environ["ADMIN_API_TOKEN"] = "test-admin-token"
-import unified_api  # noqa: E402
+from entrypoints import unified_api  # noqa: E402
 from fastapi.routing import APIWebSocketRoute  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -41,7 +41,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 class UnifiedApiTestCase(unittest.TestCase):
     def test_invalid_city_is_400_and_cannot_overwrite_existing_value(self):
         from fastapi.testclient import TestClient
-        from services.weather_service import WeatherService
+        from services.persona.weather_service import WeatherService
         with tempfile.TemporaryDirectory() as directory:
             weather = WeatherService(directory, "", "", "")
             weather.set_city("北京")
@@ -58,8 +58,8 @@ class UnifiedApiTestCase(unittest.TestCase):
                 self.assertEqual(weather.get_current_city(), "上海")
 
     def test_gamification_lock_timeout_returns_controlled_error(self):
-        from gamification_fixture import make_rig, TEST_USER
-        from services.file_lock import FileLockTimeoutError
+        from support.gamification_fixture import make_rig, TEST_USER
+        from services.chat_store.file_lock import FileLockTimeoutError
         from types import SimpleNamespace
         temp, rig = make_rig()
         with temp, patch("api.v1.points.get_gamification", return_value=rig.gamification), patch("api.v1.points.require_auth", return_value=SimpleNamespace(user_id=TEST_USER)), patch.object(rig.gamification.points_store, "snapshot", side_effect=FileLockTimeoutError("private path")):
@@ -173,10 +173,12 @@ class UnifiedApiTestCase(unittest.TestCase):
         self.assertIs(unified_api.http_api.timeline_store, unified_api.ws_api.timeline_store)
 
     def test_supported_entrypoints_in_fresh_processes(self):
-        for directory, first in ((REPO_ROOT, "Taki_Shiina_Bot.unified_api"),
-                                 (REPO_ROOT, "Taki_Shiina_Bot.ws_api"),
-                                 (REPO_ROOT, "Taki_Shiina_Bot.http_api"),
-                                 (PACKAGE_ROOT, "unified_api"), (PACKAGE_ROOT, "ws_api"), (PACKAGE_ROOT, "http_api")):
+        for directory, first in ((REPO_ROOT, "Taki_Shiina_Bot.entrypoints.unified_api"),
+                                 (REPO_ROOT, "Taki_Shiina_Bot.entrypoints.ws_api"),
+                                 (REPO_ROOT, "Taki_Shiina_Bot.entrypoints.http_api"),
+                                 (PACKAGE_ROOT, "entrypoints.unified_api"),
+                                 (PACKAGE_ROOT, "entrypoints.ws_api"),
+                                 (PACKAGE_ROOT, "entrypoints.http_api")):
             with self.subTest(directory=directory, first=first):
                 source = f'''
 import importlib, os, runpy, sys
@@ -184,19 +186,19 @@ runpy.run_path({str(Path(CURRENT_DIR) / 'conftest.py')!r})
 sys.path[:] = [p for p in sys.path if p not in ({REPO_ROOT!r}, {PACKAGE_ROOT!r})]
 sys.path.insert(0, os.getcwd())
 importlib.import_module({first!r})
-u = importlib.import_module("unified_api")
+u = importlib.import_module("entrypoints.unified_api")
 for name in ("http_api", "ws_api", "unified_api"):
-    assert importlib.import_module(name) is importlib.import_module("Taki_Shiina_Bot." + name)
-    assert getattr(importlib.import_module("Taki_Shiina_Bot"), name) is importlib.import_module(name)
+    assert importlib.import_module("entrypoints." + name) is importlib.import_module("Taki_Shiina_Bot.entrypoints." + name)
+    assert importlib.import_module(name) is importlib.import_module("entrypoints." + name)
 assert u.http_api.state is u.ws_api.state
-assert importlib.import_module("Taki_Shiina_Bot.main").app
+assert importlib.import_module("Taki_Shiina_Bot.entrypoints.main").app
 '''
                 result = subprocess.run([sys.executable, "-c", source], cwd=directory, capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_lifecycle_starts_once_stops_and_restarts(self):
         from unittest.mock import AsyncMock, Mock
-        from services.debounce_merge import WebSocketSessions
+        from services.chat.debounce_merge import WebSocketSessions
 
         async def exercise():
             module = unified_api.ws_api
@@ -232,7 +234,7 @@ assert importlib.import_module("Taki_Shiina_Bot.main").app
         asyncio.run(exercise())
 
     def test_interleaved_http_ws_history_saves_do_not_overwrite(self):
-        from services.history_store import HistoryStore
+        from services.chat_store.history_store import HistoryStore
 
         history = unified_api.ws_api.state.user_chat_history
         original = dict(history)
@@ -345,7 +347,7 @@ class ThreeProcessTopologyConcurrencyTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_three_process_topology_shared_sqlite_concurrency(self):
         import httpx
         import websockets
-        from fake_openai_server import FakeOpenAIServer
+        from support.fake_openai_server import FakeOpenAIServer
 
         ws_port, http_port, auth_port = _allocate_free_ports(3)
         refresh_file = Path(PACKAGE_ROOT) / "refresh_tokens.json"
@@ -394,9 +396,9 @@ class ThreeProcessTopologyConcurrencyTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
             specs = (
-                ("ws_api", "ws_api:app", PACKAGE_ROOT, ws_port, f"http://127.0.0.1:{ws_port}/healthz"),
-                ("http_api", "http_api:app", PACKAGE_ROOT, http_port, f"http://127.0.0.1:{http_port}/healthz"),
-                ("main", "Taki_Shiina_Bot.main:app", REPO_ROOT, auth_port, f"http://127.0.0.1:{auth_port}/api/v1/health"),
+                ("ws_api", "entrypoints.ws_api:app", PACKAGE_ROOT, ws_port, f"http://127.0.0.1:{ws_port}/healthz"),
+                ("http_api", "entrypoints.http_api:app", PACKAGE_ROOT, http_port, f"http://127.0.0.1:{http_port}/healthz"),
+                ("main", "Taki_Shiina_Bot.entrypoints.main:app", REPO_ROOT, auth_port, f"http://127.0.0.1:{auth_port}/api/v1/health"),
             )
             procs: list[tuple[str, subprocess.Popen[bytes], Path]] = []
             stderr_handles = []

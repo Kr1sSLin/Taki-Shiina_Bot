@@ -13,15 +13,15 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from services.contracts import ChatCommand, Domain
-from services.daily_generation import DailyGenerator
-from services.daily_policy import DAILY_CHECKS, DailyRejected, RULE_VERSIONS, digest, time_context, validate_candidate
-from services.domain_cipher import DomainCipher
-from services.durable_worker import DurableWorker
-from services.foundation_store import PermissionDenied, VersionConflict
-from services.public_policy import PERSONA, PERSONA_VERSION, RELATIONSHIP_VERSION, PUBLIC_POLICY
+from services.persona.daily_generation import DailyGenerator
+from services.persona.daily_policy import DAILY_CHECKS, DailyRejected, RULE_VERSIONS, digest, time_context, validate_candidate
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.durable_worker import DurableWorker
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
+from services.chat.public_policy import PERSONA, PERSONA_VERSION, RELATIONSHIP_VERSION, PUBLIC_POLICY
 from services.reliable_chat_store import ReliableChatStore
-from services.reply_check import CHECKS
-from services.text_generation import TextGenerator
+from services.chat.reply_check import CHECKS
+from services.chat.text_generation import TextGenerator
 
 
 def approved(candidate, snapshot):
@@ -312,8 +312,8 @@ class DailyTests(unittest.TestCase):
             self.save(self.candidate(summary="在 31.2304, 121.4737 看见挂件，还没买。"))
 
     def test_daily_generation_never_holds_up_user_chat(self):
-        from runtime_fixture import checker_response
-        from services.chat_runtime import ChatRuntime
+        from support.runtime_fixture import checker_response
+        from services.chat.chat_runtime import ChatRuntime
         async def scenario():
             entered, release = asyncio.Event(), asyncio.Event()
             async def model(**kwargs):
@@ -346,8 +346,8 @@ class DailyTests(unittest.TestCase):
         asyncio.run(scenario())
 
     def test_a06_reply_checked_before_persona_upgrade_cannot_be_delivered(self):
-        from services.public_policy import PUBLIC_POLICY_VERSION
-        from services.reply_check import reply_digest
+        from services.chat.public_policy import PUBLIC_POLICY_VERSION
+        from services.chat.reply_check import reply_digest
         result = {"reply": "旧人设下通过的回复。"}
         result["check"] = {"approved": True, "policy_version": PUBLIC_POLICY_VERSION, "digest": reply_digest(result)}
         with self.assertRaises(PermissionDenied):
@@ -426,7 +426,7 @@ class DailyGenerationTests(unittest.TestCase):
             self.assertEqual(self.store.daily_snapshot("owner")["events"], [])
 
     def test_a06_missing_public_contract_blocks_outbound_before_client(self):
-        with patch("services.public_policy.PERSONA_VERSION", ""):
+        with patch("services.chat.public_policy.PERSONA_VERSION", ""):
             calls = self.run_worker(self.generated)
         self.assertEqual(calls, [])
         self.assertEqual(self.store.daily_snapshot("owner")["events"], [])
@@ -438,7 +438,7 @@ class PromptTests(unittest.TestCase):
     def setUp(self):
         import logging
         from unittest.mock import AsyncMock, Mock
-        from services.prompt_service import PromptService
+        from services.chat.prompt_service import PromptService
 
         self.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
         self.memory = SimpleNamespace(
@@ -462,13 +462,13 @@ class PromptTests(unittest.TestCase):
             self.assertIn(PERSONA_VERSION, prompt)
             self.assertIn(RELATIONSHIP_VERSION, prompt)
             self.assertIn("友达以上，恋人未满", prompt)
-            self.assertIn("不将对灯的特殊态度直接复制", prompt)
+            self.assertIn("不将对高松灯的特殊执着复制给用户", prompt)
             for forbidden in ("unmapped memoir", "虚构的已完成活动", "气泡轰炸版", "核心关系 - 笨拙的爱", "想一直粘着"):
                 self.assertNotIn(forbidden, prompt)
         self.memory.get_profile.assert_not_called()
 
     def test_a07_all_task_types_have_same_fixed_relationship_and_persona(self):
-        from services.public_policy import public_messages
+        from services.chat.public_policy import public_messages
 
         for task in ("chat", "reply_check", "chat_rewrite", "fact_extraction", "summary", "daily_candidate", "daily_check", "image_description"):
             envelope = public_messages([], task)[0]["content"]
@@ -478,7 +478,7 @@ class PromptTests(unittest.TestCase):
             self.assertIn(RELATIONSHIP_VERSION, envelope)
 
     def test_a06_missing_or_modified_contract_blocks_actual_client_call(self):
-        from services.public_policy import checked_completion, public_messages
+        from services.chat.public_policy import checked_completion, public_messages
 
         for task in ("chat", "summary", "chat_rewrite", "fact_extraction", "daily_candidate", "daily_check"):
             for change in ("missing", "persona", "relationship", "public_body"):

@@ -54,7 +54,7 @@ BACKEND="$ROOT_DIR/Taki_Shiina_Bot"
 [[ $RUN_USER =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] || die '运行用户名格式不支持。'
 id "$RUN_USER" >/dev/null 2>&1 || die "用户 $RUN_USER 不存在；请先创建普通部署用户并让其拥有项目目录。"
 [[ $(id -u "$RUN_USER") != 0 ]] || die '请用有 sudo 权限的普通用户运行；root 请用 --run-user 指定拥有项目的普通用户。'
-[[ -f $BACKEND/unified_api.py ]] || die '未找到后端 unified_api.py。'
+[[ -f $BACKEND/entrypoints/unified_api.py ]] || die '未找到后端 entrypoints/unified_api.py。'
 if ((EUID != 0)); then
     [[ $RUN_USER == "$(id -un)" ]] || die '指定其他用户时请通过 sudo 运行。'
     command -v sudo >/dev/null || die '请安装 sudo 或通过 root 加 --run-user 运行。'
@@ -97,7 +97,7 @@ fi
 if [[ ! -d .venv ]]; then as_user "$PYTHON" -m venv .venv; fi
 VENV="$BACKEND/.venv/bin/python"
 as_user "$VENV" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "已有虚拟环境需要 Python 3.11+")'
-as_user "$VENV" -m pip install -r requirements.txt
+as_user "$VENV" -m pip install -r requirements/requirements.txt
 as_user "$VENV" -m pip check
 
 printf '\n[3/5] 配置 .env（已有密钥不轮换）\n'
@@ -136,7 +136,7 @@ WorkingDirectory=$BACKEND
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONUTF8=1
 Environment=PYTHONPATH=$BACKEND:$ROOT_DIR
-ExecStart=$VENV $BACKEND/unified_api.py
+ExecStart=$VENV $BACKEND/entrypoints/unified_api.py
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30

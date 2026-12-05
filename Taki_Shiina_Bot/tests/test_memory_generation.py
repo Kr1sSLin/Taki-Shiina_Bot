@@ -8,13 +8,13 @@ import unittest
 from unittest.mock import AsyncMock
 
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import VersionConflict
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import VersionConflict
 from services.reliable_chat_store import ReliableChatStore
-from services.text_generation import TextGenerator
-from services.memory_policy import normalized, relevance, timestamp
-from services.legacy_migration import import_legacy_pending
-from runtime_fixture import checker_response
+from services.chat.text_generation import TextGenerator
+from services.memory.memory_policy import normalized, relevance, timestamp
+from services.memory.legacy_migration import import_legacy_pending
+from support.runtime_fixture import checker_response
 
 
 class MemoryGenerationTests(unittest.IsolatedAsyncioTestCase):
@@ -138,7 +138,7 @@ class MemoryGenerationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_prefix_cache_stability_across_minutes_and_appended_turns(self):
         from services.application_service import ChatApplicationService
-        from services.prompt_service import PromptService
+        from services.chat.prompt_service import PromptService
 
         clock_now = [timestamp("2026-12-03T14:00:05+08:00")]
         store = ReliableChatStore(str(Path(self.temp.name) / "cache.sqlite3"), self.store.cipher, clock=lambda: clock_now[0])
@@ -186,7 +186,7 @@ class MemoryGenerationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(m2[:4], m3[:4])
 
     async def test_long_conversation_batches_history_eviction_to_preserve_prefix_cache(self):
-        from services.prompt_service import PromptService
+        from services.chat.prompt_service import PromptService
 
         now = [timestamp("2026-12-03T10:00:00+08:00")]
         store = ReliableChatStore(str(Path(self.temp.name) / "long_cache.sqlite3"), self.store.cipher, clock=lambda: now[0])

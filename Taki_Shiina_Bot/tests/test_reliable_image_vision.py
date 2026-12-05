@@ -12,9 +12,9 @@ from unittest.mock import patch
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from services.text_generation import TextGenerator
-from services.domain_cipher import DomainCipher
-from runtime_fixture import checker_response, ensure_ws_api_env
+from services.chat.text_generation import TextGenerator
+from services.chat_store.domain_cipher import DomainCipher
+from support.runtime_fixture import checker_response, ensure_ws_api_env
 
 
 def jpeg_with_exif():
@@ -87,7 +87,7 @@ class ReliableImageVisionTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=draft))], usage=None)
         self.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         self.state = SimpleNamespace(user_chat_history={})
-        self.service_patch = patch("services.text_generation.ChatApplicationService", FakeService)
+        self.service_patch = patch("services.chat.text_generation.ChatApplicationService", FakeService)
         self.service_patch.start()
         self.addCleanup(self.service_patch.stop)
 
@@ -106,7 +106,7 @@ class ReliableImageVisionTests(unittest.IsolatedAsyncioTestCase):
                 "sha256": hashlib.sha256(raw).hexdigest(), **changes}
 
     async def test_oversize_vision_description_never_reaches_chat(self):
-        from services.input_budget import ModelBudgetExceeded, VISION_OUTPUT_BYTES
+        from services.chat.input_budget import ModelBudgetExceeded, VISION_OUTPUT_BYTES
         async def vision(images, caption):
             return "中" * VISION_OUTPUT_BYTES
         store = FakeStore()
@@ -246,9 +246,9 @@ class StandaloneHttpImageWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_standalone_http_worker_completes_ws_image_turn_with_original_exif(self):
         import asyncio
-        import http_api
-        from services import vision_generation
-        from services.chat_runtime import ChatRuntime
+        from entrypoints import http_api
+        from services.chat import vision_generation
+        from services.chat.chat_runtime import ChatRuntime
         from services.contracts import ChatCommand
 
         original = RAW_JPEG
@@ -284,7 +284,7 @@ class StandaloneHttpImageWorkerTests(unittest.IsolatedAsyncioTestCase):
              patch.object(http_api, "_reliable_runtime_provider", None), \
              patch.object(http_api, "get_chat_runtime", side_effect=independent_runtime), \
              patch.object(http_api, "client", fake_client), \
-             patch("services.text_generation.ChatApplicationService", FakeService):
+             patch("services.chat.text_generation.ChatApplicationService", FakeService):
             runtime = http_api.get_reliable_runtime()
             image_source = {
                 "mimeType": "image/jpeg",

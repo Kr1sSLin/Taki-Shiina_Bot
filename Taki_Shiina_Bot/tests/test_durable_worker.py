@@ -10,10 +10,10 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from services.durable_worker import CommittedJob, DurableWorker
+from services.chat_store.durable_worker import CommittedJob, DurableWorker
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import StorageBusy, VersionConflict
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import StorageBusy, VersionConflict
 from services.reliable_chat_store import ReliableChatStore
 
 

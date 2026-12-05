@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from app_state import AppState
+from core.app_state import AppState
 from services.application_service import ChatApplicationService, HISTORY_SEPARATOR
 
 
@@ -13,8 +13,8 @@ class ApplicationTests(unittest.TestCase):
     def test_vision_provider_has_input_output_and_sdk_retry_limits(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock, patch
-        from services.input_budget import MODEL_INPUT_BYTES, ModelBudgetExceeded
-        from services.vision_generation import describe_images
+        from services.chat.input_budget import MODEL_INPUT_BYTES, ModelBudgetExceeded
+        from services.chat.vision_generation import describe_images
 
         async def replay():
             generate = AsyncMock(return_value=SimpleNamespace(text="合规图片回复", candidates=[]))
@@ -29,7 +29,7 @@ class ApplicationTests(unittest.TestCase):
             client_cls = Mock(return_value=SimpleNamespace(aio=_FakeAio()))
             sample_images = [{"raw": b"\x89PNG\r\n\x1a\n" + b"0" * 32, "mimeType": "image/png"}]
             with patch.dict("os.environ", {"GEMINI_API_KEY": "synthetic-vision-key"}), patch(
-                "services.vision_generation.genai.Client", client_cls
+                "services.chat.vision_generation.genai.Client", client_cls
             ):
                 reply = await describe_images(sample_images, "合成附言")
                 self.assertEqual(reply, "合规图片回复")
@@ -87,18 +87,18 @@ class ApplicationTests(unittest.TestCase):
 
 class TestTextUtils(unittest.TestCase):
     def test_reply_removes_timestamps_and_action_narrative(self):
-        from text_utils import sanitize_taki_reply
+        from core.text_utils import sanitize_taki_reply
 
         self.assertEqual(sanitize_taki_reply("【08-22 17:22】*看向窗外*\n今天怎么样？"), "今天怎么样？")
 
     def test_chat_keeps_newlines_and_does_not_split_sentences(self):
-        from text_utils import sanitize_taki_reply
+        from core.text_utils import sanitize_taki_reply
 
         text = "第一句。第二句。\n等会一起吃。"
         self.assertEqual(sanitize_taki_reply(text), text)
 
     def test_repeated_tail_is_removed_without_changing_user_input(self):
-        from text_utils import clean_short_term_history
+        from core.text_utils import clean_short_term_history
 
         tail = "你这家伙，真拿你没办法。"
         user = {"role": "user", "content": tail}
@@ -110,7 +110,7 @@ class TestTextUtils(unittest.TestCase):
         self.assertTrue(history[1]["content"].endswith(tail))
 
     def test_history_timestamp_does_not_mutate_saved_message(self):
-        from text_utils import with_history_timestamp
+        from core.text_utils import with_history_timestamp
 
         original = {"role": "user", "content": "早上好", "ts": 1000}
         self.assertIn("08:00", with_history_timestamp(original)["content"])
@@ -118,23 +118,23 @@ class TestTextUtils(unittest.TestCase):
 
     def test_emoji_and_similarity_helpers(self):
         from unittest.mock import patch
-        from text_utils import inject_emojis, is_repetitive_reply
+        from core.text_utils import inject_emojis, is_repetitive_reply
 
-        with patch("text_utils.random.random", return_value=1):
+        with patch("core.text_utils.random.random", return_value=1):
             self.assertEqual(inject_emojis("你好😀"), "你好")
         self.assertTrue(is_repetitive_reply("一起 吃饭", ["一起吃饭"]))
         self.assertFalse(is_repetitive_reply("一起吃饭", ["一起吃饭"] + ["天气很好"] * 10))
         self.assertFalse(is_repetitive_reply(" ", [" "]))
 
     def test_polluted_tail_helpers(self):
-        from text_utils import detect_polluted_tails, strip_polluted_tail
+        from core.text_utils import detect_polluted_tails, strip_polluted_tail
 
         tail = "我会一直在这里等着你。"
         self.assertEqual(detect_polluted_tails([tail, tail]), [])
         self.assertEqual(strip_polluted_tail(f"正文\n{tail}\n{tail}", [tail]), "正文")
 
     def test_history_separator_is_unchanged(self):
-        from text_utils import with_history_timestamp
+        from core.text_utils import with_history_timestamp
 
         separator = {"role": "system", "content": "──── 新的一天 ────", "ts": 1000}
         self.assertIs(with_history_timestamp(separator), separator)

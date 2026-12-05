@@ -6,11 +6,11 @@ import asyncio
 import copy
 from typing import Any
 
-from services.privacy import scrub_locations
-from services.permission_guard import PermissionGuard
-from services.public_policy import PERSONA, PERSONA_VERSION, RELATIONSHIP_VERSION
-from text_utils import clean_short_term_history, with_history_timestamp
-from time_utils import build_time_block
+from services.security.privacy import scrub_locations
+from services.security.permission_guard import PermissionGuard
+from services.chat.public_policy import PERSONA, PERSONA_VERSION, RELATIONSHIP_VERSION
+from core.text_utils import clean_short_term_history, with_history_timestamp
+from core.time_utils import build_time_block
 
 HISTORY_SEPARATOR = "──── 新的一天 ────"
 TIME_ENFORCEMENT = "\n".join((

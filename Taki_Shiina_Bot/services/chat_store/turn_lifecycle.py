@@ -9,12 +9,12 @@ import sys
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, TypeVar
 
 from services.contracts import ChatCommand, Domain, new_id
-from services.foundation_store import PermissionDenied, VersionConflict
-from services.input_budget import turn_fits, validate_text
-from services.privacy import scrub_locations
-from services.public_policy import PUBLIC_POLICY_VERSION
-from services.reply_check import DraftBudgetExceeded
-from services.vision_limits import MAX_INLINE_IMAGE_BYTES
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
+from services.chat.input_budget import turn_fits, validate_text
+from services.security.privacy import scrub_locations
+from services.chat.public_policy import PUBLIC_POLICY_VERSION
+from services.chat.reply_check import DraftBudgetExceeded
+from services.chat.vision_limits import MAX_INLINE_IMAGE_BYTES
 
 if TYPE_CHECKING:
     from services.contracts import ChatStoreFacade

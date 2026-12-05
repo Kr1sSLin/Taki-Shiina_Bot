@@ -12,14 +12,14 @@ import tracemalloc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Taki_Shiina_Bot"))
 from services.contracts import Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import FoundationStore, PermissionDenied
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import FoundationStore, PermissionDenied
 
 
 def memory_measurement(count):
     from services.contracts import ChatCommand
     from services.reliable_chat_store import ReliableChatStore
-    from services.input_budget import json_bytes
+    from services.chat.input_budget import json_bytes
     with tempfile.TemporaryDirectory(prefix="tks-memory-budget-") as temp:
         cipher = DomainCipher(os.urandom(32), "synthetic-v1")
         store = ReliableChatStore(str(Path(temp) / "memory.db"), cipher)

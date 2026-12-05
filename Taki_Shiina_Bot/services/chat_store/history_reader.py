@@ -8,9 +8,9 @@ import json
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
-from secure_storage import DataCorruptionError, DataDecryptError
+from core.secure_storage import DataCorruptionError, DataDecryptError
 from services.contracts import Domain
-from services.foundation_store import PermissionDenied, VersionConflict
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
 
 if TYPE_CHECKING:
     from services.contracts import ChatStoreFacade

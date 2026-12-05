@@ -13,9 +13,9 @@ from typing import Any
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
-from services.input_budget import error_data
+from services.chat.input_budget import error_data
 
-from auth_utils import AuthContext, DeviceEntry, resolve_auth_context
+from core.auth_utils import AuthContext, DeviceEntry, resolve_auth_context
 
 
 async def storage_busy_response(request: Any, _error: Any) -> JSONResponse:

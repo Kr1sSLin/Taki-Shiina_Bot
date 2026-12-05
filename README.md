@@ -100,26 +100,25 @@ Python AI 后端服务，为 Android 客户端提供 REST / WebSocket 对话、�
 ### 入口文件
 | 入口 | 说明 |
 |---|---|
-| `python unified_api.py` | 推荐：单进程提供认证、HTTP、WS、养成与恢复任务，默认 `127.0.0.1:8000` |
-| `uvicorn Taki_Shiina_Bot.main:app --host 127.0.0.1 --port 8002`（仓库根） | 兼容：认证服务（`/api/v1` 下 health / auth 路由） |
-| `python http_api.py` | HTTP 对话 API（默认 `127.0.0.1:8000`，需 JWT 鉴权配置） |
-| `python ws_api.py` | WebSocket 对话 API（默认 `127.0.0.1:8001`，需 JWT 鉴权配置） |
+| `python entrypoints/unified_api.py` | 推荐：单进程提供认证、HTTP、WS、养成与恢复任务，默认 `127.0.0.1:8000` |
+| `uvicorn Taki_Shiina_Bot.entrypoints.main:app --host 127.0.0.1 --port 8002`（仓库根） | 兼容：认证服务（`/api/v1` 下 health / auth 路由） |
+| `python entrypoints/http_api.py` | HTTP 对话 API（默认 `127.0.0.1:8000`，需 JWT 鉴权配置） |
+| `python entrypoints/ws_api.py` | WebSocket 对话 API（默认 `127.0.0.1:8001`，需 JWT 鉴权配置） |
 
 生产环境建议反向代理终止 TLS，服务仅绑定 `127.0.0.1`，并透传 `Authorization` 与 `Sec-WebSocket-Protocol` 头。
 
 ### 目录结构
 | 路径 | 职责 |
 |---|---|
-| `api/v1/` | FastAPI 版本化路由（auth、health、**interaction、points、level、admin**） |
-| `core/` | 配置与统一响应 |
-| `handlers/` | 消息处理器（对话、图片、记忆查询、城市设置、**互动发送**） |
-| `services/` | 业务服务层（记忆、历史、提示词、天气、认证存储、**积分/等级/补签卡/互动配置**） |
-| `jobs/` | 定时任务调度（**断签扫描与提醒、月度补签卡发放、纪念日奖励**） |
+| `entrypoints/` | 进程启动入口（`unified_api.py`、`http_api.py`、`ws_api.py`、`main.py`） |
+| `api/v1/`、`api/ws/` | FastAPI 版本化 REST 路由与 WebSocket 路由/连接管理 |
+| `core/` | 全局配置、DI 容器、统一响应、加密存储（`secure_storage.py`）、飞书告警（`alert_sender.py`，详见 `docs/README_alert_sender.md`）及通用工具 |
+| `services/` | 按领域划分的业务服务层：`chat/`（对话运行态与生成审核）、`chat_store/`（可靠存储协作者与持久化）、`memory/`（长期记忆）、`gamification/`（互动发送、积分、等级、补签卡与定时任务）、`persona/`（日常、主动消息与天气）、`security/`（鉴权、权限护栏与隐私脱敏） |
+| `requirements/` | 运行依赖、开发测试依赖与跨平台版本锁（`requirements*.txt` / `.lock`） |
 | `config/` | 后台可配置项（`gamification_config.json`，仅全新部署初始化；已有配置损坏时恢复历史修订，否则暂停新送礼） |
-| `docs/` | 接口契约与对接说明 |
-| `tests/` | 单元测试与 API 集成测试 |
-| `secure_storage.py` | 落盘数据加密存储 |
-| `alert_sender.py` | 飞书告警模块（详见 `README_alert_sender.md`） |
+| `docs/` | 接口契约、部署与告警说明 |
+| `scripts/` | 后端开发体检、密钥校验、Nginx 补丁、空消息清洗与记忆迁移脚本 |
+| `tests/` | 单元测试与 API 集成测试（辅助夹具位于 `tests/support/`） |
 
 ### 互动积分 · 等级体系（新增）
 
@@ -199,7 +198,7 @@ bash scripts/setup-backend.sh
 
 ```bash
 cd Taki_Shiina_Bot
-pip install -r requirements-lock.txt
+pip install -r requirements/requirements-lock.txt
 ```
 
 主要依赖：`fastapi`、`uvicorn[standard]`、`websockets`、`openai`、`google-genai`、`httpx`、`cryptography`、`Pillow`、`reportlab`。
@@ -209,7 +208,7 @@ pip install -r requirements-lock.txt
 cd Taki_Shiina_Bot
 python -m pytest tests/
 ```
-锁定依赖包含运行与测试环境，阶段 A 在 Python 3.14 / Windows x64 验收。M0 另提供 Linux x86_64 / Python 3.12 的版本锁。文本测试已更新为当前文字接口，无须排除测试。阶段 A 设计和验收证据见[实施记录](design/foundation-stage-a.md)。
+锁定依赖包含运行与测试环境，阶段 A 在 Python 3.14 / Windows x64 验收。M0 另提供 Linux x86_64 / Python 3.12 的版本锁。文本测试已更新为当前文字接口，无须排除测试。阶段 A 设计和验收证据见[实施记录](design/archive/foundation-stage-a.md)。
 
 ### 阶段 A 可靠文字链路
 
@@ -222,13 +221,13 @@ M0 的 Linux x86_64 / Python 3.12 版本锁仍保留。完整门禁须先补回�
 
 ```bash
 python3 -m venv .venv-m0
-.venv-m0/bin/python -m pip install -r Taki_Shiina_Bot/requirements-linux-py312.lock
-.venv-m0/bin/python scripts/verify_m0.py
+.venv-m0/bin/python -m pip install -r Taki_Shiina_Bot/requirements/requirements-linux-py312.lock
+.venv-m0/bin/python scripts/eval/verify_m0.py
 ```
 
 `verify_m0.py` 检查保留的 Python/Shell/Node 脚本语法、依赖一致性、默认后端测试和部署配置测试。
 平台完整验收分别使用 Linux `npm run typecheck` / `npm run verify`、Android Gradle、Windows `scripts/verify.ps1`。
-只读数据盘点可运行 `python3 scripts/inventory_m0.py --backend-dir <后端目录> --data-dir <BOT_DATA_DIR>`。
+只读数据盘点可运行 `python3 scripts/eval/inventory_m0.py --backend-dir <后端目录> --data-dir <BOT_DATA_DIR>`。
 
 M0 原 `docs/m0/README.md`、数据字典与决策台账在当前检出中缺失，不能据旧链接宣称完整 M0 验收。现存脚本、阶段记录与缺失规格见 [分期和规格索引](design/phase-index.md)；P0–P6 不等同于 M0 或旧 PRD 的全量交付。
 
@@ -303,7 +302,7 @@ release 产物退化为 `app-release-unsigned.apk`，构建依然可跑通。
 
 ### 启动顺序
 1. 配置 `.env`：从 `.env.example` 复制，至少填 `DATA_ENC_KEY`、`AUTH_JWT_SECRET`、`AUTH_USERNAME`、`AUTH_PASSWORD`
-2. 在 `Taki_Shiina_Bot/` 运行 `python unified_api.py`（推荐单进程）；保留的三进程启动方式见 [启动指南](design/backend-entrypoints.md)
+2. 在 `Taki_Shiina_Bot/` 运行 `python entrypoints/unified_api.py`（推荐单进程）；保留的三进程启动方式见 [启动指南](design/backend-entrypoints.md)
 3. 修改客户端 `API_BASE_URL` / `WS_BASE_URL` 指向后端
 4. 构建客户端（见上文各子项目说明）
 

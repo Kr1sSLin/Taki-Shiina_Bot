@@ -9,15 +9,15 @@
 
 from __future__ import annotations
 
-from services.async_storage import gamification_call
+from services.chat_store.async_storage import gamification_call
 
 from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel
-from services.controlled_response import ControlledJSONResponse
-from services.chat_runtime import ChatFailed
-from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
-from services.interaction_config_service import ConfigUnavailableError
-from services.input_budget import BODY_BYTES, InputTooLong, validate_text, edit_input
+from services.chat.controlled_response import ControlledJSONResponse
+from services.chat.chat_runtime import ChatFailed
+from services.chat_store.foundation_store import PermissionDenied, StorageBusy, VersionConflict
+from services.gamification.interaction_config_service import ConfigUnavailableError
+from services.chat.input_budget import BODY_BYTES, InputTooLong, validate_text, edit_input
 
 from api.v1.deps import (
     CODE_INSUFFICIENT_POINTS,

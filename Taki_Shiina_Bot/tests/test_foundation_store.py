@@ -12,10 +12,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from secure_storage import DataDecryptError
+from core.secure_storage import DataDecryptError
 from services.contracts import ChatCommand, Domain, FactRef
-from services.domain_cipher import DomainCipher
-from services.foundation_store import FoundationStore, PermissionDenied, StorageBusy, VersionConflict
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import FoundationStore, PermissionDenied, StorageBusy, VersionConflict
 
 
 class FoundationTests(unittest.TestCase):
@@ -159,7 +159,7 @@ class FoundationTests(unittest.TestCase):
     def test_connect_lock_error_is_translated_and_connection_closed(self):
         conn = Mock()
         conn.execute.side_effect = sqlite3.OperationalError("database is locked")
-        with patch("services.foundation_store.sqlite3.connect", return_value=conn):
+        with patch("services.chat_store.foundation_store.sqlite3.connect", return_value=conn):
             with self.assertRaises(StorageBusy):
                 with self.store._transaction():
                     self.fail("connection setup must finish first")
@@ -241,7 +241,7 @@ class BusyTimeoutConfigTests(unittest.TestCase):
             return original(*args, **kwargs)
 
         with patch.dict(os.environ, {"FOUNDATION_BUSY_TIMEOUT": "3"}), \
-                patch("services.foundation_store.sqlite3.connect", side_effect=capture):
+                patch("services.chat_store.foundation_store.sqlite3.connect", side_effect=capture):
             store = self.open_store()
         self.assertEqual(store.busy_timeout, 3.0)
         self.assertTrue(seen)
@@ -251,7 +251,7 @@ class BusyTimeoutConfigTests(unittest.TestCase):
         for raw in ("not-a-number", "0", "6", "-1", "", "nan", "inf"):
             with self.subTest(raw=raw):
                 with patch.dict(os.environ, {"FOUNDATION_BUSY_TIMEOUT": raw}), \
-                        self.assertLogs("services.foundation_store", level="WARNING"):
+                        self.assertLogs("services.chat_store.foundation_store", level="WARNING"):
                     store = self.open_store()
                 self.assertEqual(store.busy_timeout, 0.5)
 

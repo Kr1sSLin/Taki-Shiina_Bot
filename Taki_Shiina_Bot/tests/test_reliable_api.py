@@ -15,21 +15,21 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from runtime_fixture import checker_response, ensure_ws_api_env
+from support.runtime_fixture import checker_response, ensure_ws_api_env
 
 ensure_ws_api_env()
 
-import http_api
-import ws_api
-from app_state import AppState
-from auth_utils import create_access_token
+from entrypoints import http_api
+from entrypoints import ws_api
+from core.app_state import AppState
+from core.auth_utils import create_access_token
 from fastapi import WebSocketDisconnect
-from services.chat_runtime import ChatRuntime
+from services.chat.chat_runtime import ChatRuntime
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
+from services.chat_store.domain_cipher import DomainCipher
 from services.reliable_chat_store import ReliableChatStore
-from services import vision_generation
-from services.input_budget import ModelBudgetExceeded
+from services.chat import vision_generation
+from services.chat.input_budget import ModelBudgetExceeded
 from starlette.requests import Request
 
 
@@ -156,7 +156,7 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
         response = await http_api.chat(self.payload("body", text="合规正文"), request, authorization="Bearer " + self.token)
         self.assertEqual(response.status_code, 400)
         self.assertIsNone(self.store.request("authenticated-owner", "body"))
-        with patch("services.input_budget.TEXT_CODEPOINTS", 1):
+        with patch("services.chat.input_budget.TEXT_CODEPOINTS", 1):
             replay = await self.http_chat("boundary-0", text="中" * 8000)
             self.assertEqual(replay.status_code, 200)
 
@@ -483,8 +483,8 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
              patch.object(ws_api, "get_reliable_runtime", return_value=None), \
              patch.object(http_api, "append_timeline", AsyncMock()) as http_timeline, \
              patch.object(ws_api, "append_timeline", AsyncMock()) as ws_timeline, \
-             patch("services.history_store.HistoryStore.save") as history_save, \
-             patch("services.timeline_store.TimelineStore.append_async", AsyncMock()) as timeline_append:
+             patch("services.chat_store.history_store.HistoryStore.save") as history_save, \
+             patch("services.chat_store.timeline_store.TimelineStore.append_async", AsyncMock()) as timeline_append:
             response = await self.http_chat("disabled-http", text="停用态 HTTP 消息")
             self.assertEqual(response.status_code, 503)
             self.assertEqual(self.body(response)["code"], 50301)
@@ -621,7 +621,7 @@ class ReliableApiTests(unittest.IsolatedAsyncioTestCase):
         socket = SyntheticSocket(self.ws_token, [{"type": "chat.message", "requestId": "oversized-pixels", "payload": {"images": [
             {"mimeType": "image/jpeg", "dataBase64": base64.b64encode(b"synthetic bytes").decode()}
         ]}}])
-        with patch.object(ws_api, "GEMINI_API_KEY", "synthetic-key"), patch("services.ws_transport.Image.open", side_effect=Image.DecompressionBombError("too many pixels")):
+        with patch.object(ws_api, "GEMINI_API_KEY", "synthetic-key"), patch("services.chat.ws_transport.Image.open", side_effect=Image.DecompressionBombError("too many pixels")):
             await ws_api.websocket_chat(socket)
         self.assertEqual(self.counts()["requests"], 0)
         errors = [frame for frame in socket.sent if frame["type"] == "bot.error"]
@@ -778,9 +778,9 @@ class HttpChatTimelineTestCase(unittest.TestCase):
 
     def setUp(self):
         from fastapi.testclient import TestClient
-        from secure_storage import SecureJsonStore
-        from services.history_store import HistoryStore
-        from services.text_generation import TextGenerator
+        from core.secure_storage import SecureJsonStore
+        from services.chat_store.history_store import HistoryStore
+        from services.chat.text_generation import TextGenerator
 
         api = self.http_api
         self._tmp = tempfile.TemporaryDirectory()

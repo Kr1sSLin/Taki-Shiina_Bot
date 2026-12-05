@@ -34,26 +34,26 @@ from api.v1.deps import (  # noqa: E402
     configure_auth_provider,
     register_gamification_provider,
 )
-from app_constants import USER_MEMO  # noqa: E402
-from app_state import AppState  # noqa: E402
-from auth_utils import AuthContext, resolve_auth_context  # noqa: E402
+from core.app_constants import USER_MEMO  # noqa: E402
+from core.app_state import AppState  # noqa: E402
+from core.auth_utils import AuthContext, resolve_auth_context  # noqa: E402
 from core.config import BackendSettings, load_settings  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
-from handlers.interaction_handler import InteractionHandler  # noqa: E402
-from jobs.points_jobs import PointsJobs  # noqa: E402
-from services.controlled_response import ControlledJSONResponse  # noqa: E402
-from services.debounce_merge import WebSocketSessions  # noqa: E402
-from services.gamification_service import GamificationService  # noqa: E402
-from services.history_store import HistoryStore  # noqa: E402
-from services.memory_service import MemoryService  # noqa: E402
-from services.privacy_logging import install_privacy_logging  # noqa: E402
-from services.prompt_service import PromptService  # noqa: E402
-from services.text_generation import TextGenerator  # noqa: E402
-from services.timeline_store import TimelineStore  # noqa: E402
-from services.vision_generation import describe_images  # noqa: E402
-from services.vision_limits import MAX_INLINE_IMAGE_BYTES  # noqa: E402
-from services.weather_service import WeatherService  # noqa: E402
-from text_utils import compute_debounce_window, extract_timer_instruction  # noqa: E402
+from services.gamification.interaction_handler import InteractionHandler  # noqa: E402
+from services.gamification.points_jobs import PointsJobs  # noqa: E402
+from services.chat.controlled_response import ControlledJSONResponse  # noqa: E402
+from services.chat.debounce_merge import WebSocketSessions  # noqa: E402
+from services.gamification.gamification_service import GamificationService  # noqa: E402
+from services.chat_store.history_store import HistoryStore  # noqa: E402
+from services.memory.memory_service import MemoryService  # noqa: E402
+from services.security.privacy_logging import install_privacy_logging  # noqa: E402
+from services.chat.prompt_service import PromptService  # noqa: E402
+from services.chat.text_generation import TextGenerator  # noqa: E402
+from services.chat_store.timeline_store import TimelineStore  # noqa: E402
+from services.chat.vision_generation import describe_images  # noqa: E402
+from services.chat.vision_limits import MAX_INLINE_IMAGE_BYTES  # noqa: E402
+from services.persona.weather_service import WeatherService  # noqa: E402
+from core.text_utils import compute_debounce_window, extract_timer_instruction  # noqa: E402
 
 RoleType = Literal["ws", "http", "unified"]
 
@@ -117,18 +117,23 @@ class WsApiContext(Protocol):
 
 
 def register_entrypoint_module(short_name: str, module: types.ModuleType) -> None:
-    """Bind both top-level and package-qualified names without ``setdefault``."""
-    qualified = f"Taki_Shiina_Bot.{short_name}"
-    sys.modules[short_name] = module
-    sys.modules[qualified] = module
-    pkg = sys.modules.get("Taki_Shiina_Bot")
-    if pkg is not None:
-        setattr(pkg, short_name, module)
+    """Bind short, entrypoints-scoped, and package-qualified names to one singleton module."""
+    for alias in (
+        short_name,
+        f"entrypoints.{short_name}",
+        f"Taki_Shiina_Bot.{short_name}",
+        f"Taki_Shiina_Bot.entrypoints.{short_name}",
+    ):
+        sys.modules[alias] = module
+    for pkg_name in ("entrypoints", "Taki_Shiina_Bot", "Taki_Shiina_Bot.entrypoints"):
+        pkg = sys.modules.get(pkg_name)
+        if pkg is not None:
+            setattr(pkg, short_name, module)
 
 
 def _load_alert_sender(logger: logging.Logger) -> Callable[[str], Any] | None:
     try:
-        from alert_sender import send_alert
+        from core.alert_sender import send_alert
 
         return send_alert
     except (ImportError, RuntimeError, ValueError, OSError) as exc:  # pragma: no cover

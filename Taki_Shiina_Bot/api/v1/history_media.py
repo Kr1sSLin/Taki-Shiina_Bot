@@ -9,14 +9,14 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
-from secure_storage import DataCorruptionError, DataDecryptError
-from services.file_lock import FileLockTimeoutError
-from services.foundation_store import PermissionDenied, StorageBusy
+from core.secure_storage import DataCorruptionError, DataDecryptError
+from services.chat_store.file_lock import FileLockTimeoutError
+from services.chat_store.foundation_store import PermissionDenied, StorageBusy
 from services.reliable_chat_store import HistoryCursorReset
 
 if TYPE_CHECKING:
     from core.container import HttpApiContext
-    from services.chat_runtime import ChatRuntime
+    from services.chat.chat_runtime import ChatRuntime
 
 _PRIVATE_IMAGE_HEADERS: dict[str, str] = {
     "Cache-Control": "private, no-store",

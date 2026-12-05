@@ -12,13 +12,13 @@ from services.chat_store.reply_committer import ReplyCommitter
 from services.chat_store.turn_context import TurnContext
 from services.chat_store.turn_lifecycle import TurnLifecycle
 from services.contracts import ChatCommand, Domain, new_id
-from services.daily_store import DailyEventComponent
-from services.foundation_store import VersionConflict
-from services.input_budget import MEMORY_BYTES
-from services.memory_store import MemoryStore
-from services.owner_fence import serialized_owner
-from services.proactive_store import ProactiveComponent, proactive_enabled
-from services.vision_limits import MAX_INLINE_IMAGE_BYTES
+from services.persona.daily_store import DailyEventComponent
+from services.chat_store.foundation_store import VersionConflict
+from services.chat.input_budget import MEMORY_BYTES
+from services.memory.memory_store import MemoryStore
+from services.security.owner_fence import serialized_owner
+from services.persona.proactive_store import ProactiveComponent, proactive_enabled
+from services.chat.vision_limits import MAX_INLINE_IMAGE_BYTES
 
 RECENT_EXCHANGE_MAX_AGE = 24 * 60 * 60
 

@@ -11,14 +11,14 @@ import unittest
 from unittest.mock import patch
 
 from services.contracts import ChatCommand
-from services.daily_policy import DAILY_CHECKS, RULE_VERSIONS, digest
-from services.domain_cipher import DomainCipher
-from services.foundation_store import PermissionDenied, VersionConflict
-from services.proactive_generation import ProactiveGenerator, REVIEW_FIELDS
-from services.proactive_policy import eligible, in_window, period_keys
-from services.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
+from services.persona.daily_policy import DAILY_CHECKS, RULE_VERSIONS, digest
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
+from services.persona.proactive_generation import ProactiveGenerator, REVIEW_FIELDS
+from services.persona.proactive_policy import eligible, in_window, period_keys
+from services.chat.public_policy import PUBLIC_POLICY_VERSION, PROMPT_VERSIONS
 from services.reliable_chat_store import ReliableChatStore
-from services.reply_check import reply_digest
+from services.chat.reply_check import reply_digest
 
 
 def at(day, hour, minute=0, second=0):

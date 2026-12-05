@@ -212,13 +212,13 @@ def _check_image_budget(root: Path, spec: dict[str, Any]) -> dict[str, Any]:
     exp_inline, exp_desktop = int(budget["maxInlineTotalBytes"]), int(budget["desktopMaxTotalAttachmentBytes"])
     exp_mimes = sorted(budget["allowedMimeTypes"])
     py_exp = {"maxCount": exp_count, "maxSingleImageBytes": exp_single, "allowedMimeTypes": exp_mimes}
-    vl_inline = _eval_ast_int(_py_top_const(_parse_py(root, "Taki_Shiina_Bot/services/vision_limits.py", errors), "MAX_INLINE_IMAGE_BYTES"))
-    tg_text = _read_text(root, "Taki_Shiina_Bot/services/text_generation.py", errors)
+    vl_inline = _eval_ast_int(_py_top_const(_parse_py(root, "Taki_Shiina_Bot/services/chat/vision_limits.py", errors), "MAX_INLINE_IMAGE_BYTES"))
+    tg_text = _read_text(root, "Taki_Shiina_Bot/services/chat/text_generation.py", errors)
     tg_uses_inline = bool(tg_text and re.search(r"\bMAX_INLINE_IMAGE_BYTES\b", tg_text))
     py_data = {
         "config": _py_env_image_budget(root, "Taki_Shiina_Bot/core/config.py", "python.config", py_exp, errors),
         "visionLimits": _expect_map(errors, "python.vision_limits", {"MAX_INLINE_IMAGE_BYTES": vl_inline}, {"MAX_INLINE_IMAGE_BYTES": exp_inline}),
-        "textGeneration": {**_py_env_image_budget(root, "Taki_Shiina_Bot/services/text_generation.py", "python.text_generation", py_exp, errors), "usesMaxInlineImageBytes": tg_uses_inline},
+        "textGeneration": {**_py_env_image_budget(root, "Taki_Shiina_Bot/services/chat/text_generation.py", "python.text_generation", py_exp, errors), "usesMaxInlineImageBytes": tg_uses_inline},
     }
     _expect_eq(errors, "python.text_generation.usesMaxInlineImageBytes", tg_uses_inline, True)
 
@@ -348,8 +348,8 @@ def _py_input_budget_actions(tree: ast.Module | None) -> set[str]:
 
 def _check_recovery_actions(root: Path, spec: dict[str, Any]) -> dict[str, Any]:
     exp_server, exp_client, errors = sorted(spec["recoveryActions"]), sorted(spec["clientMappedRecoveryActions"]), []
-    ib_actions = _py_input_budget_actions(_parse_py(root, "Taki_Shiina_Bot/services/input_budget.py", errors))
-    ih_actions = _py_func_return_strings(_parse_py(root, "Taki_Shiina_Bot/handlers/interaction_handler.py", errors), "_recovery_action_for")
+    ib_actions = _py_input_budget_actions(_parse_py(root, "Taki_Shiina_Bot/services/chat/input_budget.py", errors))
+    ih_actions = _py_func_return_strings(_parse_py(root, "Taki_Shiina_Bot/services/gamification/interaction_handler.py", errors), "_recovery_action_for")
     cm_actions = _py_func_return_strings(_parse_py(root, "Taki_Shiina_Bot/api/ws/connection_manager.py", errors), "_recovery_action_for")
     py_union = sorted(ib_actions | ih_actions | cm_actions)
     _expect_eq(errors, "python.recoveryActions.union", py_union, exp_server)

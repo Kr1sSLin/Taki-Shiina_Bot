@@ -6,11 +6,11 @@ import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from services.contracts import Domain, new_id
-from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
-from services.privacy import scrub_locations
-from services.proactive_store import proactive_enabled
-from services.public_policy import PROMPT_VERSIONS, PUBLIC_POLICY_VERSION
-from services.reply_check import reply_digest
+from services.chat_store.foundation_store import PermissionDenied, StorageBusy, VersionConflict
+from services.security.privacy import scrub_locations
+from services.persona.proactive_store import proactive_enabled
+from services.chat.public_policy import PROMPT_VERSIONS, PUBLIC_POLICY_VERSION
+from services.chat.reply_check import reply_digest
 
 if TYPE_CHECKING:
     from services.contracts import ChatStoreFacade

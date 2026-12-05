@@ -16,9 +16,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import PermissionDenied, VersionConflict
-from services.input_budget import RECENT_EXCHANGE_BYTES, json_bytes
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
+from services.chat.input_budget import RECENT_EXCHANGE_BYTES, json_bytes
 from services.reliable_chat_store import ReliableChatStore
 
 
@@ -200,7 +200,7 @@ class ReliableChatStoreTests(unittest.TestCase):
         script = """
 import os, sys
 sys.path.insert(0, sys.argv[2])
-from services.domain_cipher import DomainCipher
+from services.chat_store.domain_cipher import DomainCipher
 from services.reliable_chat_store import ReliableChatStore
 store = ReliableChatStore(sys.argv[1], DomainCipher(b's' * 32), clock=lambda: 1000.0)
 job = store.claim(kinds={'chat'}, lease_seconds=1)
@@ -217,7 +217,7 @@ os._exit(78)
         return subprocess.run([sys.executable, "-B", "-c", script, self.path, str(pathlib.Path(__file__).resolve().parents[1]), mode], capture_output=True, timeout=15)
 
     def test_text_budget_splits_batch_without_losing_sources_and_old_ids_replay(self):
-        from services.input_budget import InputTooLong, turn_fits
+        from services.chat.input_budget import InputTooLong, turn_fits
         before = self.counts()
         with self.assertRaises(InputTooLong):
             self.store.accept([self.command("too-long", text="😀" * 8001)])
@@ -235,7 +235,7 @@ os._exit(78)
             self.assertTrue(turn_fits([source["text"] for source in snapshot["sources"]]))
             result = self.store.commit_reply(job, snapshot, {"reply": "已保留完整来源"})
             self.store.mark_dispatched("owner", result)
-        with patch("services.input_budget.TEXT_CODEPOINTS", 1):
+        with patch("services.chat.input_budget.TEXT_CODEPOINTS", 1):
             self.assertTrue(self.store.accept([commands[0]])[0]["duplicate"])
         self.assertEqual(self.counts()["requests"], 3)
 
@@ -283,7 +283,7 @@ os._exit(78)
         script = """
 import sys
 sys.path.insert(0, sys.argv[2])
-from services.domain_cipher import DomainCipher
+from services.chat_store.domain_cipher import DomainCipher
 from services.reliable_chat_store import ReliableChatStore
 store = ReliableChatStore(sys.argv[1], DomainCipher(b's' * 32), clock=lambda: 1002.0)
 job = store.claim(kinds={'extract'})

@@ -19,7 +19,7 @@ import time
 
 import pytest
 
-import record_refactor_baseline as baseline
+import support.record_refactor_baseline as baseline
 
 
 BASELINE_FILES: tuple[Path, ...] = (
@@ -109,8 +109,8 @@ def test_process_topology_baseline_matches_fresh_recording():
 
 
 def test_prompt_byte_snapshots_match_fresh_recording():
-    import services.public_policy as pp
-    from services.reply_check import GROUNDING_RULES, SUMMARY_CHECK_RULE
+    import services.chat.public_policy as pp
+    from services.chat.reply_check import GROUNDING_RULES, SUMMARY_CHECK_RULE
 
     recorded_bytes = baseline.PROMPT_SNAPSHOTS_PATH.read_bytes()
     recorded = json.loads(recorded_bytes.decode("utf-8"))
@@ -171,8 +171,8 @@ def test_prompt_byte_snapshots_match_fresh_recording():
 
 def test_frozen_encrypted_store_fixture_read_paginate_image_facts_interaction_and_append(tmp_path):
     from services.contracts import ChatCommand
-    from services.domain_cipher import DomainCipher
-    from services.foundation_store import PermissionDenied
+    from services.chat_store.domain_cipher import DomainCipher
+    from services.chat_store.foundation_store import PermissionDenied
     from services.reliable_chat_store import ReliableChatStore
 
     # Frozen fixture refuses silent overwrite without --force.

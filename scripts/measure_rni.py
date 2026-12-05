@@ -14,9 +14,9 @@ FROZEN_V_ENV = 3
 HOTSPOT_FIX_TOTAL = 58.0
 CODE_SUBPROJECTS: tuple[str, ...] = ("Taki_Shiina_Bot", "TKS_Bot_Android", "TKS_Bot_Windows", "TKS_Bot_Linux")
 FROZEN_HOTSPOTS: tuple[tuple[str, int], ...] = (
-    ("Taki_Shiina_Bot/ws_api.py", 22),
+    ("Taki_Shiina_Bot/entrypoints/ws_api.py", 22),
     ("TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatViewModel.kt", 15),
-    ("Taki_Shiina_Bot/http_api.py", 13),
+    ("Taki_Shiina_Bot/entrypoints/http_api.py", 13),
     ("Taki_Shiina_Bot/services/reliable_chat_store.py", 8),
 )
 _CC_NODES: tuple[type[ast.AST], ...] = (
@@ -359,9 +359,9 @@ def measure_d3(root: Path) -> dict[str, Any]:
         for it in (backend.iterdir() if backend.is_dir() else [])
         if it.name not in {".venv", "__pycache__", "tests", "scripts"} and not it.name.startswith(".") and ((it.is_file() and it.suffix == ".py") or (it.is_dir() and any(it.glob("*.py"))))
     }
-    ws_fan, http_fan = _internal_fanout(backend / "ws_api.py", tops), _internal_fanout(backend / "http_api.py", tops)
+    ws_fan, http_fan = _internal_fanout(backend / "entrypoints" / "ws_api.py", tops), _internal_fanout(backend / "entrypoints" / "http_api.py", tops)
     e_max = max(ws_fan, http_fan)
-    dual = {"http_api_chat_turn": _defines_fn(backend / "http_api.py", "_chat_turn"), "ws_api_process_buffered_messages": _defines_fn(backend / "ws_api.py", "_process_buffered_messages"), "interaction_handler_legacy_send": _has_legacy_interaction_send(backend / "handlers" / "interaction_handler.py")}
+    dual = {"http_api_chat_turn": _defines_fn(backend / "entrypoints" / "http_api.py", "_chat_turn"), "ws_api_process_buffered_messages": _defines_fn(backend / "entrypoints" / "ws_api.py", "_process_buffered_messages"), "interaction_handler_legacy_send": _has_legacy_interaction_send(backend / "services" / "gamification" / "interaction_handler.py")}
     l_dual = sum(int(v) for v in dual.values())
     linux_st = (root / "TKS_Bot_Linux" / "src" / "main" / "selftest.ts").is_file()
     win_st = (root / "TKS_Bot_Windows" / "TKSDesktop" / "Diagnostics" / "SelfTestHost.cs").is_file() and not _is_windows_selftest_excluded_in_release(root / "TKS_Bot_Windows" / "TKSDesktop" / "TKSDesktop.csproj")
@@ -437,8 +437,8 @@ def measure_rni(root: Path) -> dict[str, Any]:
         "gate_metrics": {
             "c_max": d1["inputs"]["C_max"], "cc_gt_35_count": d1["inputs"]["N_cc_gt_35"], "cc_gt_35_functions": cc_gt_35,
             "depth_ge_6_count": d1["inputs"]["depth_ge_6_count"], "depth_ge_6_functions": depth_ge_6,
-            "ws_api_lines": count_physical_lines(backend / "ws_api.py"), "ws_api_fanout": d3["inputs"]["ws_api_fanout"],
-            "http_api_lines": count_physical_lines(backend / "http_api.py"), "http_api_fanout": d3["inputs"]["http_api_fanout"],
+            "ws_api_lines": count_physical_lines(backend / "entrypoints" / "ws_api.py"), "ws_api_fanout": d3["inputs"]["ws_api_fanout"],
+            "http_api_lines": count_physical_lines(backend / "entrypoints" / "http_api.py"), "http_api_fanout": d3["inputs"]["http_api_fanout"],
             "reliable_chat_store_lines": count_physical_lines(backend / "services" / "reliable_chat_store.py"),
             "typed_arg_ratio": d6["inputs"]["typed_arg_ratio"], "broad_except_ratio": d6["inputs"]["B_exc"],
             "f_ge_1000_files": f_ge_1000, "static_style_exempt_files": exempt_css, "w_hyg": d6["inputs"]["W_hyg"],

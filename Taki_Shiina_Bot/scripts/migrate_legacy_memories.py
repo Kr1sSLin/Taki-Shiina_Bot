@@ -5,9 +5,15 @@ environment and never printed; the source file is opened read-only.
 """
 import argparse
 import json
+from pathlib import Path
+import sys
 
-from secure_storage import load_encryption_config
-from services.legacy_migration import migrate_file
+_PACKAGE_DIR = str(Path(__file__).resolve().parents[1])
+if _PACKAGE_DIR not in sys.path:
+    sys.path.insert(0, _PACKAGE_DIR)
+
+from core.secure_storage import load_encryption_config
+from services.memory.legacy_migration import migrate_file
 
 
 def main():

@@ -9,8 +9,8 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from services.contracts import Domain
-from services.foundation_store import PermissionDenied, VersionConflict
-from services.input_budget import RECENT_EXCHANGE_BYTES, RECENT_EXCHANGE_TURNS, json_bytes
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
+from services.chat.input_budget import RECENT_EXCHANGE_BYTES, RECENT_EXCHANGE_TURNS, json_bytes
 
 if TYPE_CHECKING:
     from services.contracts import ChatStoreFacade

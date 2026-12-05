@@ -10,19 +10,19 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from runtime_fixture import checker_response
-from services.chat_runtime import ChatRuntime, ChatFailed, get_chat_runtime
+from support.runtime_fixture import checker_response
+from services.chat.chat_runtime import ChatRuntime, ChatFailed, get_chat_runtime
 from services.contracts import ChatCommand, Domain
-from services.controlled_response import ControlledJSONResponse
-from services.domain_cipher import DomainCipher
-from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
-from services.owner_fence import async_owner_fence, start_guarded_call
-from services.public_policy import PUBLIC_POLICY, PUBLIC_POLICY_VERSION, PUBLIC_POLICY_HASH
+from services.chat.controlled_response import ControlledJSONResponse
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import PermissionDenied, StorageBusy, VersionConflict
+from services.security.owner_fence import async_owner_fence, start_guarded_call
+from services.chat.public_policy import PUBLIC_POLICY, PUBLIC_POLICY_VERSION, PUBLIC_POLICY_HASH
 from services.reliable_chat_store import TURN_DRAFT_BUDGET, ReliableChatStore
-from services.reply_check import CHECKS, CheckerFault, DraftBudgetExceeded, ReplyRejected, hard_violations, recent_recall, stated_current_and_plan_answer, stated_plan_answer, stated_summary_answer
-from services.text_generation import TextGenerator
-from services.input_budget import MODEL_INPUT_BYTES, MODEL_OUTPUT_TOKENS, MODEL_OUTPUT_BYTES, CANDIDATE_BYTES, ModelBudgetExceeded, json_bytes
-from services.public_policy import public_messages, checked_completion
+from services.chat.reply_check import CHECKS, CheckerFault, DraftBudgetExceeded, ReplyRejected, hard_violations, recent_recall, stated_current_and_plan_answer, stated_plan_answer, stated_summary_answer
+from services.chat.text_generation import TextGenerator
+from services.chat.input_budget import MODEL_INPUT_BYTES, MODEL_OUTPUT_TOKENS, MODEL_OUTPUT_BYTES, CANDIDATE_BYTES, ModelBudgetExceeded, json_bytes
+from services.chat.public_policy import public_messages, checked_completion
 
 
 class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
@@ -116,13 +116,13 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("task=chat_rewrite", self.calls[2]["messages"][0]["content"])
 
     async def test_model_usage_records_safe_stage_and_job_without_prompt(self):
-        from services.durable_worker import current_job
+        from services.chat_store.durable_worker import current_job
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="synthetic reply"), finish_reason="stop")],
                                    usage=SimpleNamespace(prompt_tokens=120, completion_tokens=30, prompt_cache_hit_tokens=80))
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=response))))
         job = current_job.set(("a" * 32, 2))
         try:
-            with patch("services.public_policy.logging.getLogger") as logger:
+            with patch("services.chat.public_policy.logging.getLogger") as logger:
                 await checked_completion(client, model="deepseek-v4-flash", messages=public_messages([{"role": "user", "content": "synthetic-private"}], "fact_extraction"))
         finally:
             current_job.reset(job)
@@ -273,7 +273,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.generator.extract_scanned = None
         runtime = ChatRuntime(self.store, self.generator, self.generator.extract, AsyncMock())
         with patch.dict("os.environ", {"MEMORY_COLLECTION_ENABLED": "1"}):
-            with self.assertLogs("services.chat_runtime", level="WARNING") as logs:
+            with self.assertLogs("services.chat.chat_runtime", level="WARNING") as logs:
                 await runtime._extract(job)
             self.assertIn("reason=commit_conflict", logs.output[0])
             self.assertEqual([ref["fact_id"] for ref in self.store.select_memories("owner", "咖啡")], ["concurrent"])
@@ -370,7 +370,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"matches":[]}'))])
         self.generator.client.chat.completions.create = model
         runtime = ChatRuntime(self.store, self.generator, self.generator.extract, AsyncMock())
-        with self.assertLogs("services.chat_runtime", level="WARNING") as logs:
+        with self.assertLogs("services.chat.chat_runtime", level="WARNING") as logs:
             await asyncio.wait_for(runtime._extract(job), timeout=10)
         self.assertIn("reason=permission_denied", logs.output[0])
         self.assertEqual(len(calls), 4)
@@ -392,7 +392,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
                 payload = {"links": [], "new": [{"new_id": 0, "action": "retain"}]}
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
         self.generator.client.chat.completions.create = model
-        with self.assertLogs("services.chat_runtime", level="WARNING") as logs:
+        with self.assertLogs("services.chat.chat_runtime", level="WARNING") as logs:
             await ChatRuntime(self.store, self.generator, self.generator.extract, AsyncMock())._extract(job)
         self.assertIn("reason=relation_coverage", logs.output[0])
         self.assertEqual(self.store.read_fact("owner", "coffee")["data"]["truth_status"], "accepted")
@@ -467,7 +467,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.store.history("owner")), 5)
 
     def test_rewrite_grounding_filters_unknown_and_non_user_sources(self):
-        from services.reply_check import rejected_verdict
+        from services.chat.reply_check import rejected_verdict
 
         verdict = {"answer_grounding": {"status": "missed_answer", "source_ids": ["source:allowed", "invented"]}}
         self.assertNotIn("answer_grounding", rejected_verdict(["missed_answer"], verdict, "草稿", {"source:allowed"}))
@@ -830,7 +830,7 @@ class ControlledChatTests(unittest.IsolatedAsyncioTestCase):
         self.store.commit_reply(job, snapshot, result)
 
     async def test_historical_location_and_plan_are_rendered_from_approved_sources(self):
-        from services.reply_check import stated_historical_answer
+        from services.chat.reply_check import stated_historical_answer
 
         location = {"temporal_type": "current_state", "text": "用户今天在宿舍", "recall_mode": "historical", "stated_at": "2026-11-13T15:50:00+00:00"}
         plan = {"temporal_type": "plan", "text": "用户计划明天去买票", "recall_mode": "historical",

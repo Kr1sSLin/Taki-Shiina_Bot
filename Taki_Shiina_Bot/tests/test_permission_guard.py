@@ -13,18 +13,18 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from app_state import AppState
-from handlers.interaction_handler import InteractionHandler
-from secure_storage import DataCorruptionError, DataDecryptError, DataReadError
+from core.app_state import AppState
+from services.gamification.interaction_handler import InteractionHandler
+from core.secure_storage import DataCorruptionError, DataDecryptError, DataReadError
 from services.application_service import ChatApplicationService
 from services.contracts import Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import PermissionDenied
-from services.gamification_service import GamificationService
-from services.memory_service import MemoryService
-from services.permission_guard import PermissionGuard, require_supported_telegram_runtime
-from services.privacy_logging import install_privacy_logging
-from services.prompt_service import PromptService
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import PermissionDenied
+from services.gamification.gamification_service import GamificationService
+from services.memory.memory_service import MemoryService
+from services.security.permission_guard import PermissionGuard, require_supported_telegram_runtime
+from services.security.privacy_logging import install_privacy_logging
+from services.chat.prompt_service import PromptService
 from services.reliable_chat_store import ReliableChatStore
 
 
@@ -236,7 +236,7 @@ import asyncio, logging, os
 from unittest.mock import patch
 import dotenv
 dotenv.load_dotenv = lambda *a, **kw: False
-import http_api
+from entrypoints import http_api
 from uvicorn import Config
 from uvicorn.logging import AccessFormatter
 Config('unused:app')

@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from services.async_storage import gamification_call
+from services.chat_store.async_storage import gamification_call
 
 import hmac
 import logging
@@ -34,10 +34,10 @@ from api.v1.deps import (
     require_auth,
     resolve_trace_id,
 )
-from services.interaction_config_service import ConfigValidationError, ConfigRevisionConflict, ConfigUnavailableError, default_config, CONFIG_SECTIONS
-from services.points_events import points_changed_event
-from services.points_service import InsufficientPointsError
-from time_utils import get_business_today, parse_business_date
+from services.gamification.interaction_config_service import ConfigValidationError, ConfigRevisionConflict, ConfigUnavailableError, default_config, CONFIG_SECTIONS
+from services.gamification.points_events import points_changed_event
+from services.gamification.points_service import InsufficientPointsError
+from core.time_utils import get_business_today, parse_business_date
 
 def require_admin_access(
     request: Request,

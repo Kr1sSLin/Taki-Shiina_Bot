@@ -219,15 +219,24 @@ def health(expected_uid: int, timeout: int = 90) -> None:
 
 def original_preflight() -> None:
     expected = {
-        'taki-auth': f'{OLD}/.venv/bin/python -m uvicorn Taki_Shiina_Bot.main:app --host 127.0.0.1 --port 8080',
-        'taki-http': f'{OLD}/.venv/bin/python {OLD}/Taki_Shiina_Bot/http_api.py',
-        'taki-ws': f'{OLD}/.venv/bin/python {OLD}/Taki_Shiina_Bot/ws_api.py',
+        'taki-auth': (
+            f'{OLD}/.venv/bin/python -m uvicorn Taki_Shiina_Bot.entrypoints.main:app --host 127.0.0.1 --port 8080',
+            f'{OLD}/.venv/bin/python -m uvicorn Taki_Shiina_Bot.main:app --host 127.0.0.1 --port 8080',
+        ),
+        'taki-http': (
+            f'{OLD}/.venv/bin/python {OLD}/Taki_Shiina_Bot/entrypoints/http_api.py',
+            f'{OLD}/.venv/bin/python {OLD}/Taki_Shiina_Bot/http_api.py',
+        ),
+        'taki-ws': (
+            f'{OLD}/.venv/bin/python {OLD}/Taki_Shiina_Bot/entrypoints/ws_api.py',
+            f'{OLD}/.venv/bin/python {OLD}/Taki_Shiina_Bot/ws_api.py',
+        ),
     }
     for service in SERVICES:
         if prop(service, 'User') not in ('', 'root'):
             raise ValueError(f'{service}: not the reported root deployment')
         command = prop(service, 'ExecStart')
-        if f'argv[]={expected[service]} ;' not in command:
+        if not any(f'argv[]={cmd} ;' in command for cmd in expected[service]):
             raise ValueError(f'{service}: launch command changed')
         env = dict(x.split('=', 1) for x in shlex.split(prop(service, 'Environment')) if '=' in x)
         if env.get('BOT_DATA_DIR') != str(SOURCE):
@@ -255,7 +264,7 @@ def prepare() -> None:
     for service in SERVICES:
         original = drop(service, '90-tks-controlled-upgrade.conf').read_text(encoding='utf-8')
         candidates[service] = (original, migrate_unit(original))
-    check_token_writer((OLD / 'Taki_Shiina_Bot/services/auth_store.py').read_text(encoding='utf-8'))
+    check_token_writer((OLD / 'Taki_Shiina_Bot/services/security/auth_store.py').read_text(encoding='utf-8'))
     # Reject additional path dependencies without printing credential values.
     for line in (SOURCE / '.env').read_text(encoding='utf-8').splitlines():
         match = re.match(r'\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\'\"]?/root/.*)', line)

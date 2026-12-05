@@ -7,15 +7,15 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 from datetime import date, timedelta
 
-from gamification_fixture import TEST_USER, d, make_rig  # noqa: F401  (夹具已处理 sys.path)
-from services.progress_store import (
+from support.gamification_fixture import TEST_USER, d, make_rig  # noqa: F401  (夹具已处理 sys.path)
+from services.gamification.progress_store import (
     PointsStore,
     REASON_ANNIVERSARY,
     REASON_DAILY_FIRST_CHAT,
     REASON_STREAK_3_DAY,
     SOURCE_CHAT,
 )
-from services.points_service import InteractionLimitError, LedgerReconciliationError
+from services.gamification.points_service import InteractionLimitError, LedgerReconciliationError
 
 
 class PointsLevelTestCase(unittest.TestCase):
@@ -264,7 +264,7 @@ class BusinessDateTestCase(unittest.TestCase):
     def test_business_timezone_defaults_to_utc8(self):
         import datetime as _dt
 
-        from time_utils import business_date_from_ms, get_business_tz_offset_hours, iter_dates
+        from core.time_utils import business_date_from_ms, get_business_tz_offset_hours, iter_dates
 
         self.assertEqual(get_business_tz_offset_hours(), 8.0)
         # UTC 15:30 == 北京时间 23:30（当天）；UTC 16:30 == 北京时间次日 00:30
@@ -288,7 +288,7 @@ class BusinessPeriodTestCase(unittest.TestCase):
     def test_period_boundaries(self):
         import datetime as _dt
 
-        from time_utils import build_time_block, describe_business_period
+        from core.time_utils import build_time_block, describe_business_period
 
         cases = [
             ("23:00", "深夜"),
@@ -312,7 +312,7 @@ class BusinessPeriodTestCase(unittest.TestCase):
     def test_time_block_contains_both_lines(self):
         import datetime as _dt
 
-        from time_utils import build_time_block
+        from core.time_utils import build_time_block
 
         block = build_time_block(_dt.datetime(2026, 9, 10, 2, 14))
         self.assertIn("【当前北京时间】：02:14", block)
@@ -328,7 +328,7 @@ class MakeupCardTestCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
 
     def chat_days(self, start: str, count: int):
-        from services.progress_store import SOURCE_CHAT
+        from services.gamification.progress_store import SOURCE_CHAT
 
         begin = d(start)
         for offset in range(count):
@@ -474,7 +474,7 @@ class PointsJobsTestCase(unittest.TestCase):
         return asyncio.run(coro)
 
     def chat_days(self, start: str, count: int):
-        from services.progress_store import SOURCE_CHAT
+        from services.gamification.progress_store import SOURCE_CHAT
 
         begin = d(start)
         for offset in range(count):
@@ -543,7 +543,7 @@ class PointsJobsTestCase(unittest.TestCase):
         self.assertEqual(self.rig.makeup.get_available_count(TEST_USER), 2)
 
     def test_anniversary_granted_unconditionally_on_configured_dates(self):
-        from services.progress_store import REASON_ANNIVERSARY
+        from services.gamification.progress_store import REASON_ANNIVERSARY
 
         result = self._run(self.rig.jobs.grant_anniversaries(today=d("2026-12-26")))
         self.assertEqual(len(result["granted"]), 1)
@@ -570,7 +570,7 @@ class PointsJobsTestCase(unittest.TestCase):
         self.assertEqual(self.rig.points.get_balance(TEST_USER), 0)
 
     def test_anniversary_stacks_with_daily_first_chat(self):
-        from services.progress_store import REASON_ANNIVERSARY
+        from services.gamification.progress_store import REASON_ANNIVERSARY
 
         self._run(self.rig.jobs.grant_anniversaries(today=d("2026-12-26")))
         self.rig.points.record_user_activity(TEST_USER, today=d("2026-12-26"))
@@ -587,7 +587,7 @@ import sys
 
 sys.path.insert(0, os.environ["LOCK_TEST_PACKAGE_ROOT"])
 
-from services.progress_store import acquire_file_lock, release_file_lock
+from services.gamification.progress_store import acquire_file_lock, release_file_lock
 
 fd = os.open(os.environ["LOCK_TEST_LOCK_PATH"], os.O_CREAT | os.O_RDWR, 0o600)
 try:
@@ -609,7 +609,7 @@ class FileLockSemanticsTestCase(unittest.TestCase):
         import os
         import tempfile
         import threading
-        from services.progress_store import ProgressStore
+        from services.gamification.progress_store import ProgressStore
 
         self._os = os
         self._threading = threading
@@ -689,7 +689,7 @@ class FileLockSemanticsTestCase(unittest.TestCase):
         self.assertIn("u2", self.store_a.snapshot()["user_progress"])
 
     def test_lock_primitive_blocks_second_handle(self):
-        from services.progress_store import acquire_file_lock, release_file_lock
+        from services.gamification.progress_store import acquire_file_lock, release_file_lock
 
         fd_holder = self._open_lock_fd()
         acquire_file_lock(fd_holder, exclusive=True)
@@ -779,7 +779,7 @@ class FileLockSemanticsTestCase(unittest.TestCase):
         self.assertTrue(acquired.wait(10))
 
     def test_shared_request_does_not_bypass_exclusive_holder(self):
-        from services.progress_store import acquire_file_lock, release_file_lock
+        from services.gamification.progress_store import acquire_file_lock, release_file_lock
 
         fd_holder = self._open_lock_fd()
         acquire_file_lock(fd_holder, exclusive=True)
@@ -817,7 +817,7 @@ class StagingSettingsTests(unittest.TestCase):
         import json
         import logging
         from pathlib import Path
-        from services.interaction_config_service import ConfigRevisionConflict, InteractionConfigService
+        from services.gamification.interaction_config_service import ConfigRevisionConflict, InteractionConfigService
 
         tmp, rig = make_rig()
         with tmp:
@@ -843,7 +843,7 @@ class StagingSettingsTests(unittest.TestCase):
 
     def test_config_rejects_templates_and_parallel_stale_writes(self):
         import logging
-        from services.interaction_config_service import ConfigRevisionConflict, ConfigValidationError, InteractionConfigService
+        from services.gamification.interaction_config_service import ConfigRevisionConflict, ConfigValidationError, InteractionConfigService
 
         tmp, rig = make_rig()
         with tmp:
@@ -868,7 +868,7 @@ class StagingSettingsTests(unittest.TestCase):
     def test_unrecoverable_config_stops_new_gifts_but_keeps_refunds(self):
         import logging
         from pathlib import Path
-        from services.interaction_config_service import ConfigUnavailableError, InteractionConfigService
+        from services.gamification.interaction_config_service import ConfigUnavailableError, InteractionConfigService
 
         tmp, rig = make_rig()
         with tmp:
@@ -905,7 +905,7 @@ class StagingSettingsTests(unittest.TestCase):
                 service.update_sections({"points_rules": {**original["points_rules"], "interaction_daily_limit": 2}})
 
     def test_default_budget_and_invalid_configuration(self):
-        from services.interaction_config_service import ConfigValidationError, default_config, validate_points_rules
+        from services.gamification.interaction_config_service import ConfigValidationError, default_config, validate_points_rules
 
         rules = default_config()["points_rules"]
         self.assertEqual(rules["deepseek_retry"]["total_timeout_seconds"], 60)
@@ -918,7 +918,7 @@ class StagingSettingsTests(unittest.TestCase):
     def test_invalid_city_never_overwrites_previous_setting(self):
         from pathlib import Path
         import tempfile
-        from services.weather_service import WeatherService
+        from services.persona.weather_service import WeatherService
 
         with tempfile.TemporaryDirectory() as directory:
             service = WeatherService(directory, "", "", "")

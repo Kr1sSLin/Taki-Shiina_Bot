@@ -14,15 +14,15 @@ import httpx
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from runtime_fixture import ensure_ws_api_env
+from support.runtime_fixture import ensure_ws_api_env
 
 ensure_ws_api_env()
 
-import http_api
-from auth_utils import create_access_token
+from entrypoints import http_api
+from core.auth_utils import create_access_token
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import PermissionDenied
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import PermissionDenied
 from services.reliable_chat_store import ReliableChatStore
 
 

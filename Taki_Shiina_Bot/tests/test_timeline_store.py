@@ -18,9 +18,9 @@ PACKAGE_ROOT = os.path.dirname(CURRENT_DIR)
 if PACKAGE_ROOT not in sys.path:
     sys.path.insert(0, PACKAGE_ROOT)
 
-from services.timeline_store import TimelineStore  # noqa: E402
-from services.file_lock import FileLockTimeoutError, acquire_file_lock, release_file_lock  # noqa: E402
-from secure_storage import SecureJsonStore  # noqa: E402
+from services.chat_store.timeline_store import TimelineStore  # noqa: E402
+from services.chat_store.file_lock import FileLockTimeoutError, acquire_file_lock, release_file_lock  # noqa: E402
+from core.secure_storage import SecureJsonStore  # noqa: E402
 
 TEST_KEY = base64.urlsafe_b64encode(b"7" * 32).decode().rstrip("=")
 OTHER_KEY = base64.urlsafe_b64encode(b"9" * 32).decode().rstrip("=")
@@ -246,7 +246,7 @@ class _AppendSafetyMixin:
     @property
     def module(self):
         import importlib
-        from runtime_fixture import ensure_ws_api_env
+        from support.runtime_fixture import ensure_ws_api_env
 
         ensure_ws_api_env()
         return importlib.import_module(self.module_name)
@@ -307,28 +307,28 @@ class _AppendSafetyMixin:
 
 
 class WsApiChatTimelineSafetyTestCase(_AppendSafetyMixin, unittest.TestCase):
-    module_name = "ws_api"
+    module_name = "entrypoints.ws_api"
     append_name = "append_timeline"
     file_attr = "TIMELINE_FILE"
     store_attr = "timeline_store"
 
 
 class WsApiMemoryTimelineSafetyTestCase(_AppendSafetyMixin, unittest.TestCase):
-    module_name = "ws_api"
+    module_name = "entrypoints.ws_api"
     append_name = "append_memory_timeline"
     file_attr = "MEMORY_TIMELINE_FILE"
     store_attr = "memory_timeline_store"
 
 
 class HttpApiChatTimelineSafetyTestCase(_AppendSafetyMixin, unittest.TestCase):
-    module_name = "http_api"
+    module_name = "entrypoints.http_api"
     append_name = "append_timeline"
     file_attr = "TIMELINE_FILE"
     store_attr = "timeline_store"
 
 
 class HttpApiMemoryTimelineSafetyTestCase(_AppendSafetyMixin, unittest.TestCase):
-    module_name = "http_api"
+    module_name = "entrypoints.http_api"
     append_name = "append_memory_timeline"
     file_attr = "MEMORY_TIMELINE_FILE"
     store_attr = "memory_timeline_store"
@@ -339,7 +339,7 @@ class StoreJsonCorruptionTestCase(unittest.TestCase):
 
     def test_load_raises_on_json_error(self):
         import logging
-        from secure_storage import DataCorruptionError
+        from core.secure_storage import DataCorruptionError
 
         with patch.dict(os.environ, {"DATA_ENC_KEY": TEST_KEY}):
             with tempfile.TemporaryDirectory() as tmp:
@@ -352,7 +352,7 @@ class StoreJsonCorruptionTestCase(unittest.TestCase):
 
     def test_load_strict_raises_on_json_error(self):
         import logging
-        from secure_storage import DataCorruptionError
+        from core.secure_storage import DataCorruptionError
 
         with patch.dict(os.environ, {"DATA_ENC_KEY": TEST_KEY}):
             with tempfile.TemporaryDirectory() as tmp:

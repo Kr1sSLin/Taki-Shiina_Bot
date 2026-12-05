@@ -8,10 +8,10 @@ import unittest
 from unittest.mock import patch
 
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import PermissionDenied, VersionConflict
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
 from services.reliable_chat_store import ReliableChatStore
-from services.temporal_weight_migration import apply_preview, preview
+from services.memory.temporal_weight_migration import apply_preview, preview
 
 
 class MemoryStageBTests(unittest.TestCase):
@@ -159,7 +159,7 @@ class MemoryStageBTests(unittest.TestCase):
             self.store.commit_reply(job, snapshot, {"reply": "基于旧事实的草稿"})
 
     def test_a04_candidate_and_raw_chat_history_are_not_reply_context(self):
-        with patch("services.memory_store.initial_weight", return_value=3):
+        with patch("services.memory.memory_store.initial_weight", return_value=3):
             for _ in range(3):
                 ids, *_ = self.express(self.temporary(), text="我今天想喝咖啡")
         self.assertEqual(self.data(ids[0])["weight"], 5)
@@ -408,7 +408,7 @@ class MemoryStageBTests(unittest.TestCase):
 
     def test_existing_allowed_candidates_can_strengthen_while_unknown_ids_wait_for_review(self):
         fact = self.formal()
-        with patch("services.memory_store.initial_weight", return_value=3):
+        with patch("services.memory.memory_store.initial_weight", return_value=3):
             ids, *_ = self.express(self.temporary("牛奶"), text="我今天想喝牛奶")
         other = ids[0]
         self.store.set_permission("owner", fact, enabled=False, expected_revision=self.store.read_fact("owner", fact)["revision"])
@@ -472,7 +472,7 @@ class MemoryStageBTests(unittest.TestCase):
             self.store.commit_reply(job, turn, {"reply": "不应提交"})
 
     def test_legacy_temporal_weight_migration_rechecks_provenance_and_permission(self):
-        with patch("services.memory_store.initial_weight", return_value=3):
+        with patch("services.memory.memory_store.initial_weight", return_value=3):
             first, *_ = self.express(self.temporary("茶"), text="我今天想喝茶")
             second, *_ = self.express(self.temporary("牛奶"), text="我今天想喝牛奶")
             self.express(self.temporary("牛奶"), text="我今天想喝牛奶")
@@ -513,11 +513,11 @@ class MemoryEvaluationTests(unittest.TestCase):
         from pathlib import Path
         from types import SimpleNamespace
         from unittest.mock import AsyncMock
-        from scripts.evaluate_memory_extraction import evaluate, run_model
+        from scripts.eval.evaluate_memory_extraction import evaluate, run_model
 
         root = Path(__file__).resolve().parents[2]
-        corpus = json.loads((root / "design/memory-semantic-cases.json").read_text(encoding="utf-8"))
-        saved = json.loads((root / "design/memory-fix-validation-2026-10-20.json").read_text(encoding="utf-8"))["semantic"]
+        corpus = json.loads((root / "design/archive/memory-semantic-cases.json").read_text(encoding="utf-8"))
+        saved = json.loads((root / "design/archive/memory-fix-validation-2026-10-20.json").read_text(encoding="utf-8"))["semantic"]
         identities = {case["input"]: case["id"] for case in corpus["cases"]}
 
         async def respond(**kwargs):
@@ -545,7 +545,7 @@ class MemoryEvaluationTests(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import AsyncMock
         from dotenv.main import load_dotenv as real_load_dotenv
-        from scripts.evaluate_memory_extraction import main
+        from scripts.eval.evaluate_memory_extraction import main
 
         with tempfile.TemporaryDirectory(prefix="tks-eval-config-") as directory:
             root = Path(directory)
@@ -562,12 +562,12 @@ class MemoryEvaluationTests(unittest.TestCase):
             with patch.dict(os.environ), patch("sys.argv", argv), redirect_stdout(io.StringIO()):
                 os.environ.pop("DEEPSEEK_API_KEY", None)
                 os.environ.pop("DEEPSEEK_MODEL", None)
-                with patch("dotenv.load_dotenv", side_effect=real_load_dotenv), patch("scripts.evaluate_memory_extraction.run_model", new=AsyncMock(side_effect=model_double)):
+                with patch("dotenv.load_dotenv", side_effect=real_load_dotenv), patch("scripts.eval.evaluate_memory_extraction.run_model", new=AsyncMock(side_effect=model_double)):
                     main()
             self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["exact_cases"], 1)
 
     def test_invented_user_facts_and_missing_predictions_are_failures(self):
-        from scripts.evaluate_memory_extraction import evaluate
+        from scripts.eval.evaluate_memory_extraction import evaluate
 
         corpus = {"annotation_status": "draft", "cases": [{"id": "friend", "expected": []}, {"id": "user", "expected": [{"text": "用户喜欢咖啡", "subject": "user"}]}]}
         report = evaluate(corpus, {"friend": [{"text": "用户喜欢咖啡", "subject": "user"}], "user": []})
@@ -578,7 +578,7 @@ class MemoryEvaluationTests(unittest.TestCase):
 
     def test_wrong_subject_time_or_identity_cannot_be_counted_as_a_match(self):
         from copy import deepcopy
-        from scripts.evaluate_memory_extraction import evaluate
+        from scripts.eval.evaluate_memory_extraction import evaluate
 
         expected = {"text": "用户旅行", "subject": "user", "fact_id": "trip-1", "temporal_validity": {"from": "2026-10-17T00:00:00+08:00"}}
         corpus = {"cases": [{"id": "trip", "expected": [expected]}]}
@@ -593,7 +593,7 @@ class MemoryStageDemoTests(unittest.TestCase):
 
     def test_independent_turns_reinforce_and_permissions_preserve_scores(self):
         import os
-        from scripts.demo_memory_stage_b import demonstrate
+        from scripts.eval.demo_memory_stage_b import demonstrate
 
         with patch.dict(os.environ, {"MEMORY_COLLECTION_ENABLED": "1", "MEMORY_REINFORCEMENT_ENABLED": "1"}):
             result = demonstrate()

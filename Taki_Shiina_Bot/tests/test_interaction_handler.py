@@ -6,10 +6,10 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
-from gamification_fixture import TEST_USER, d, make_rig  # noqa: F401
+from support.gamification_fixture import TEST_USER, d, make_rig  # noqa: F401
 from services.contracts import ChatCommand
-from services.file_lock import FileLockTimeoutError
-from services.progress_store import (
+from services.chat_store.file_lock import FileLockTimeoutError
+from services.gamification.progress_store import (
     REASON_DAILY_FIRST_CHAT,
     REASON_ITEM_REFUND,
     REASON_ITEM_SEND,
@@ -475,7 +475,7 @@ class InteractionBudgetTests(unittest.IsolatedAsyncioTestCase):
     async def test_single_generation_can_use_twenty_seconds_not_fifteen(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock, patch
-        from services.text_generation import TextGenerator
+        from services.chat.text_generation import TextGenerator
 
         generator = TextGenerator(None, None, None, None, None, None)
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="收下了。"))])
@@ -487,7 +487,7 @@ class InteractionBudgetTests(unittest.IsolatedAsyncioTestCase):
             timeouts.append(timeout)
             return await actual_wait_for(coro, timeout=timeout)
 
-        with patch("services.text_generation.asyncio.wait_for", side_effect=wait_for):
+        with patch("services.chat.text_generation.asyncio.wait_for", side_effect=wait_for):
             result, attempts = await generator._interaction_response(
                 [],
                 AsyncMock(),

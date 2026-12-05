@@ -4,7 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from services.input_budget import edit_input, error_data
+from services.chat.input_budget import edit_input, error_data
 
 
 def install_http_errors(app):

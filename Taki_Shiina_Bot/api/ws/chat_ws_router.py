@@ -12,21 +12,21 @@ import uuid
 from fastapi import APIRouter, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from api.ws.connection_manager import decode_ws_frame, extract_ws_auth, parse_ws_images, reject_ws_auth
-from auth_utils import AuthContext, resolve_auth_context
-from services.async_storage import gamification_call, store_call
-from services.chat_runtime import ChatFailed
+from core.auth_utils import AuthContext, resolve_auth_context
+from services.chat_store.async_storage import gamification_call, store_call
+from services.chat.chat_runtime import ChatFailed
 from services.contracts import ChatCommand
-from services.debounce_merge import collect_pending_after_quiet_window
-from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
-from services.input_budget import BODY_BYTES, InputTooLong, edit_input, validate_text
-from services.points_events import level_changed_event, makeup_card_changed_event, points_changed_event
-from services.privacy import redact_locations
-from services.progress_store import SOURCE_CHAT
-from time_utils import describe_business_period
+from services.chat.debounce_merge import collect_pending_after_quiet_window
+from services.chat_store.foundation_store import PermissionDenied, StorageBusy, VersionConflict
+from services.chat.input_budget import BODY_BYTES, InputTooLong, edit_input, validate_text
+from services.gamification.points_events import level_changed_event, makeup_card_changed_event, points_changed_event
+from services.security.privacy import redact_locations
+from services.gamification.progress_store import SOURCE_CHAT
+from core.time_utils import describe_business_period
 
 if TYPE_CHECKING:
     from core.container import WsApiContext
-    from services.chat_runtime import ChatRuntime
+    from services.chat.chat_runtime import ChatRuntime
 
 WORKER_IDLE_TIMEOUT = 600
 MAX_INTERACTION_MERGE_WAIT = 25.0

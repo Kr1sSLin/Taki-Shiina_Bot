@@ -4,12 +4,17 @@ from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import sqlite3
+import sys
 import time
 
-from secure_storage import load_encryption_config
-from services.domain_cipher import DomainCipher
+_PACKAGE_DIR = str(Path(__file__).resolve().parents[1])
+if _PACKAGE_DIR not in sys.path:
+    sys.path.insert(0, _PACKAGE_DIR)
+
+from core.secure_storage import load_encryption_config
+from services.chat_store.domain_cipher import DomainCipher
 from services.reliable_chat_store import ReliableChatStore
-from services.temporal_weight_migration import apply_preview, preview
+from services.memory.temporal_weight_migration import apply_preview, preview
 
 
 class MigrationStore(ReliableChatStore):

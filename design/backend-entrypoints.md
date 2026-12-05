@@ -1,6 +1,6 @@
 # 启动、协议兼容与升级顺序
 
-2026-10-23，按 P1–P6 当前代码核对。固定合成输入见[共享协议样例](foundation-protocol-samples.json)，开发验证见 [P6 记录](fix-refactor-p6.md)。
+2026-10-23，按 P1–P6 当前代码核对。固定合成输入见[共享协议样例](foundation-protocol-samples.json)，开发验证见 [P6 记录](archive/fix-refactor-p6.md)。
 
 ## 推荐只启动一个统一进程
 
@@ -8,10 +8,10 @@
 
 ```bash
 cd Taki_Shiina_Bot
-python unified_api.py
+python entrypoints/unified_api.py
 ```
 
-默认监听 `127.0.0.1:8000`，提供认证、HTTP 聊天/历史/记忆/设置、`/ws/chat`、养成与 `/healthz`。仓库根也可用 `python -m Taki_Shiina_Bot.unified_api`。启动脚本直接把已装配的 app 交给 Uvicorn，包导入与项目目录导入共用入口模块；不要对同一数据目录启动多个统一进程或多个 Uvicorn worker。
+默认监听 `127.0.0.1:8000`，提供认证、HTTP 聊天/历史/记忆/设置、`/ws/chat`、养成与 `/healthz`。仓库根也可用 `python -m Taki_Shiina_Bot.entrypoints.unified_api`。启动脚本直接把已装配的 app 交给 Uvicorn，包导入与项目目录导入共用入口模块；不要对同一数据目录启动多个统一进程或多个 Uvicorn worker。
 
 HTTP 处理器复用 WS 的状态、仓储、提供方及可靠运行时。可靠聊天/提取/投递、日常和主动调度仍由 `ChatRuntime` 管理；积分调度只启动一次。旧问候、场景和历史分隔函数保持兼容，但不会因 P6 清理被重新启用。关闭时先停积分调度、排空已接收的 WS 缓冲，再停止可靠运行时。
 
@@ -21,11 +21,11 @@ HTTP 处理器复用 WS 的状态、仓储、提供方及可靠运行时。可�
 
 | 进程 | 命令与执行目录 | 路由 |
 |---|---|---|
-| 认证 | 仓库根：`python -m uvicorn Taki_Shiina_Bot.main:app --host 127.0.0.1 --port 8002` | `/api/v1/auth/*`、`/api/v1/health` |
-| HTTP | 后端目录：`python http_api.py` | 聊天、历史、原图、记忆、设置；默认 8000 |
-| WS / 养成 | 后端目录：`python ws_api.py` | `/ws/chat`、互动/积分/等级/管理；默认 8001 |
+| 认证 | 仓库根：`python -m uvicorn Taki_Shiina_Bot.entrypoints.main:app --host 127.0.0.1 --port 8002` | `/api/v1/auth/*`、`/api/v1/health` |
+| HTTP | 后端目录：`python entrypoints/http_api.py` | 聊天、历史、原图、记忆、设置；默认 8000 |
+| WS / 养成 | 后端目录：`python entrypoints/ws_api.py` | `/ws/chat`、互动/积分/等级/管理；默认 8001 |
 
-HTTP/WS 也支持仓库根的 `python -m Taki_Shiina_Bot.http_api` / `python -m Taki_Shiina_Bot.ws_api`。Windows 开发脚本继续支持 `unified` 和 `auth/http/ws/all`。独立 HTTP 不接管 WS 的积分调度或账户连接。
+HTTP/WS 也支持仓库根的 `python -m Taki_Shiina_Bot.entrypoints.http_api` / `python -m Taki_Shiina_Bot.entrypoints.ws_api`。Windows 开发脚本继续支持 `unified` 和 `auth/http/ws/all`。独立 HTTP 不接管 WS 的积分调度或账户连接。
 
 反向代理按实际拓扑转发，保留 URI（`proxy_pass` 后不加路径）、`Authorization`、`Sec-WebSocket-Protocol` 与 WS Upgrade 头。公网必须拒绝 `/internal`、`/internal/**`、`/api/v1/admin`、`/api/v1/admin/**`；管理仅本机直连并携带普通鉴权及 `X-Admin-Token`。统一拓扑示例见 [Linux 部署指南](../scripts/README_backend_linux.md)。兼容拓扑中认证到 8002、养成与 WS 到 8001，其余 API 到 8000。
 
@@ -38,7 +38,7 @@ HTTP/WS 也支持仓库根的 `python -m Taki_Shiina_Bot.http_api` / `python -m 
 - `poll_status` 查询原操作；`retry_same_request` 保留原身份和原文/原图；`resend_new_request` 只在用户明确重发终态失败批次时分配新身份；`edit_input` 回填编辑；`refresh_then_retry` 刷新对应配置/余额/鉴权。缺失动作的旧错误继续使用各端旧映射。
 - `requestIds` 是整批来源身份，`traceId` 是诊断身份。已扣礼物失败仍沿用整批失败/退款，不能拆出文字自动补答。HTTP 原 `detail` 与旧错误码保留，不做全局 snake_case/camelCase 转换。
 
-输入及外呼上限见 [P4 预算表](fix-refactor-p4.md)。SDK 重试、生成和检查都受原持久截止时间约束。
+输入及外呼上限见 [P4 预算表](archive/fix-refactor-p4.md)。SDK 重试、生成和检查都受原持久截止时间约束。
 
 ## 图片与历史检查点
 

@@ -10,9 +10,9 @@ import uuid
 
 from fastapi import WebSocket
 
-from services.async_storage import store_call
-from services.input_budget import edit_input
-from services.ws_transport import parse_images, validate_frame
+from services.chat_store.async_storage import store_call
+from services.chat.input_budget import edit_input
+from services.chat.ws_transport import parse_images, validate_frame
 
 if TYPE_CHECKING:
     from core.container import WsApiContext

@@ -12,20 +12,20 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from gamification_fixture import TEST_USER, make_rig
-from handlers.interaction_handler import CODE_STORAGE_FAILED_REFUNDED, parse_timer_instruction
-from services.chat_runtime import ChatRuntime
-from services.chat_runtime import ChatFailed
+from support.gamification_fixture import TEST_USER, make_rig
+from services.gamification.interaction_handler import CODE_STORAGE_FAILED_REFUNDED, parse_timer_instruction
+from services.chat.chat_runtime import ChatRuntime
+from services.chat.chat_runtime import ChatFailed
 from services.contracts import ChatCommand, Domain
-from services.domain_cipher import DomainCipher
-from services.foundation_store import PermissionDenied, VersionConflict
-from services.progress_store import PointsStore, REASON_ITEM_REFUND, REASON_ITEM_SEND, REASON_DAILY_FIRST_CHAT, REASON_STREAK_3_DAY
+from services.chat_store.domain_cipher import DomainCipher
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
+from services.gamification.progress_store import PointsStore, REASON_ITEM_REFUND, REASON_ITEM_SEND, REASON_DAILY_FIRST_CHAT, REASON_STREAK_3_DAY
 from services.reliable_chat_store import ReliableChatStore
-from services.text_generation import TextGenerator
-from runtime_fixture import checker_response
-from services.points_service import InsufficientPointsError, InteractionLimitError, LedgerReconciliationError
-from services.interaction_config_service import ConfigUnavailableError
-from services.file_lock import FileLockTimeoutError, acquire_file_lock, release_file_lock
+from services.chat.text_generation import TextGenerator
+from support.runtime_fixture import checker_response
+from services.gamification.points_service import InsufficientPointsError, InteractionLimitError, LedgerReconciliationError
+from services.gamification.interaction_config_service import ConfigUnavailableError
+from services.chat_store.file_lock import FileLockTimeoutError, acquire_file_lock, release_file_lock
 
 
 class SafePrompt:
@@ -654,7 +654,7 @@ class ReliableInteractionTests(unittest.IsolatedAsyncioTestCase):
             self.rig.points.record_user_activity(TEST_USER, today=day)
         before = self.rig.points.get_balance(TEST_USER)
         self.rig.client.completions.outcomes = [RuntimeError("synthetic failure")] * 3
-        with patch("handlers.interaction_handler.get_business_today_str", return_value="2026-10-20"):
+        with patch("services.gamification.interaction_handler.get_business_today_str", return_value="2026-10-20"):
             failed = await self.rig.handler.send(TEST_USER, "coffee", "failed-third-day", attachment="synthetic")
             self.assertFalse(failed.ok)
             self.assertTrue(failed.refunded)

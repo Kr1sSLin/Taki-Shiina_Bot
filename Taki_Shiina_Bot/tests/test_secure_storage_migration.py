@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from secure_storage import DataDecryptError, EncryptionConfig, SecureJsonStore
+from core.secure_storage import DataDecryptError, EncryptionConfig, SecureJsonStore
 
 
 class SecureStorageMigrationTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class SecureStorageMigrationTests(unittest.TestCase):
 
     def test_backup_write_failure_preserves_original_in_both_modes(self):
         for mode in ("load", "load_strict"):
-            with self.subTest(mode=mode), patch("secure_storage.os.fsync", side_effect=OSError("disk failure")):
+            with self.subTest(mode=mode), patch("core.secure_storage.os.fsync", side_effect=OSError("disk failure")):
                 with self.assertRaises(OSError):
                     getattr(self.store, mode)([])
                 self.assertEqual(self.path.read_bytes(), self.original)

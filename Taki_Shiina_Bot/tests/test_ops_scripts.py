@@ -22,7 +22,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from auth_utils import verify_password  # noqa: E402
+from core.auth_utils import verify_password  # noqa: E402
 
 
 def _load_script_module(name: str, path: Path):
@@ -302,7 +302,7 @@ class PureContractTests(unittest.TestCase):
                 m.pinned_requirements(invalid)
 
     def test_existing_refresh_writer_supports_symlink(self):
-        source = ROOT / "Taki_Shiina_Bot/services/auth_store.py"
+        source = ROOT / "Taki_Shiina_Bot/services/security/auth_store.py"
         m.check_token_writer(source.read_text(encoding="utf-8"))
 
     def test_atomic_replace_writer_needs_a_different_layout(self):
@@ -360,12 +360,13 @@ class SandboxTests(unittest.TestCase):
     def test_release_excludes_old_venv_and_private_links(self):
         backend = m.OLD / "Taki_Shiina_Bot"
         backend.mkdir()
-        (backend / "main.py").write_text("# fixture")
+        (backend / "entrypoints").mkdir()
+        (backend / "entrypoints/main.py").write_text("# fixture")
         (backend / ".env").write_text("not copied")
         (backend / "refresh_tokens.json").write_text("not copied from release")
         (m.OLD / ".venv").mkdir()
         m.copy_payload(m.OLD, m.NEW)
-        self.assertTrue((m.NEW / "Taki_Shiina_Bot/main.py").exists())
+        self.assertTrue((m.NEW / "Taki_Shiina_Bot/entrypoints/main.py").exists())
         self.assertFalse((m.NEW / "Taki_Shiina_Bot/.env").exists())
         self.assertFalse((m.NEW / "Taki_Shiina_Bot/refresh_tokens.json").exists())
 
@@ -563,13 +564,13 @@ class MeasureRniTests(unittest.TestCase):
         self._write("TKS_Bot_Linux/src/selftest/ignored.ts", "\n".join(f"const x{i} = {i};" for i in range(1100)) + "\n")
         # D3 + D5: ws_api, http_api, interaction_handler, cyclic modules a <-> b, embedded selftests
         self._write(
-            "Taki_Shiina_Bot/ws_api.py",
+            "Taki_Shiina_Bot/entrypoints/ws_api.py",
             "import a\nfrom services import helper\nasync def _process_buffered_messages(uid: str):\n    return uid\n"
             + "\n".join(f"V_{i} = {i}" for i in range(496)) + "\n",
         )
-        self._write("Taki_Shiina_Bot/http_api.py", "import helper\nasync def _chat_turn(x: int):\n    return x\n")
+        self._write("Taki_Shiina_Bot/entrypoints/http_api.py", "import helper\nasync def _chat_turn(x: int):\n    return x\n")
         self._write(
-            "Taki_Shiina_Bot/handlers/interaction_handler.py",
+            "Taki_Shiina_Bot/services/gamification/interaction_handler.py",
             "class InteractionHandler:\n    async def _send(self):\n        await self.append_timeline([])\n",
         )
         self._write("Taki_Shiina_Bot/services/helper.py", "X = 1\n")
@@ -698,12 +699,12 @@ class CrossPlatformContractsTests(unittest.TestCase):
         "Taki_Shiina_Bot/api/ws/connection_manager.py",
         "Taki_Shiina_Bot/api/ws/chat_ws_router.py",
         "Taki_Shiina_Bot/core/config.py",
-        "Taki_Shiina_Bot/services/vision_limits.py",
-        "Taki_Shiina_Bot/services/text_generation.py",
+        "Taki_Shiina_Bot/services/chat/vision_limits.py",
+        "Taki_Shiina_Bot/services/chat/text_generation.py",
         "Taki_Shiina_Bot/api/v1/history_media.py",
         "Taki_Shiina_Bot/services/application_service.py",
-        "Taki_Shiina_Bot/services/input_budget.py",
-        "Taki_Shiina_Bot/handlers/interaction_handler.py",
+        "Taki_Shiina_Bot/services/chat/input_budget.py",
+        "Taki_Shiina_Bot/services/gamification/interaction_handler.py",
         "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/ws/OkHttpBotWebSocketClient.kt",
         "TKS_Bot_Android/core/push/src/main/java/com/krisslin/androidaiassistant/core/push/AppNotifier.kt",
         "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatSessionCoordinator.kt",
@@ -823,7 +824,7 @@ class CrossPlatformContractsTests(unittest.TestCase):
             ),
             (
                 "image_budget",
-                "Taki_Shiina_Bot/services/vision_limits.py",
+                "Taki_Shiina_Bot/services/chat/vision_limits.py",
                 "MAX_INLINE_IMAGE_BYTES = 14_000_000",
                 "MAX_INLINE_IMAGE_BYTES = 12_000_000",
             ),
@@ -877,7 +878,7 @@ class CrossPlatformContractsTests(unittest.TestCase):
             ),
             (
                 "recovery_actions",
-                "Taki_Shiina_Bot/handlers/interaction_handler.py",
+                "Taki_Shiina_Bot/services/gamification/interaction_handler.py",
                 'return "refresh_then_retry"',
                 'return "reload_then_retry"',
             ),

@@ -11,16 +11,16 @@ from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from secure_storage import DataCorruptionError, DataDecryptError
-from services.chat_runtime import ChatFailed
+from core.secure_storage import DataCorruptionError, DataDecryptError
+from services.chat.chat_runtime import ChatFailed
 from services.contracts import ChatCommand
-from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
-from services.input_budget import BODY_BYTES, InputTooLong, edit_input, validate_text
-from services.privacy import redact_locations
+from services.chat_store.foundation_store import PermissionDenied, StorageBusy, VersionConflict
+from services.chat.input_budget import BODY_BYTES, InputTooLong, edit_input, validate_text
+from services.security.privacy import redact_locations
 
 if TYPE_CHECKING:
     from core.container import HttpApiContext
-    from services.chat_runtime import ChatRuntime
+    from services.chat.chat_runtime import ChatRuntime
 
 _REQUEST_STATUS_HEADERS: dict[str, str] = {"Cache-Control": "private, no-store"}
 

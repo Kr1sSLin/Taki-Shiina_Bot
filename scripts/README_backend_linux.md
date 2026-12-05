@@ -7,7 +7,7 @@ git pull
 bash scripts/setup-backend.sh
 ```
 
-自动安装系统依赖、创建后端 `.venv`、安装 `requirements.txt`、配置 `.env`、安装并启动 `tks-backend.service`，最后检查 `/healthz`。首次输入 `AUTH_USERNAME`、DeepSeek API Key、登录密码（至少 12 位，输入两次）。密码和 API Key 输入不回显，密码以项目使用的 PBKDF2-SHA256 格式保存。Google/Gemini 和天气等可选服务在 `.env` 中自行填写真实凭据。
+自动安装系统依赖、创建后端 `.venv`、安装 `requirements/requirements.txt`、配置 `.env`、安装并启动 `tks-backend.service`，最后检查 `/healthz`。首次输入 `AUTH_USERNAME`、DeepSeek API Key、登录密码（至少 12 位，输入两次）。密码和 API Key 输入不回显，密码以项目使用的 PBKDF2-SHA256 格式保存。Google/Gemini 和天气等可选服务在 `.env` 中自行填写真实凭据。
 
 ## 环境要求
 
@@ -50,7 +50,7 @@ Android debug APK 为 `Taki DEV`，包名为 `com.krisslin.androidaiassistant.de
 
 ### 默认正式服务
 
-脚本根据自身路径定位项目，不要求当前目录一定是仓库根目录。统一入口为 `unified_api.py`，一个进程提供认证、HTTP、WebSocket、互动和定时任务，不要再同时启动旧的 `main.py` / `http_api.py` / `ws_api.py` 服务。
+脚本根据自身路径定位项目，不要求当前目录一定是仓库根目录。统一入口为 `entrypoints/unified_api.py`，一个进程提供认证、HTTP、WebSocket、互动和定时任务，不要再同时启动旧的 `entrypoints/main.py` / `entrypoints/http_api.py` / `entrypoints/ws_api.py` 服务。
 
 默认只绑定 `127.0.0.1:8000`。其他端口可在后端 `.env` 设置 `BOT_UNIFIED_PORT`（1024～65535）。部署前请自行停止旧部署的服务；脚本不会杀死其他进程，也不会替换已有的非本脚本生成的同名 systemd 服务。
 

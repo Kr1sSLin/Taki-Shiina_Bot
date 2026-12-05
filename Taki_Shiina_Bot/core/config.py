@@ -19,8 +19,8 @@ for _p in (_PACKAGE_DIR, _REPO_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from auth_utils import AuthContext, DeviceEntry, parse_device_tokens  # noqa: E402
-from services.vision_limits import MAX_INLINE_IMAGE_BYTES  # noqa: E402
+from core.auth_utils import AuthContext, DeviceEntry, parse_device_tokens  # noqa: E402
+from services.chat.vision_limits import MAX_INLINE_IMAGE_BYTES  # noqa: E402
 
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-pro"

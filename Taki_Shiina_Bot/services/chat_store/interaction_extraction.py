@@ -7,8 +7,8 @@ import sqlite3
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Protocol
 
 from services.contracts import Domain, new_id
-from services.foundation_store import PermissionDenied, VersionConflict
-from services.input_budget import turn_fits
+from services.chat_store.foundation_store import PermissionDenied, VersionConflict
+from services.chat.input_budget import turn_fits
 
 if TYPE_CHECKING:
     from services.contracts import ChatStoreFacade

@@ -12,14 +12,14 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from secure_storage import (
+from core.secure_storage import (
     DataCorruptionError, DataDecryptError, DataReadError, DataWriteError,
     EncryptionConfig, SecureJsonStore, load_encryption_config,
 )
-from services.history_store import HistoryStore
-from services.memory_service import MemoryService
-from services.progress_store import ProgressStore
-from services.file_lock import FileLockTimeoutError, acquire_file_lock, release_file_lock
+from services.chat_store.history_store import HistoryStore
+from services.memory.memory_service import MemoryService
+from services.gamification.progress_store import ProgressStore
+from services.chat_store.file_lock import FileLockTimeoutError, acquire_file_lock, release_file_lock
 
 
 class StorageFailures(unittest.TestCase):
@@ -58,7 +58,7 @@ class StorageFailures(unittest.TestCase):
                 self.store.save({})
 
     def test_io_errors_are_distinct_and_not_empty(self):
-        with patch("secure_storage.open", side_effect=PermissionError("synthetic private path")):
+        with patch("core.secure_storage.open", side_effect=PermissionError("synthetic private path")):
             with self.assertRaises(DataReadError) as raised:
                 self.store.load({})
         self.assertNotIn("private", str(raised.exception))
@@ -66,7 +66,7 @@ class StorageFailures(unittest.TestCase):
     def test_failed_replace_and_fsync_preserve_original_and_remove_temp(self):
         self.store.save({"original": True})
         original = self.path.read_bytes()
-        for target in ("secure_storage.os.replace", "secure_storage.os.fsync"):
+        for target in ("core.secure_storage.os.replace", "core.secure_storage.os.fsync"):
             with patch(target, side_effect=OSError("synthetic disk failure")):
                 with self.assertRaises(DataWriteError):
                     self.store.save({"replacement": True})
@@ -200,9 +200,9 @@ class LegacyMigrationTests(unittest.TestCase):
         import sqlite3
         from contextlib import closing
         from pathlib import Path
-        from services.domain_cipher import DomainCipher
-        from services.legacy_migration import migrate_file
-        from services.memory_policy import eligible
+        from services.chat_store.domain_cipher import DomainCipher
+        from services.memory.legacy_migration import migrate_file
+        from services.memory.memory_policy import eligible
         from services.reliable_chat_store import ReliableChatStore
 
         with tempfile.TemporaryDirectory(prefix="tks-legacy-approved-") as folder:
@@ -246,9 +246,9 @@ class LegacyMigrationTests(unittest.TestCase):
 
     def test_repeatable_pending_import_and_permission_fenced_restore(self):
         from pathlib import Path
-        from services.domain_cipher import DomainCipher
-        from services.foundation_store import PermissionDenied
-        from services.legacy_migration import migrate_file
+        from services.chat_store.domain_cipher import DomainCipher
+        from services.chat_store.foundation_store import PermissionDenied
+        from services.memory.legacy_migration import migrate_file
         from services.reliable_chat_store import ReliableChatStore
 
         with tempfile.TemporaryDirectory(prefix="tks-legacy-rehearsal-") as folder:

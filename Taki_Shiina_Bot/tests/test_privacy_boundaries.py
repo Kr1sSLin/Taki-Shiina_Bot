@@ -13,11 +13,11 @@ import warnings
 from PIL import Image, ImageOps, PngImagePlugin
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from services.privacy import (
+from services.security.privacy import (
     PrivacyBoundaryError, REMOVED_LOCATION, redact_locations,
     scrub_locations, strip_image_metadata,
 )
-from services.privacy_logging import PrivacyLogFilter, protect_log_handler
+from services.security.privacy_logging import PrivacyLogFilter, protect_log_handler
 
 
 class LocationBoundaryTests(unittest.TestCase):

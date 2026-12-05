@@ -10,12 +10,12 @@ from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictBool
 
-from services.file_lock import FileLockTimeoutError
-from services.foundation_store import PermissionDenied, StorageBusy, VersionConflict
+from services.chat_store.file_lock import FileLockTimeoutError
+from services.chat_store.foundation_store import PermissionDenied, StorageBusy, VersionConflict
 
 if TYPE_CHECKING:
     from core.container import HttpApiContext
-    from services.chat_runtime import ChatRuntime
+    from services.chat.chat_runtime import ChatRuntime
 
 _NO_STORE_HEADERS: dict[str, str] = {"Cache-Control": "no-store"}
 

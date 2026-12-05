@@ -11,7 +11,7 @@
         "fastapi.exceptions.WebSocketRequestValidationError",
         "starlette.exceptions.HTTPException"
       ],
-      "module": "http_api",
+      "module": "entrypoints.http_api",
       "routes": [
         {
           "kind": "http",
@@ -177,7 +177,7 @@
         "fastapi.exceptions.WebSocketRequestValidationError",
         "starlette.exceptions.HTTPException"
       ],
-      "module": "Taki_Shiina_Bot.main",
+      "module": "Taki_Shiina_Bot.entrypoints.main",
       "routes": [
         {
           "kind": "http",
@@ -245,16 +245,16 @@
       "exception_handler_map": {
         "fastapi.exceptions.RequestValidationError": "validation_error",
         "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
-        "services.file_lock.FileLockTimeoutError": "storage_busy_response",
+        "services.chat_store.file_lock.FileLockTimeoutError": "storage_busy_response",
         "starlette.exceptions.HTTPException": "http_error"
       },
       "exception_handlers": [
         "fastapi.exceptions.RequestValidationError",
         "fastapi.exceptions.WebSocketRequestValidationError",
-        "services.file_lock.FileLockTimeoutError",
+        "services.chat_store.file_lock.FileLockTimeoutError",
         "starlette.exceptions.HTTPException"
       ],
-      "module": "unified_api",
+      "module": "entrypoints.unified_api",
       "routes": [
         {
           "kind": "http",
@@ -578,16 +578,16 @@
       "exception_handler_map": {
         "fastapi.exceptions.RequestValidationError": "validation_error",
         "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
-        "services.file_lock.FileLockTimeoutError": "storage_busy_response",
+        "services.chat_store.file_lock.FileLockTimeoutError": "storage_busy_response",
         "starlette.exceptions.HTTPException": "http_error"
       },
       "exception_handlers": [
         "fastapi.exceptions.RequestValidationError",
         "fastapi.exceptions.WebSocketRequestValidationError",
-        "services.file_lock.FileLockTimeoutError",
+        "services.chat_store.file_lock.FileLockTimeoutError",
         "starlette.exceptions.HTTPException"
       ],
-      "module": "ws_api",
+      "module": "entrypoints.ws_api",
       "routes": [
         {
           "kind": "http",

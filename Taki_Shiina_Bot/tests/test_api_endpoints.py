@@ -12,7 +12,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from gamification_fixture import TEST_USER, d, make_rig  # noqa: F401
+from support.gamification_fixture import TEST_USER, d, make_rig  # noqa: F401
 from api.v1.admin import router as admin_router
 from api.v1.deps import AuthRuntime, configure_auth, register_gamification
 from api.v1.interaction import router as interaction_router
@@ -72,7 +72,7 @@ class ApiEndpointsTestCase(unittest.TestCase):
         self.assertEqual(wrong.status_code, 403)
 
     def set_balance(self, amount: int):
-        from services.progress_store import PointsStore
+        from services.gamification.progress_store import PointsStore
 
         with self.rig.gamification.points_store.transaction() as data:
             account = PointsStore.ensure_account(data, TEST_USER)

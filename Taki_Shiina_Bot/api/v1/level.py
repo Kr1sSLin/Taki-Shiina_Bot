@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from services.async_storage import gamification_call
+from services.chat_store.async_storage import gamification_call
 
 from fastapi import APIRouter, Header, Request
 

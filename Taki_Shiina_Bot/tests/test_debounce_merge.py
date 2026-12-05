@@ -13,8 +13,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
-from gamification_fixture import setup_crypto_env  # noqa: F401  (夹具已处理 sys.path)
-from services.debounce_merge import (
+from support.gamification_fixture import setup_crypto_env  # noqa: F401  (夹具已处理 sys.path)
+from services.chat.debounce_merge import (
     buffered_request_ids,
     collect_pending_after_quiet_window,
     merge_buffered_texts,
@@ -162,7 +162,7 @@ class BuildUserTimelineItemsTestCase(unittest.TestCase):
     """防抖合并批次的时间线契约：每条被合并的消息都要有自己的一行。"""
 
     def test_every_merged_message_gets_its_own_row_keyed_by_request_id(self):
-        from services.debounce_merge import build_user_timeline_items
+        from services.chat.debounce_merge import build_user_timeline_items
 
         items = [
             _timeline_item("req-1", "今天好累"),
@@ -181,7 +181,7 @@ class BuildUserTimelineItemsTestCase(unittest.TestCase):
         self.assertTrue(all(r["userId"] == USER for r in rows))
 
     def test_row_content_is_the_individual_message_not_the_merged_text(self):
-        from services.debounce_merge import build_user_timeline_items
+        from services.chat.debounce_merge import build_user_timeline_items
 
         items = [_timeline_item("req-1", "第一句"), _timeline_item("req-2", "第二句")]
         rows = build_user_timeline_items(items, NOW_MS, user_id=USER)
@@ -195,7 +195,7 @@ class BuildUserTimelineItemsTestCase(unittest.TestCase):
             )
 
     def test_timestamps_are_strictly_increasing_and_before_reply(self):
-        from services.debounce_merge import build_user_timeline_items
+        from services.chat.debounce_merge import build_user_timeline_items
 
         items = [_timeline_item(f"req-{i}", f"内容{i}") for i in range(4)]
         rows = build_user_timeline_items(items, NOW_MS, user_id=USER)
@@ -209,26 +209,26 @@ class BuildUserTimelineItemsTestCase(unittest.TestCase):
         )
 
     def test_single_message_keeps_original_timestamp_semantics(self):
-        from services.debounce_merge import build_user_timeline_items
+        from services.chat.debounce_merge import build_user_timeline_items
 
         rows = build_user_timeline_items([_timeline_item("req-only", "只有一条")], NOW_MS, user_id=USER)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["timestamp"], NOW_MS - 1, "单条消息的既有时间戳语义不得改变")
 
     def test_items_without_request_id_are_skipped(self):
-        from services.debounce_merge import build_user_timeline_items
+        from services.chat.debounce_merge import build_user_timeline_items
 
         items = [_timeline_item("", "没有 id"), {"content": "也没有 id"}, _timeline_item("req-ok", "正常")]
         rows = build_user_timeline_items(items, NOW_MS, user_id=USER)
         self.assertEqual([r["messageId"] for r in rows], ["req-ok"])
 
     def test_empty_batch_produces_no_rows(self):
-        from services.debounce_merge import build_user_timeline_items
+        from services.chat.debounce_merge import build_user_timeline_items
 
         self.assertEqual(build_user_timeline_items([], NOW_MS, user_id=USER), [])
 
     def test_missing_content_becomes_empty_string_not_none(self):
-        from services.debounce_merge import build_user_timeline_items
+        from services.chat.debounce_merge import build_user_timeline_items
 
         rows = build_user_timeline_items([{"requestId": "req-img"}], NOW_MS, user_id=USER)
         self.assertEqual(rows[0]["content"], "", "纯图片消息没有文本，不得写成 None")
@@ -238,14 +238,14 @@ class BothWritePathsUseTheSharedBuilderTestCase(unittest.IsolatedAsyncioTestCase
     """WS 聊天与礼物合并两条可靠写入路径，都必须按 requestId 独立落盘用户行与回复行。"""
 
     async def test_ws_chat_path_writes_per_request_id_rows(self):
-        from app_state import AppState
-        from runtime_fixture import ensure_ws_api_env
-        from services.chat_runtime import ChatRuntime
-        from services.domain_cipher import DomainCipher
+        from core.app_state import AppState
+        from support.runtime_fixture import ensure_ws_api_env
+        from services.chat.chat_runtime import ChatRuntime
+        from services.chat_store.domain_cipher import DomainCipher
         from services.reliable_chat_store import ReliableChatStore
 
         ensure_ws_api_env()
-        import ws_api
+        from entrypoints import ws_api
 
         tmp = tempfile.TemporaryDirectory(prefix="tks-debounce-ws-")
         self.addCleanup(tmp.cleanup)
@@ -307,9 +307,9 @@ class BothWritePathsUseTheSharedBuilderTestCase(unittest.IsolatedAsyncioTestCase
         self.assertEqual(len(set(stamps)), 3)
 
     async def test_interaction_path_writes_per_request_id_rows(self):
-        from gamification_fixture import TEST_USER, make_rig
+        from support.gamification_fixture import TEST_USER, make_rig
         from services.contracts import ChatCommand
-        from services.progress_store import PointsStore
+        from services.gamification.progress_store import PointsStore
 
         tmp, rig = make_rig(
             ai_outcomes=["收下咖啡了。"],
@@ -351,14 +351,14 @@ class BothWritePathsUseTheSharedBuilderTestCase(unittest.IsolatedAsyncioTestCase
 
 class TestChatHandlerUtils(unittest.TestCase):
     def test_compute_debounce_window_without_last_reply(self):
-        from text_utils import compute_debounce_window
+        from core.text_utils import compute_debounce_window
 
         now_utc = datetime.now(timezone.utc)
         result = compute_debounce_window(None, now_utc, 8.0, 20.0, 40.0)
         self.assertEqual(result, 8.0)
 
     def test_compute_debounce_window_with_recent_reply(self):
-        from text_utils import compute_debounce_window
+        from core.text_utils import compute_debounce_window
 
         now_utc = datetime.now(timezone.utc)
         bot_last = now_utc - timedelta(seconds=10)
@@ -366,7 +366,7 @@ class TestChatHandlerUtils(unittest.TestCase):
         self.assertEqual(result, 20.0)
 
     def test_compute_debounce_window_with_old_reply(self):
-        from text_utils import compute_debounce_window
+        from core.text_utils import compute_debounce_window
 
         now_utc = datetime.now(timezone.utc)
         bot_last = now_utc - timedelta(seconds=100)
@@ -374,7 +374,7 @@ class TestChatHandlerUtils(unittest.TestCase):
         self.assertEqual(result, 8.0)
 
     def test_extract_timer_instruction_with_timer(self):
-        from text_utils import extract_timer_instruction
+        from core.text_utils import extract_timer_instruction
 
         raw = "啧，知道了。 [[TIMER:02:00|去睡觉]]"
         cleaned, target, reminder = extract_timer_instruction(raw)
@@ -383,7 +383,7 @@ class TestChatHandlerUtils(unittest.TestCase):
         self.assertEqual(reminder, "去睡觉")
 
     def test_extract_timer_instruction_without_timer(self):
-        from text_utils import extract_timer_instruction
+        from core.text_utils import extract_timer_instruction
 
         raw = "今天就先这样。"
         cleaned, target, reminder = extract_timer_instruction(raw)

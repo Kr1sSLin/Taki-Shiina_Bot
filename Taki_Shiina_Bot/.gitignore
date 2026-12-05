@@ -8,6 +8,7 @@
 .setup-backend.lock
 
 # 用户数据和隐私
+data_local/
 chat_history.json
 user_memories.json
 current_city.txt
