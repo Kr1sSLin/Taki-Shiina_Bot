@@ -287,6 +287,76 @@
         {
           "kind": "http",
           "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/memory/facts"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/memory/facts"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PUT"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}/permission"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}/retract"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}/rollback"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/memory/pending"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/memory/pending/resolve"
+        },
+        {
+          "kind": "http",
+          "methods": [
             "POST"
           ],
           "path": "/api/v1/admin/points/adjust"
@@ -616,6 +686,76 @@
             "GET"
           ],
           "path": "/api/v1/admin/interaction-prompt-preview"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/memory/facts"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/memory/facts"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "DELETE"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PUT"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "PATCH"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}/permission"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}/retract"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/memory/facts/{fact_id}/rollback"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "GET"
+          ],
+          "path": "/api/v1/admin/memory/pending"
+        },
+        {
+          "kind": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v1/admin/memory/pending/resolve"
         },
         {
           "kind": "http",

@@ -33,6 +33,8 @@ CODE_OK = 0
 CODE_INVALID_PARAM = 40001
 CODE_UNAUTHORIZED = 40101
 CODE_FORBIDDEN = 40301
+CODE_NOT_FOUND = 40401
+CODE_CONFLICT = 40901
 CODE_NOT_READY = 50301
 CODE_INTERNAL = 5000
 
@@ -66,6 +68,8 @@ _runtime: AuthRuntime | None = None
 _auth_provider: Callable[[], AuthRuntime] | None = None
 _gamification: Any = None
 _gamification_provider: Callable[[], Any] | None = None
+_reliable_runtime: Any = None
+_reliable_runtime_provider: Callable[[], Any] | None = None
 
 
 def configure_auth(runtime: AuthRuntime) -> None:
@@ -99,6 +103,32 @@ def get_gamification() -> Any:
         status_code=503,
         detail={"code": CODE_NOT_READY, "message": "积分/等级服务未初始化", "data": None},
     )
+
+
+def register_reliable_runtime(runtime: Any) -> None:
+    global _reliable_runtime
+    _reliable_runtime = runtime
+
+
+def register_reliable_runtime_provider(provider: Callable[[], Any]) -> None:
+    """Register a lazy zero-I/O reliable ChatRuntime provider (INV-07)."""
+    global _reliable_runtime_provider
+    _reliable_runtime_provider = provider
+
+
+def get_reliable_memory_store() -> Any:
+    runtime = (
+        _reliable_runtime
+        if _reliable_runtime is not None
+        else (_reliable_runtime_provider() if _reliable_runtime_provider is not None else None)
+    )
+    store = getattr(runtime, "store", None) if runtime is not None else None
+    if store is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": CODE_NOT_READY, "message": "可靠记忆存储未就绪", "data": None},
+        )
+    return store
 
 
 def resolve_trace_id(request: Any) -> str:

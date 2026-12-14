@@ -216,6 +216,25 @@ export function deleteMessage(messageId: string): void {
   db.prepare('DELETE FROM chat_messages WHERE message_id = ?').run(messageId)
 }
 
+export function isLocallyDeleted(scope: string, messageId: string): boolean {
+  return getHistoryState(`${scope}:deleted:${messageId}`) !== null
+}
+
+/**
+ * 本地删除墓碑（对标 Android `ChatRepository.deleteLocally`）：
+ * 仅在本地生效，绝不影响服务端数据；保留磁盘私有附件文件以防草稿框正在复用。
+ */
+export function deleteMessageLocally(scope: string, messageId: string, requestId: string): void {
+  const db = getDb()
+  const tx = db.transaction(() => {
+    setHistoryState(`${scope}:deleted:${messageId}`, '1')
+    deleteHistoryState(`${scope}:image:${messageId}`)
+    deleteMessage(messageId)
+    deletePendingMessage(requestId)
+  })
+  tx()
+}
+
 /* -------------------------------------------------------------------------- */
 /* 流式占位消息                                                                  */
 /* -------------------------------------------------------------------------- */

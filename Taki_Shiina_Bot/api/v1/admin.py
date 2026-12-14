@@ -315,3 +315,8 @@ async def interaction_prompt_preview(
     if preview is None:
         return business_error(CODE_ITEM_NOT_FOUND, "物品不存在或已下架", None, trace_id, http_status=404)
     return ok(preview, trace_id)
+
+
+from api.v1.admin_memory import router as _admin_memory_router  # noqa: E402
+
+router.include_router(_admin_memory_router)

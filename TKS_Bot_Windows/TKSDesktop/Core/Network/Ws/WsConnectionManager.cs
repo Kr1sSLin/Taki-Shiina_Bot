@@ -80,6 +80,8 @@ public sealed class WsConnectionManager : IDisposable
     private ConnectionStateSnapshot _state = new(ConnectionState.Unauthenticated, 0, false, null);
     private CancellationTokenSource? _lifetimeCts;
     private Task? _heartbeatLoop;
+    private bool _refreshReconnectInFlight;
+    private Task? _refreshReconnectTask;
     private bool _stopped = true;
     private bool _needFullSyncOnNextOpen = true;
     private bool _disposed;
@@ -351,8 +353,7 @@ public sealed class WsConnectionManager : IDisposable
                 "鉴权失败关闭（closeCode={Code}），走 Token 刷新流程（不按网络错误重试）",
                 info.Code);
 
-            PatchState(ConnectionState.Refreshing, attempt: 0, degraded: false, lastError: null);
-            _ = RefreshAndReconnectAsync();
+            _ = TriggerRefreshAndReconnectAsync(attempt: 0, lastError: null);
             return;
         }
 
@@ -365,8 +366,7 @@ public sealed class WsConnectionManager : IDisposable
         {
             // 后端先 accept 再下发 auth.expired，随后以 4001 关闭（陷阱 6）。
             _logger.LogInformation("收到 auth.expired，进入刷新流程");
-            PatchState(ConnectionState.Refreshing, attempt: _state.Attempt, degraded: false, lastError: "auth-expired");
-            _ = RefreshAndReconnectAsync();
+            _ = TriggerRefreshAndReconnectAsync(attempt: _state.Attempt, lastError: "auth-expired");
         }
 
         FrameReceived?.Invoke(this, inbound);
@@ -392,37 +392,75 @@ public sealed class WsConnectionManager : IDisposable
     /* 内部：刷新与重连                                                        */
     /* ---------------------------------------------------------------------- */
 
+    private Task TriggerRefreshAndReconnectAsync(int attempt, string? lastError)
+    {
+        lock (_gate)
+        {
+            if (_refreshReconnectInFlight)
+            {
+                _logger.LogDebug("Token 刷新重连已在途，跳过重复触发");
+                return _refreshReconnectTask ?? Task.CompletedTask;
+            }
+
+            _refreshReconnectInFlight = true;
+            _needFullSyncOnNextOpen = true;
+        }
+
+        PatchState(ConnectionState.Refreshing, attempt, degraded: false, lastError: lastError);
+        var task = RefreshAndReconnectAsync();
+        lock (_gate)
+        {
+            if (_refreshReconnectInFlight)
+            {
+                _refreshReconnectTask = task;
+            }
+        }
+
+        return task;
+    }
+
     private async Task RefreshAndReconnectAsync()
     {
-        _needFullSyncOnNextOpen = true;
-        var outcome = await RefreshTokenAsync(CancellationToken.None).ConfigureAwait(false);
-
-        if (_stopped)
+        try
         {
-            return;
-        }
+            _needFullSyncOnNextOpen = true;
+            var outcome = await RefreshTokenAsync(CancellationToken.None).ConfigureAwait(false);
 
-        if (outcome.Success && !string.IsNullOrEmpty(outcome.AccessToken))
+            if (_stopped)
+            {
+                return;
+            }
+
+            if (outcome.Success && !string.IsNullOrEmpty(outcome.AccessToken))
+            {
+                // 刷新成功 → 用新 Token 重连；FR-W-CONN-4 要求**重连前清空退避计数**。
+                _logger.LogInformation("Token 刷新成功，重置退避计数后用新 Token 重连");
+                PatchState(ConnectionState.Connecting, attempt: 0, degraded: false, lastError: null);
+                await ConnectWithTokenAsync(outcome.AccessToken, isRetry: false, CancellationToken.None)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            if (!_tokens.CanRefresh)
+            {
+                _logger.LogWarning("凭据已彻底失效（无 Refresh Token），进入未认证态");
+                PatchState(ConnectionState.Unauthenticated, attempt: 0, degraded: false, lastError: "credentials-invalid");
+                return;
+            }
+
+            // 刷新未成功但凭据仍在（**网络问题**）：保留凭据，按普通流程复位退避后重试（EDGE-W-2）。
+            _logger.LogInformation("刷新未成功但凭据仍有效（可能网络抖动），复位退避后按普通流程重试");
+            PatchState(ConnectionState.Reconnecting, attempt: 0, degraded: false, lastError: "refresh-network-failure");
+            ScheduleReconnect("refresh-network-failure");
+        }
+        finally
         {
-            // 刷新成功 → 用新 Token 重连；FR-W-CONN-4 要求**重连前清空退避计数**。
-            _logger.LogInformation("Token 刷新成功，重置退避计数后用新 Token 重连");
-            PatchState(ConnectionState.Connecting, attempt: 0, degraded: false, lastError: null);
-            await ConnectWithTokenAsync(outcome.AccessToken, isRetry: false, CancellationToken.None)
-                .ConfigureAwait(false);
-            return;
+            lock (_gate)
+            {
+                _refreshReconnectInFlight = false;
+                _refreshReconnectTask = null;
+            }
         }
-
-        if (!_tokens.CanRefresh)
-        {
-            _logger.LogWarning("凭据已彻底失效（无 Refresh Token），进入未认证态");
-            PatchState(ConnectionState.Unauthenticated, attempt: 0, degraded: false, lastError: "credentials-invalid");
-            return;
-        }
-
-        // 刷新未成功但凭据仍在（**网络问题**）：保留凭据，按普通流程复位退避后重试（EDGE-W-2）。
-        _logger.LogInformation("刷新未成功但凭据仍有效（可能网络抖动），复位退避后按普通流程重试");
-        PatchState(ConnectionState.Reconnecting, attempt: 0, degraded: false, lastError: "refresh-network-failure");
-        ScheduleReconnect("refresh-network-failure");
     }
 
     private Task<AccessTokenRefreshOutcome> RefreshTokenAsync(CancellationToken cancellationToken)

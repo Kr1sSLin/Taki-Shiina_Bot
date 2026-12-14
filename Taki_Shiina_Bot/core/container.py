@@ -33,6 +33,7 @@ from api.v1.deps import (  # noqa: E402
     AuthRuntime,
     configure_auth_provider,
     register_gamification_provider,
+    register_reliable_runtime_provider,
 )
 from core.app_constants import USER_MEMO  # noqa: E402
 from core.app_state import AppState  # noqa: E402
@@ -402,6 +403,7 @@ def register_ws_providers(ws_mod: Any) -> None:
         )
     )
     register_gamification_provider(lambda: get_role_container("ws").gamification)
+    register_reliable_runtime_provider(lambda: ws_mod.get_reliable_runtime())
 
 
 def bind_unified_container(ws_mod: Any, http_mod: Any) -> BackendContainer:

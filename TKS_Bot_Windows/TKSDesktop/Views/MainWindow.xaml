@@ -56,8 +56,8 @@
                                 <Style.Triggers><DataTrigger Binding="{Binding Chat.IsDisconnected}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Danger}" /></DataTrigger></Style.Triggers>
                             </Style></TextBlock.Style></TextBlock>
                         <Button Style="{StaticResource Tks.Button.Ghost}" Padding="4,0" MinHeight="0" Margin="4,0,0,0" Content="↻"
-                                ToolTip="{Binding Chat.ReconnectText}" AutomationProperties.Name="{Binding Chat.ReconnectText}"
-                                Command="{Binding Chat.ReconnectCommand}" Visibility="{Binding Chat.IsDisconnected, Converter={StaticResource Tks.BoolToVisibility}}" />
+                                ToolTip="{Binding Chat.SyncActionText}" AutomationProperties.Name="{Binding Chat.SyncActionText}"
+                                Command="{Binding Chat.ReconnectCommand}" />
                     </StackPanel>
                     <TextBlock Text="{Binding TrayUnavailableText}" Style="{StaticResource Tks.Text.Caption}" Foreground="{DynamicResource Tks.Brush.Danger}" />
                 </StackPanel>

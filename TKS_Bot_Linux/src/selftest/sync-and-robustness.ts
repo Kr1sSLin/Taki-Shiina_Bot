@@ -3,8 +3,9 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import type { WsEchoFrame, WsReplyStreamFrame } from '@shared/protocol'
 import type { Services } from '@main/app/services'
-import { BASE_FACT_ID, sleep, waitFor, type SelftestEnv, type SelftestHarness } from './harness'
+import { BASE_FACT_ID, TINY_PNG, sleep, waitFor, type SelftestEnv, type SelftestHarness } from './harness'
 
 export async function runSyncAndRobustnessTests(
   env: SelftestEnv,
@@ -136,6 +137,155 @@ export async function runSyncAndRobustnessTests(
   } finally {
     services.rest.request = requestBeforeStartupSync
     interceptingBus.send = originalBusSend
+  }
+
+  // 本地删除墓碑防复活（用户消息 + 拆分后的 Bot 单段）+ 历史 role=assistant 映射 + 单图补拉容错
+  services.chat.deleteMessage('seed_u_1')
+  services.chat.deleteMessage('seed_b_1_0')
+  const resyncAfterDelete = await services.chat.syncHistory(true)
+  services.chat.handleEcho({
+    type: 'chat.message.echo',
+    requestId: 'seed_u_1',
+    payload: {
+      clientMessageId: 'seed_u_1',
+      content: '历史用户消息 1',
+      imageCount: 0,
+      timestamp: Date.now(),
+      originDeviceId: 'other-device'
+    }
+  } satisfies WsEchoFrame)
+  services.chat.handleReplyStream({
+    type: 'chat.reply.stream',
+    requestId: 'seed_u_1',
+    payload: {
+      delta: '',
+      done: true,
+      messageId: 'seed_b_1',
+      finalContent: '历史回复 1 第一行\n历史回复 1 第二行',
+      timestamp: Date.now(),
+      contentType: 'text',
+      modelProvider: 'deepseek',
+      requestIds: ['seed_u_1']
+    }
+  } satisfies WsReplyStreamFrame)
+  services.chat.deleteMessage('tombstone-stream-bot_0')
+  services.chat.handleReplyStream({
+    type: 'chat.reply.stream',
+    requestId: 'tombstone-stream-req',
+    payload: {
+      delta: '',
+      done: true,
+      messageId: 'tombstone-stream-bot',
+      finalContent: '已删首段\n保留次段',
+      timestamp: Date.now(),
+      contentType: 'text',
+      modelProvider: 'deepseek',
+      requestIds: ['tombstone-stream-req']
+    }
+  } satisfies WsReplyStreamFrame)
+  check(
+    '本地删除墓碑：全量同步与实时流/回声均不复活已删用户消息与 Bot 单段，未删兄弟段保持完好',
+    resyncAfterDelete.ok === true &&
+      msgRepo.getMessage('seed_u_1') === null &&
+      msgRepo.getMessage('seed_b_1_0') === null &&
+      msgRepo.getMessage('seed_b_1_1')?.content === '历史回复 1 第二行' &&
+      msgRepo.getMessage('tombstone-stream-bot_0') === null &&
+      msgRepo.getMessage('tombstone-stream-bot_1')?.content === '保留次段',
+    {
+      syncOk: resyncAfterDelete.ok,
+      seedU1: msgRepo.getMessage('seed_u_1'),
+      seedB1_0: msgRepo.getMessage('seed_b_1_0'),
+      seedB1_1: msgRepo.getMessage('seed_b_1_1')?.content,
+      stream0: msgRepo.getMessage('tombstone-stream-bot_0'),
+      stream1: msgRepo.getMessage('tombstone-stream-bot_1')?.content
+    }
+  )
+
+  services.chat.deleteMessage('deleted-failed-op-user')
+  const requestBeforeCompat = services.rest.request
+  const downloadBeforeCompat = services.rest.downloadImage
+  try {
+    const compatPage = {
+      historySyncVersion: 1,
+      datasetGeneration: 'compat-g',
+      nextCursor: 'compat-end',
+      hasMore: false,
+      items: [
+        {
+          messageId: 'assistant-compat-1',
+          userId: services.auth.status().userId ?? 'u',
+          role: 'assistant',
+          content: '兼容首段\n兼容次段',
+          timestamp: 1700000001000,
+          historySource: 'sql'
+        },
+        {
+          messageId: 'broken-img-msg',
+          requestId: 'broken-img-req',
+          userId: services.auth.status().userId ?? 'u',
+          role: 'user',
+          content: '[图片]',
+          imageCount: 2,
+          timestamp: 1700000002000,
+          historySource: 'sql'
+        }
+      ],
+      operations: [
+        {
+          status: 'failed',
+          requestIds: ['deleted-failed-op-user'],
+          sources: [
+            {
+              messageId: 'deleted-failed-op-user',
+              requestId: 'deleted-failed-op-user',
+              userId: services.auth.status().userId ?? 'u',
+              role: 'user',
+              content: '已删除的失败消息',
+              timestamp: 1700000003000,
+              imageCount: 0
+            }
+          ]
+        }
+      ]
+    }
+    services.rest.request = async <T>(path: string, options = {}) =>
+      path === 'chat/history'
+        ? (compatPage as unknown as T)
+        : (requestBeforeCompat.call(services.rest, path, options) as Promise<T>)
+    services.rest.downloadImage = async (_requestId: string, index: number) => {
+      if (index === 0) throw new Error('HTTP 404')
+      return { mimeType: 'image/png', bytes: TINY_PNG }
+    }
+    const compatSync = await services.chat.syncHistory(true)
+    const compatScope = JSON.stringify([services.rest.baseUrl, services.auth.status().userId])
+    check(
+      '历史兼容 role=assistant 正确落为 bot 且拆分多段',
+      compatSync.ok === true &&
+        msgRepo.getMessage('assistant-compat-1_0')?.role === 'bot' &&
+        msgRepo.getMessage('assistant-compat-1_0')?.content === '兼容首段' &&
+        msgRepo.getMessage('assistant-compat-1_1')?.role === 'bot' &&
+        msgRepo.getMessage('assistant-compat-1_1')?.content === '兼容次段',
+      {
+        ok: compatSync.ok,
+        p0: msgRepo.getMessage('assistant-compat-1_0'),
+        p1: msgRepo.getMessage('assistant-compat-1_1')
+      }
+    )
+    check(
+      '原图补拉单图 404 非致命容错并清理任务键，且失败 operations 不复活已删消息',
+      compatSync.ok === true &&
+        msgRepo.getMessage('broken-img-msg')?.attachments?.length === 1 &&
+        msgRepo.getHistoryState(`${compatScope}:image:broken-img-msg`) === null &&
+        msgRepo.getMessage('deleted-failed-op-user') === null,
+      {
+        attachments: msgRepo.getMessage('broken-img-msg')?.attachments?.length,
+        pendingJob: msgRepo.getHistoryState(`${compatScope}:image:broken-img-msg`),
+        deletedOpMsg: msgRepo.getMessage('deleted-failed-op-user')
+      }
+    )
+  } finally {
+    services.rest.request = requestBeforeCompat
+    services.rest.downloadImage = downloadBeforeCompat
   }
 
   const factsInserted = await services.chat.pullFacts()

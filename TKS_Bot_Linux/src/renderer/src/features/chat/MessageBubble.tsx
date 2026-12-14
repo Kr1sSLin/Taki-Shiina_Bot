@@ -13,12 +13,12 @@
  * NFR-11：气泡可 Tab 聚焦；键盘 ContextMenu / Shift+F10 也能唤出菜单。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { ChatAttachment, ChatMessage, MessageStatus } from '@shared/protocol'
 import { useAppStore } from '../../store/app-store'
 import { useChatStore } from '../../store/chat-store'
 import { describeError, useTranslation } from '../../i18n'
-import { Modal, Button, Spinner } from '../../components/primitives'
+import { Spinner } from '../../components/primitives'
 import { IconCheck, IconClock, IconCopy, IconRefresh, IconTrash, IconWarning } from '../../components/Icons'
 import { formatDateTime, formatTime } from '../../lib/format'
 import { giftIconsByEmoji } from '../../lib/gift-icons'
@@ -30,6 +30,10 @@ const HISTORY_PREFIX = /^【\d{2}-\d{2} \d{2}:\d{2}】\s*/
 const MENU_WIDTH = 184
 const MENU_HEIGHT_PER_ITEM = 32
 const MENU_HEIGHT_BASE = 12
+const DELETE_PILL_WIDTH = 96
+const DELETE_PILL_HEIGHT = 48
+const DELETE_PILL_GAP = 6
+const VIEWPORT_PADDING = 8
 
 /** 复制到剪贴板（`navigator.clipboard` 不可用时回退到临时 textarea）。 */
 async function copyText(text: string): Promise<void> {
@@ -67,7 +71,10 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
   const { t } = useTranslation()
   const pushToast = useAppStore((s) => s.pushToast)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deletePill, setDeletePill] = useState<{ x: number; y: number } | null>(null)
+  const bubbleRef = useRef<HTMLDivElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const pillRef = useRef<HTMLButtonElement | null>(null)
 
   const isUser = message.role === 'user'
   const attachments = message.attachments ?? []
@@ -82,32 +89,86 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
   const giftFailed = message.messageKind === 'interaction_failed'
   const giftName = message.interactionItemName || t('chat.gift.unknown')
 
-  // 菜单：点击任意处 / 滚动 / Esc 关闭（NFR-11）
+  // 菜单与紧凑删除胶囊：点击任意外部区域 / 滚动 / 缩放 / Esc 关闭（NFR-11）
   useEffect(() => {
-    if (!menu) return
-    const close = (): void => setMenu(null)
+    if (!menu && !deletePill) return
+    const close = (): void => {
+      setMenu(null)
+      setDeletePill(null)
+    }
+    const onPointerDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null
+      if (target && (menuRef.current?.contains(target) || pillRef.current?.contains(target))) return
+      if (
+        deletePill &&
+        event.button === 0 &&
+        target &&
+        bubbleRef.current?.contains(target) &&
+        !(target instanceof Element && target.closest('button, a, input, textarea, [role="button"]'))
+      ) {
+        return
+      }
+      close()
+    }
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') close()
     }
-    window.addEventListener('click', close)
+    window.addEventListener('mousedown', onPointerDown, true)
     window.addEventListener('blur', close)
+    window.addEventListener('resize', close)
     window.addEventListener('scroll', close, true)
     window.addEventListener('keydown', onKey)
     return () => {
-      window.removeEventListener('click', close)
+      window.removeEventListener('mousedown', onPointerDown, true)
       window.removeEventListener('blur', close)
+      window.removeEventListener('resize', close)
       window.removeEventListener('scroll', close, true)
       window.removeEventListener('keydown', onKey)
     }
-  }, [menu])
+  }, [menu, deletePill])
 
   const openMenuAt = (x: number, y: number): void => {
     const itemCount = isUser ? 3 : 2
     const height = MENU_HEIGHT_BASE + MENU_HEIGHT_PER_ITEM * itemCount
+    setDeletePill(null)
     setMenu({
-      x: Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - height - 8))
+      x: Math.max(VIEWPORT_PADDING, Math.min(x, window.innerWidth - MENU_WIDTH - VIEWPORT_PADDING)),
+      y: Math.max(VIEWPORT_PADDING, Math.min(y, window.innerHeight - height - VIEWPORT_PADDING))
     })
+  }
+
+  const openDeletePill = (bubbleEl: HTMLDivElement): void => {
+    const rect = bubbleEl.getBoundingClientRect()
+    const rawX = isUser ? rect.right - DELETE_PILL_WIDTH : rect.left
+    const x = Math.max(VIEWPORT_PADDING, Math.min(rawX, window.innerWidth - DELETE_PILL_WIDTH - VIEWPORT_PADDING))
+    const aboveY = rect.top - DELETE_PILL_HEIGHT - DELETE_PILL_GAP
+    const y =
+      aboveY >= VIEWPORT_PADDING
+        ? aboveY
+        : Math.max(
+            VIEWPORT_PADDING,
+            Math.min(rect.bottom + DELETE_PILL_GAP, window.innerHeight - DELETE_PILL_HEIGHT - VIEWPORT_PADDING)
+          )
+    setMenu(null)
+    setDeletePill({ x, y })
+  }
+
+  const handleBubbleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('button, a, input, textarea, [role="button"]')) {
+      if (deletePill) setDeletePill(null)
+      return
+    }
+    const selection = window.getSelection()
+    if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+      if (deletePill) setDeletePill(null)
+      return
+    }
+    if (deletePill) {
+      setDeletePill(null)
+      return
+    }
+    openDeletePill(event.currentTarget)
   }
 
   const statusGlyph = (status: MessageStatus): JSX.Element | null => {
@@ -156,11 +217,16 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
   }
 
   const handleDelete = async (): Promise<void> => {
-    setConfirmDelete(false)
+    setMenu(null)
+    setDeletePill(null)
     try {
       // 仅删除本地记录（FR-CHAT-11），服务端数据不动
       await window.tks.chat.deleteMessage(message.messageId)
-      useChatStore.getState().remove([message.messageId])
+      const chatStore = useChatStore.getState()
+      chatStore.remove([message.messageId])
+      if (message.messageId.startsWith('pending_')) {
+        chatStore.clearStreaming(message.messageId.slice('pending_'.length))
+      }
     } catch (err) {
       pushToast({ level: 'error', i18nKey: 'error.unknown', text: describeError(err) })
     }
@@ -185,10 +251,12 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
     <>
       <div className={rowClass} data-message-id={message.messageId}>
       <div
+        ref={bubbleRef}
         className="message-bubble"
         role="article"
         tabIndex={0}
         aria-label={`${isUser ? t('chat.role.user') : t('chat.role.bot')} ${formatTime(message.timestamp)}`}
+        onClick={handleBubbleClick}
         onContextMenu={(event) => {
           event.preventDefault()
           openMenuAt(event.clientX, event.clientY)
@@ -245,12 +313,32 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
       </div>
 
       {/*
-        ⚠️ 菜单与确认弹窗必须渲染在 `.message-row` **之外**：
+        ⚠️ 紧凑删除胶囊与右键菜单必须渲染在 `.message-row` **之外**：
         该行有 `content-visibility: auto`（FR-CHAT-16），会带来 layout/paint containment，
         行内的 `position: fixed` 元素会被裁剪并相对该行定位。
       */}
+      {deletePill ? (
+        <button
+          ref={pillRef}
+          type="button"
+          className="message-delete-pill"
+          style={{ left: deletePill.x, top: deletePill.y }}
+          aria-label={t('common.delete')}
+          onClick={(event) => {
+            event.stopPropagation()
+            void handleDelete()
+          }}
+        >
+          <span className="message-delete-pill-icon">
+            <IconTrash size={18} />
+          </span>
+          <span>{t('common.delete')}</span>
+        </button>
+      ) : null}
+
       {menu ? (
         <div
+          ref={menuRef}
           className="context-menu"
           role="menu"
           aria-label={t('chat.menu.aria')}
@@ -264,10 +352,7 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
             type="button"
             role="menuitem"
             className="context-menu-item is-danger"
-            onClick={() => {
-              setMenu(null)
-              setConfirmDelete(true)
-            }}
+            onClick={() => void handleDelete()}
           >
             <IconTrash size={15} />
             {t('chat.menu.delete')}
@@ -280,24 +365,6 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
           ) : null}
         </div>
       ) : null}
-
-      <Modal
-        open={confirmDelete}
-        title={t('chat.menu.delete')}
-        onClose={() => setConfirmDelete(false)}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button variant="danger" onClick={() => void handleDelete()}>
-              {t('common.delete')}
-            </Button>
-          </>
-        }
-      >
-        <p className="muted">{t('chat.menu.delete.confirm')}</p>
-      </Modal>
     </>
   )
 }

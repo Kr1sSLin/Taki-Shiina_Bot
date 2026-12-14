@@ -4,6 +4,8 @@ public interface IHistoryCheckpointPort
 {
     Task<string?> GetHistoryStateAsync(string key, CancellationToken ct = default);
     Task SetHistoryStateAsync(string key, string value, CancellationToken ct = default);
+    Task DeleteHistoryStateAsync(string key, CancellationToken ct = default);
+    Task<IReadOnlyList<KeyValuePair<string, string>>> ListHistoryStatesAsync(string prefix, CancellationToken ct = default);
 }
 
 /// <summary>

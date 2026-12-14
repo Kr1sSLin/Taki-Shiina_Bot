@@ -41,6 +41,20 @@ public sealed class CursorRepository
             "INSERT INTO history_sync_state VALUES ($key,$value) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             [SqliteExecutor.Param("$key", key), SqliteExecutor.Param("$value", value)], transaction, token), ct);
 
+    public Task DeleteHistoryStateAsync(string key, CancellationToken ct = default)
+        => _db.WriteAsync((connection, transaction, token) => SqliteExecutor.ExecuteAsync(connection,
+            "DELETE FROM history_sync_state WHERE key=$key",
+            [SqliteExecutor.Param("$key", key)], transaction, token), ct);
+
+    public Task<IReadOnlyList<KeyValuePair<string, string>>> ListHistoryStatesAsync(string prefix, CancellationToken ct = default)
+        => _db.ReadAsync((connection, token) => SqliteExecutor.QueryAsync(
+            connection,
+            "SELECT key, value FROM history_sync_state WHERE substr(key, 1, length($prefix)) = $prefix ORDER BY key",
+            [SqliteExecutor.Param("$prefix", prefix)],
+            null,
+            static reader => new KeyValuePair<string, string>(reader.GetString(0), reader.GetString(1)),
+            token), ct);
+
     /// <summary>读游标；不存在返回 0。key 用 <c>ProtocolConstants.CursorKey*</c>。</summary>
     public Task<long> GetAsync(string key, CancellationToken cancellationToken = default)
     {

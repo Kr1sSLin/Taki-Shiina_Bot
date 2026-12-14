@@ -95,12 +95,20 @@ public sealed partial class ChatService
 
         var data = result.Value;
         var finalId = string.IsNullOrWhiteSpace(data.MessageId) ? "rest_" + requestId : data.MessageId;
-        foreach (var segment in MessageSplitter.Split(finalId, data.Reply, NowMs))
+        if (!await IsLocallyDeletedAsync(finalId).ConfigureAwait(false))
         {
-            var bot = new ChatMessageRecord(segment.MessageId, "bot", "text", segment.Content,
-                ProtocolConstants.StatusReceived, segment.Timestamp);
-            await _repository.UpsertMessageAsync(bot).ConfigureAwait(false);
-            await RaiseMessageChangedAsync(ToView(bot)).ConfigureAwait(false);
+            foreach (var segment in MessageSplitter.Split(finalId, data.Reply, NowMs))
+            {
+                if (await IsLocallyDeletedAsync(segment.MessageId).ConfigureAwait(false))
+                {
+                    continue;
+                }
+
+                var bot = new ChatMessageRecord(segment.MessageId, "bot", "text", segment.Content,
+                    ProtocolConstants.StatusReceived, segment.Timestamp);
+                await _repository.UpsertMessageAsync(bot).ConfigureAwait(false);
+                await RaiseMessageChangedAsync(ToView(bot)).ConfigureAwait(false);
+            }
         }
 
         if (data.TimerInstruction is { } timer)
@@ -231,13 +239,59 @@ public sealed partial class ChatService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 
-        var deleted = await _repository.DeleteMessageAsync(messageId).ConfigureAwait(false);
-        if (!deleted)
+        var requestId = messageId.StartsWith("interaction_user_", StringComparison.Ordinal)
+            ? messageId["interaction_user_".Length..]
+            : messageId.StartsWith("pending_", StringComparison.Ordinal)
+                ? messageId["pending_".Length..]
+                : messageId;
+        var pendingId = StreamingAccumulator.PendingMessageId(requestId);
+
+        if (_repository is IHistoryCheckpointPort checkpoints)
         {
-            return;
+            var scope = CurrentHistoryScope;
+            var tombstoneKey = string.IsNullOrEmpty(scope)
+                ? "local:deleted:" + messageId
+                : $"{scope}:deleted:{messageId}";
+            await checkpoints.SetHistoryStateAsync(tombstoneKey, "1").ConfigureAwait(false);
+
+            if (!string.IsNullOrEmpty(scope))
+            {
+                await checkpoints.DeleteHistoryStateAsync($"{scope}:image:{messageId}").ConfigureAwait(false);
+            }
+
+            await checkpoints.DeleteHistoryStateAsync("local:image:" + messageId).ConfigureAwait(false);
         }
 
+        bool resetTyping;
+        await _frameGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _timeoutWatch.Disarm(requestId);
+            _ = _streaming.Complete(requestId);
+            _streamingStartedAt.Remove(requestId);
+            resetTyping = _streaming.Count == 0;
+        }
+        finally
+        {
+            _frameGate.Release();
+        }
+
+        if (resetTyping)
+        {
+            await RaiseTypingAsync(new ChatTypingState(false, null, null)).ConfigureAwait(false);
+        }
+
+        // 保留磁盘附件原文件以防草稿框正在使用，仅删除数据库消息行与级联附件元数据。
+        _ = await _repository.DeleteMessageAsync(messageId).ConfigureAwait(false);
+        var deletedPending = !string.Equals(pendingId, messageId, StringComparison.Ordinal)
+            && await _repository.DeleteMessageAsync(pendingId).ConfigureAwait(false);
+
         await RaiseMessageRemovedAsync(messageId).ConfigureAwait(false);
+        if (deletedPending)
+        {
+            await RaiseMessageRemovedAsync(pendingId).ConfigureAwait(false);
+        }
+
         _logger.LogInformation("已删除本地消息 messageId={MessageId}", messageId);
     }
 

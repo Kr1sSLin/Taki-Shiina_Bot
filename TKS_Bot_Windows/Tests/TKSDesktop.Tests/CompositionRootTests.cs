@@ -261,14 +261,24 @@ public sealed class CompositionRootTests
                 Items = [new() { MessageId = "history-original", Role = "user", Content = "[图片]", ContentType = "image",
                     RequestId = "history-source", ImageCount = 1, Timestamp = 20, HistorySource = "sql" }]
             });
-            var beforeImage = await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope);
             await cursorSync.SyncIncrementalAsync();
-            Assert.Equal(beforeImage, await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope));
+            Assert.Equal("[图片]", (await repository.GetMessageAsync("history-original"))?.Content);
+            Assert.Equal("image-done", await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope));
+            Assert.Empty(await attachments.ListByMessageAsync("history-original"));
+            Assert.NotNull(await checkpointPort.GetHistoryStateAsync($"{cursorRest.HistoryScope}:image:history-original"));
             cursorRest.ImageFails = false;
+            cursorRest.Page = _ => PortCall<ChatHistoryDataDto>.Ok(new()
+            {
+                HistorySyncVersion = 1,
+                DatasetGeneration = "g2",
+                NextCursor = "image-done",
+                Items = []
+            });
             await cursorSync.SyncIncrementalAsync();
             var restoredOriginal = Assert.Single(await attachments.ListByMessageAsync("history-original"));
             Assert.Equal(png, await File.ReadAllBytesAsync(restoredOriginal.LocalPath));
             Assert.Equal("image-done", await checkpointPort.GetHistoryStateAsync(cursorRest.HistoryScope));
+            Assert.Null(await checkpointPort.GetHistoryStateAsync($"{cursorRest.HistoryScope}:image:history-original"));
             await cursorSync.SyncIncrementalAsync();
             Assert.Single(await attachments.ListByMessageAsync("history-original"));
             cursorRest.Page = _ =>

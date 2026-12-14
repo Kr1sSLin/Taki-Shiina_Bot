@@ -168,6 +168,25 @@ public sealed partial class ChatService : IChatService, IInteractionDelivery, ID
     /// <summary>当前时间（可注入的毫秒时间戳）。</summary>
     private long NowMs => _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
+    private string? CurrentHistoryScope => (_rest as IHistoryCursorPort)?.HistoryScope;
+
+    private async Task<bool> IsLocallyDeletedAsync(string messageId, CancellationToken ct = default)
+    {
+        if (_repository is not IHistoryCheckpointPort checkpoints || string.IsNullOrWhiteSpace(messageId))
+        {
+            return false;
+        }
+
+        var scope = CurrentHistoryScope;
+        if (!string.IsNullOrEmpty(scope)
+            && await checkpoints.GetHistoryStateAsync($"{scope}:deleted:{messageId}", ct).ConfigureAwait(false) is not null)
+        {
+            return true;
+        }
+
+        return await checkpoints.GetHistoryStateAsync("local:deleted:" + messageId, ct).ConfigureAwait(false) is not null;
+    }
+
     /// <summary>当前打字 / 排队态（只读，供诊断与自检）。</summary>
     public ChatTypingState Typing
     {

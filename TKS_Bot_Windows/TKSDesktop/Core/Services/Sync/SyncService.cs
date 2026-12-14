@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using System.Security.Cryptography;
+using System.Text.Json;
 using TKSDesktop.Contracts;
 using TKSDesktop.Contracts.Dtos;
 using TKSDesktop.Core.Platform;
@@ -287,18 +288,29 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
             void CheckAccount() { if (transport is not null && transport.HistoryScope != scope) throw new InvalidOperationException("History account changed"); }
             var checkpoint = full || checkpoints is null || scope is null ? "start"
                 : await checkpoints.GetHistoryStateAsync(scope, ct).ConfigureAwait(false) ?? "start";
-            async Task<int> IngestPageAsync(ChatHistoryDataDto page, bool limited, bool restoreImages)
+            var pendingFallbackImages = new List<PendingImageJob>();
+            async Task<int> IngestPageAsync(ChatHistoryDataDto page, bool limited, bool queueImages)
             {
                 var items = page.Items;
                 var pageWritten = 0;
                 foreach (var item in items)
                 {
                     CheckAccount();
+                    if (item.Role is not ("bot" or "assistant")
+                        && await IsLocallyDeletedAsync(checkpoints, scope, item.MessageId, ct).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
+
                     var authorityKey = $"{scope}:sql:{item.MessageId}";
                     if (scope is not null && checkpoints is not null && item.HistorySource == "legacy"
                         && await checkpoints.GetHistoryStateAsync(authorityKey, ct).ConfigureAwait(false) is not null) continue;
-                    pageWritten += await IngestTimelineItemAsync(item, ct).ConfigureAwait(false);
-                    if (restoreImages) await RestoreHistoryImagesAsync(item, ct, () => transport is null || transport.HistoryScope == scope).ConfigureAwait(false);
+                    pageWritten += await IngestTimelineItemAsync(item, checkpoints, scope, ct).ConfigureAwait(false);
+                    if (queueImages)
+                    {
+                        await QueueHistoryImageAsync(item, checkpoints, scope, pendingFallbackImages, ct).ConfigureAwait(false);
+                    }
+
                     CheckAccount();
                     if (scope is not null && checkpoints is not null && item.HistorySource == "sql")
                         await checkpoints.SetHistoryStateAsync(authorityKey, "1", ct).ConfigureAwait(false);
@@ -306,19 +318,53 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
 
                 foreach (var operation in page.Operations.Where(value => value.Status == "failed"))
                 {
+                    var handled = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var source in operation.Sources)
                     {
                         CheckAccount();
+                        var reqId = string.IsNullOrWhiteSpace(source.RequestId) ? source.MessageId : source.RequestId;
+                        var isGift = string.Equals(source.ContentType, "interaction", StringComparison.Ordinal);
+                        var sourceMsgId = isGift ? "interaction_user_" + reqId : source.MessageId;
+                        if (await IsLocallyDeletedAsync(checkpoints, scope, sourceMsgId, ct).ConfigureAwait(false)
+                            || await IsLocallyDeletedAsync(checkpoints, scope, source.MessageId, ct).ConfigureAwait(false))
+                        {
+                            if (!string.IsNullOrWhiteSpace(reqId))
+                            {
+                                handled.Add(reqId);
+                            }
+
+                            continue;
+                        }
+
                         if (await _repository.GetMessageAsync(source.MessageId, ct).ConfigureAwait(false) is null)
                         {
                             if (limited && source.Timestamp <= since) continue;
-                            pageWritten += await IngestTimelineItemAsync(source, ct).ConfigureAwait(false);
+                            pageWritten += await IngestTimelineItemAsync(source, checkpoints, scope, ct).ConfigureAwait(false);
                         }
+
                         await _repository.UpdateMessageStatusAsync(source.MessageId, ProtocolConstants.StatusError, "RESEND_NEW_REQUEST", ct).ConfigureAwait(false);
-                        if (restoreImages) await RestoreHistoryImagesAsync(source, ct, () => transport is null || transport.HistoryScope == scope).ConfigureAwait(false);
+                        if (!string.IsNullOrWhiteSpace(reqId))
+                        {
+                            _ = await _repository.DeleteMessageAsync("pending_" + reqId, ct).ConfigureAwait(false);
+                            handled.Add(reqId);
+                        }
+
+                        if (queueImages)
+                        {
+                            await QueueHistoryImageAsync(source, checkpoints, scope, pendingFallbackImages, ct).ConfigureAwait(false);
+                        }
                     }
+
                     foreach (var requestId in operation.RequestIds)
                     {
+                        if (string.IsNullOrWhiteSpace(requestId)
+                            || handled.Contains(requestId)
+                            || await IsLocallyDeletedAsync(checkpoints, scope, requestId, ct).ConfigureAwait(false)
+                            || await IsLocallyDeletedAsync(checkpoints, scope, "interaction_user_" + requestId, ct).ConfigureAwait(false))
+                        {
+                            continue;
+                        }
+
                         await _repository.UpdateMessageStatusAsync(requestId, ProtocolConstants.StatusError, "RESEND_NEW_REQUEST", ct).ConfigureAwait(false);
                         _ = await _repository.DeleteMessageAsync("pending_" + requestId, ct).ConfigureAwait(false);
                     }
@@ -335,7 +381,7 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
                 CheckAccount();
                 if (latest.Success && latest.Value is not null)
                 {
-                    written += await IngestPageAsync(latest.Value, limited: true, restoreImages: false).ConfigureAwait(false);
+                    written += await IngestPageAsync(latest.Value, limited: true, queueImages: false).ConfigureAwait(false);
                     await _dispatcher.InvokeAsync(() => ChatSynchronized?.Invoke(this, EventArgs.Empty)).ConfigureAwait(false);
                 }
             }
@@ -365,7 +411,7 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
                 var items = call.Value.Items;
                 var maxTimestamp = items.Aggregate(since, (max, item) => Math.Max(max, item.Timestamp));
 
-                written += await IngestPageAsync(call.Value, limited, restoreImages: true).ConfigureAwait(false);
+                written += await IngestPageAsync(call.Value, limited, queueImages: true).ConfigureAwait(false);
 
                 // ⚠️ FR-W-SYNC-10：本地**不得**按 300 截断；服务端条数上限只是提示。
                 CheckAccount();
@@ -398,6 +444,17 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
 
             await _dispatcher.InvokeAsync(() => ChatSynchronized?.Invoke(this, EventArgs.Empty)).ConfigureAwait(false);
 
+            var restoredImages = await RestorePendingHistoryImagesAsync(
+                checkpoints,
+                scope,
+                pendingFallbackImages,
+                ct,
+                () => transport is null || transport.HistoryScope == scope).ConfigureAwait(false);
+            if (restoredImages && (transport is null || transport.HistoryScope == scope))
+            {
+                await _dispatcher.InvokeAsync(() => ChatSynchronized?.Invoke(this, EventArgs.Empty)).ConfigureAwait(false);
+            }
+
             return written;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -412,7 +469,11 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
     /// <summary>
     /// 落库一条历史行（FR-W-SYNC-5/8/9/11）。返回本地写入（新建或更新）的条数。
     /// </summary>
-    private async Task<int> IngestTimelineItemAsync(TimelineItemDto item, CancellationToken ct)
+    private async Task<int> IngestTimelineItemAsync(
+        TimelineItemDto item,
+        IHistoryCheckpointPort? checkpoints,
+        string? scope,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(item.MessageId))
         {
@@ -426,7 +487,7 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
         var role = item.Role switch
         {
             "user" => "user",
-            "bot" => "bot",
+            "bot" or "assistant" => "bot",
             "system" => "system",
             _ => null,
         };
@@ -434,6 +495,11 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
         if (role is null)
         {
             _logger.LogDebug("忽略未知角色的历史行 role={Role} messageId={MessageId}", item.Role, item.MessageId);
+            return 0;
+        }
+
+        if (await IsLocallyDeletedAsync(checkpoints, scope, item.MessageId, ct).ConfigureAwait(false))
+        {
             return 0;
         }
 
@@ -464,8 +530,14 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
 
             foreach (var segment in segments)
             {
+                if (await IsLocallyDeletedAsync(checkpoints, scope, segment.MessageId, ct).ConfigureAwait(false))
+                {
+                    continue;
+                }
+
                 // FR-W-INT-12 / EDGE-W-21：三路到达去重（WS / 降级 REST / 历史补拉）。
-                if (item.HistorySource != "sql" && await _repository.IsDeliveredAsync(segment.MessageId, ct).ConfigureAwait(false))
+                var alreadyDelivered = await _repository.IsDeliveredAsync(segment.MessageId, ct).ConfigureAwait(false);
+                if (item.HistorySource != "sql" && alreadyDelivered)
                 {
                     continue;
                 }
@@ -481,7 +553,10 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
                 { Authoritative = item.HistorySource == "sql" };
 
                 var outcome = await _repository.UpsertMessageAsync(record, ct).ConfigureAwait(false);
-                await _repository.MarkDeliveredAsync([segment.MessageId], ct).ConfigureAwait(false);
+                if (outcome != MessageWriteOutcome.Unchanged || !alreadyDelivered)
+                {
+                    await _repository.MarkDeliveredAsync([segment.MessageId], ct).ConfigureAwait(false);
+                }
 
                 if (outcome != MessageWriteOutcome.Unchanged)
                 {
@@ -534,20 +609,248 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
         };
     }
 
-    /// <summary>Restore exact original bytes after the user row exists, then bind through the normal attachment table.</summary>
-    private async Task RestoreHistoryImagesAsync(TimelineItemDto item, CancellationToken ct, Func<bool>? stillCurrent = null)
+    private static string PendingImagePrefix(string? scope)
+        => string.IsNullOrEmpty(scope) ? "local:image:" : $"{scope}:image:";
+
+    private static string PendingImageKey(string? scope, string messageId)
+        => PendingImagePrefix(scope) + messageId;
+
+    private static bool TryParsePendingImagePayload(string value, out string requestId, out int imageCount)
     {
-        if (item.Role != "user" || string.IsNullOrWhiteSpace(item.RequestId) || item.ImageCount == 0)
+        requestId = string.Empty;
+        imageCount = 0;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        try
+        {
+            var parts = JsonSerializer.Deserialize<string[]>(value);
+            if (parts is { Length: 2 }
+                && !string.IsNullOrWhiteSpace(parts[0])
+                && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                && parsed > 0
+                && parsed <= ProtocolConstants.MaxImageCount)
+            {
+                requestId = parts[0];
+                imageCount = parsed;
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    private static bool IsPermanentImageFailure(string? errorCode)
+        => errorCode is "404" or "40401" or "400" or "40001" or "410" or "INVALID_RESPONSE";
+
+    private static async Task<bool> IsLocallyDeletedAsync(
+        IHistoryCheckpointPort? checkpoints,
+        string? scope,
+        string messageId,
+        CancellationToken ct)
+    {
+        if (checkpoints is null || string.IsNullOrWhiteSpace(messageId))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(scope)
+            && await checkpoints.GetHistoryStateAsync($"{scope}:deleted:{messageId}", ct).ConfigureAwait(false) is not null)
+        {
+            return true;
+        }
+
+        return await checkpoints.GetHistoryStateAsync("local:deleted:" + messageId, ct).ConfigureAwait(false) is not null;
+    }
+
+    private async Task QueueHistoryImageAsync(
+        TimelineItemDto item,
+        IHistoryCheckpointPort? checkpoints,
+        string? scope,
+        List<PendingImageJob> fallbackQueue,
+        CancellationToken ct)
+    {
+        if (item.Role != "user"
+            || string.IsNullOrWhiteSpace(item.MessageId)
+            || string.IsNullOrWhiteSpace(item.RequestId)
+            || item.ImageCount <= 0)
         {
             return;
         }
-        if (item.ImageCount < 0 || item.ImageCount > ProtocolConstants.MaxImageCount)
+
+        if (item.ImageCount > ProtocolConstants.MaxImageCount)
         {
-            throw new InvalidOperationException("invalid history image count");
+            _logger.LogWarning("忽略异常历史图片数量 messageId={MessageId} imageCount={ImageCount}", item.MessageId, item.ImageCount);
+            return;
         }
+
+        if (await IsLocallyDeletedAsync(checkpoints, scope, item.MessageId, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        if (_attachments is not null && _files is not null)
+        {
+            var attached = await _attachments.ListByMessageAsync(item.MessageId, ct).ConfigureAwait(false);
+            var existingValid = 0;
+            foreach (var attachment in attached)
+            {
+                if (_files.FileExists(attachment.LocalPath))
+                {
+                    existingValid++;
+                }
+            }
+
+            if (existingValid >= item.ImageCount)
+            {
+                return;
+            }
+        }
+
+        if (checkpoints is not null)
+        {
+            var key = PendingImageKey(scope, item.MessageId);
+            var payload = JsonSerializer.Serialize(new[]
+            {
+                item.RequestId,
+                item.ImageCount.ToString(CultureInfo.InvariantCulture),
+            });
+            await checkpoints.SetHistoryStateAsync(key, payload, ct).ConfigureAwait(false);
+            return;
+        }
+
+        fallbackQueue.Add(new PendingImageJob(null, item.MessageId, item.RequestId, item.ImageCount));
+    }
+
+    private async Task<bool> RestorePendingHistoryImagesAsync(
+        IHistoryCheckpointPort? checkpoints,
+        string? scope,
+        List<PendingImageJob> fallbackQueue,
+        CancellationToken ct,
+        Func<bool> stillCurrent)
+    {
         if (_images is null || _attachments is null || _files is null || _paths is null)
         {
-            throw new InvalidOperationException("history image restore is not configured");
+            return false;
+        }
+
+        var jobs = new List<PendingImageJob>();
+        if (checkpoints is not null)
+        {
+            var prefix = PendingImagePrefix(scope);
+            var entries = await checkpoints.ListHistoryStatesAsync(prefix, ct).ConfigureAwait(false);
+            foreach (var entry in entries)
+            {
+                var messageId = entry.Key[prefix.Length..];
+                if (TryParsePendingImagePayload(entry.Value, out var requestId, out var imageCount)
+                    && !string.IsNullOrWhiteSpace(messageId))
+                {
+                    jobs.Add(new PendingImageJob(entry.Key, messageId, requestId, imageCount));
+                }
+                else
+                {
+                    _logger.LogWarning("清理无效的历史图片待补拉状态键 key={Key}", entry.Key);
+                    await checkpoints.DeleteHistoryStateAsync(entry.Key, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        else
+        {
+            jobs.AddRange(fallbackQueue);
+        }
+
+        var restoredAny = false;
+        foreach (var job in jobs)
+        {
+            if (ct.IsCancellationRequested || !stillCurrent())
+            {
+                break;
+            }
+
+            if (await IsLocallyDeletedAsync(checkpoints, scope, job.MessageId, ct).ConfigureAwait(false)
+                || await _repository.GetMessageAsync(job.MessageId, ct).ConfigureAwait(false) is null)
+            {
+                if (checkpoints is not null && job.StateKey is not null)
+                {
+                    await checkpoints.DeleteHistoryStateAsync(job.StateKey, ct).ConfigureAwait(false);
+                }
+
+                continue;
+            }
+
+            var result = await TryRestoreHistoryImagesAsync(
+                new TimelineItemDto
+                {
+                    MessageId = job.MessageId,
+                    RequestId = job.RequestId,
+                    ImageCount = job.ImageCount,
+                    Role = "user",
+                },
+                checkpoints,
+                scope,
+                ct,
+                stillCurrent).ConfigureAwait(false);
+
+            if (result.AnyRestored)
+            {
+                restoredAny = true;
+            }
+
+            if (result.Outcome is ImageRestoreOutcome.Cancelled or ImageRestoreOutcome.AccountChanged)
+            {
+                break;
+            }
+
+            if (checkpoints is not null
+                && job.StateKey is not null
+                && result.Outcome is ImageRestoreOutcome.Restored or ImageRestoreOutcome.AlreadyComplete or ImageRestoreOutcome.PermanentFailure)
+            {
+                await checkpoints.DeleteHistoryStateAsync(job.StateKey, ct).ConfigureAwait(false);
+            }
+        }
+
+        return restoredAny;
+    }
+
+    /// <summary>Best-effort original image restore after the user row exists; never throws fatal errors on single-image failures.</summary>
+    private async Task<ImageRestoreResult> TryRestoreHistoryImagesAsync(
+        TimelineItemDto item,
+        IHistoryCheckpointPort? checkpoints,
+        string? scope,
+        CancellationToken ct,
+        Func<bool>? stillCurrent = null)
+    {
+        if (item.Role != "user" || string.IsNullOrWhiteSpace(item.RequestId) || item.ImageCount == 0)
+        {
+            return new(ImageRestoreOutcome.AlreadyComplete, false);
+        }
+
+        if (item.ImageCount < 0 || item.ImageCount > ProtocolConstants.MaxImageCount)
+        {
+            _logger.LogWarning("忽略非法历史图片数量 messageId={MessageId} imageCount={ImageCount}", item.MessageId, item.ImageCount);
+            return new(ImageRestoreOutcome.PermanentFailure, false);
+        }
+
+        if (_images is null || _attachments is null || _files is null || _paths is null)
+        {
+            _logger.LogWarning("历史图片恢复未配置，已跳过 messageId={MessageId}", item.MessageId);
+            return new(ImageRestoreOutcome.TransientFailure, false);
+        }
+
+        if (ct.IsCancellationRequested)
+        {
+            return new(ImageRestoreOutcome.Cancelled, false);
+        }
+
+        if (stillCurrent?.Invoke() == false)
+        {
+            return new(ImageRestoreOutcome.AccountChanged, false);
         }
 
         var attached = await _attachments.ListByMessageAsync(item.MessageId, ct).ConfigureAwait(false);
@@ -557,7 +860,11 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
             if (_files.FileExists(attachment.LocalPath)) existing.Add(attachment);
             else await _attachments.DeleteAsync(attachment.AttachmentId, ct).ConfigureAwait(false);
         }
-        if (existing.Count >= item.ImageCount) return;
+
+        if (existing.Count >= item.ImageCount)
+        {
+            return new(ImageRestoreOutcome.AlreadyComplete, false);
+        }
 
         var localHashes = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var attachment in existing)
@@ -569,14 +876,71 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
         }
 
         _files.CreateDirectory(_paths.AttachmentsDir);
+        var anyRestored = false;
+        var anyTransientFailure = false;
+        var anyPermanentFailure = false;
+
         for (var index = 0; index < item.ImageCount; index++)
         {
-            var image = await _images.GetHistoryImageAsync(item.RequestId, index, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested)
+            {
+                return new(ImageRestoreOutcome.Cancelled, anyRestored);
+            }
+
+            if (stillCurrent?.Invoke() == false)
+            {
+                return new(ImageRestoreOutcome.AccountChanged, anyRestored);
+            }
+
+            if (await IsLocallyDeletedAsync(checkpoints, scope, item.MessageId, ct).ConfigureAwait(false))
+            {
+                return new(ImageRestoreOutcome.AlreadyComplete, anyRestored);
+            }
+
+            PortCall<HistoryImageBytes> image;
+            try
+            {
+                image = await _images.GetHistoryImageAsync(item.RequestId, index, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return new(ImageRestoreOutcome.Cancelled, anyRestored);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "历史原图下载异常，已跳过 messageId={MessageId} requestId={RequestId} index={Index}", item.MessageId, item.RequestId, index);
+                anyTransientFailure = true;
+                continue;
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                return new(ImageRestoreOutcome.Cancelled, anyRestored);
+            }
+
+            if (stillCurrent?.Invoke() == false)
+            {
+                return new(ImageRestoreOutcome.AccountChanged, anyRestored);
+            }
+
             if (!image.Success || image.Value is null)
             {
-                throw new InvalidOperationException($"history image download failed at index {index}");
+                if (IsPermanentImageFailure(image.ErrorCode))
+                {
+                    _logger.LogWarning("历史原图不存在或响应无效，已跳过 messageId={MessageId} requestId={RequestId} index={Index} code={Code}",
+                        item.MessageId, item.RequestId, index, image.ErrorCode ?? "<none>");
+                    anyPermanentFailure = true;
+                }
+                else
+                {
+                    _logger.LogWarning("历史原图暂未恢复，将在下次同步重试 messageId={MessageId} requestId={RequestId} index={Index} code={Code}",
+                        item.MessageId, item.RequestId, index, image.ErrorCode ?? "<none>");
+                    anyTransientFailure = true;
+                }
+
+                continue;
             }
-            if (stillCurrent?.Invoke() == false) throw new InvalidOperationException("History image account changed");
+
             var bytes = image.Value.Bytes;
             var mime = image.Value.MimeType;
             var valid = mime switch
@@ -587,30 +951,62 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
             };
             if (!valid || bytes.Length > ProtocolConstants.MaxImageBytes)
             {
-                throw new InvalidOperationException("invalid history image response");
+                _logger.LogWarning("历史原图字节校验未通过，已跳过 messageId={MessageId} requestId={RequestId} index={Index} mime={Mime} bytes={Bytes}",
+                    item.MessageId, item.RequestId, index, mime, bytes.Length);
+                anyPermanentFailure = true;
+                continue;
             }
+
             var hash = Convert.ToHexString(SHA256.HashData(bytes));
             if (localHashes.GetValueOrDefault(hash) > 0)
             {
                 localHashes[hash]--;
                 continue;
             }
+
             if (_files.GetAvailableFreeSpaceBytes(_paths.AttachmentsDir)
                 < ProtocolConstants.AttachmentFreeSpaceReserveBytes + bytes.Length)
             {
-                throw new IOException("insufficient attachment storage");
+                _logger.LogWarning("磁盘可用空间不足，跳过历史原图恢复 messageId={MessageId} index={Index}", item.MessageId, index);
+                anyTransientFailure = true;
+                continue;
+            }
+
+            if (stillCurrent?.Invoke() == false)
+            {
+                return new(ImageRestoreOutcome.AccountChanged, anyRestored);
+            }
+
+            if (await IsLocallyDeletedAsync(checkpoints, scope, item.MessageId, ct).ConfigureAwait(false))
+            {
+                return new(ImageRestoreOutcome.AlreadyComplete, anyRestored);
             }
 
             var destination = Path.Combine(_paths.AttachmentsDir,
                 $"history-{Guid.NewGuid():N}.{(mime == "image/png" ? "png" : "jpg")}");
-            _files.WriteAllBytes(destination, bytes);
             try
             {
+                _files.WriteAllBytes(destination, bytes);
                 var draft = await _attachments.InsertDraftAsync(mime, destination, bytes.Length, null, null, ct)
                     .ConfigureAwait(false);
                 try
                 {
+                    if (stillCurrent?.Invoke() == false)
+                    {
+                        await _attachments.DeleteAsync(draft.AttachmentId, CancellationToken.None).ConfigureAwait(false);
+                        _files.TryDeleteFile(destination);
+                        return new(ImageRestoreOutcome.AccountChanged, anyRestored);
+                    }
+
+                    if (await IsLocallyDeletedAsync(checkpoints, scope, item.MessageId, ct).ConfigureAwait(false))
+                    {
+                        await _attachments.DeleteAsync(draft.AttachmentId, CancellationToken.None).ConfigureAwait(false);
+                        _files.TryDeleteFile(destination);
+                        return new(ImageRestoreOutcome.AlreadyComplete, anyRestored);
+                    }
+
                     await _attachments.BindAsync([draft.AttachmentId], item.MessageId, ct).ConfigureAwait(false);
+                    anyRestored = true;
                 }
                 catch
                 {
@@ -618,12 +1014,30 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
                     throw;
                 }
             }
-            catch
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 _files.TryDeleteFile(destination);
-                throw;
+                return new(ImageRestoreOutcome.Cancelled, anyRestored);
+            }
+            catch (Exception ex)
+            {
+                _files.TryDeleteFile(destination);
+                _logger.LogWarning(ex, "历史原图落盘绑定失败，已跳过 messageId={MessageId} index={Index}", item.MessageId, index);
+                anyTransientFailure = true;
             }
         }
+
+        if (anyTransientFailure)
+        {
+            return new(ImageRestoreOutcome.TransientFailure, anyRestored);
+        }
+
+        if (anyPermanentFailure)
+        {
+            return new(ImageRestoreOutcome.PermanentFailure, anyRestored);
+        }
+
+        return new(anyRestored ? ImageRestoreOutcome.Restored : ImageRestoreOutcome.AlreadyComplete, anyRestored);
     }
 
     public async Task RestoreEchoImagesAsync(string requestId, string messageId, int imageCount, CancellationToken ct = default)
@@ -631,20 +1045,54 @@ public sealed class SyncService : ISyncService, IHistoryImageRestorer, IDisposab
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await RestoreHistoryImagesAsync(new TimelineItemDto
+            var checkpoints = _repository as IHistoryCheckpointPort;
+            var scope = (_rest as IHistoryCursorPort)?.HistoryScope;
+            if (await IsLocallyDeletedAsync(checkpoints, scope, messageId, ct).ConfigureAwait(false))
             {
-                RequestId = requestId,
-                MessageId = messageId,
-                ImageCount = imageCount,
-                Role = "user",
-            }, ct).ConfigureAwait(false);
-            await _dispatcher.InvokeAsync(() => ChatSynchronized?.Invoke(this, EventArgs.Empty)).ConfigureAwait(false);
+                return;
+            }
+
+            var result = await TryRestoreHistoryImagesAsync(
+                new TimelineItemDto
+                {
+                    RequestId = requestId,
+                    MessageId = messageId,
+                    ImageCount = imageCount,
+                    Role = "user",
+                },
+                checkpoints,
+                scope,
+                ct,
+                () => (_rest as IHistoryCursorPort)?.HistoryScope == scope).ConfigureAwait(false);
+
+            if (result.AnyRestored)
+            {
+                await _dispatcher.InvokeAsync(() => ChatSynchronized?.Invoke(this, EventArgs.Empty)).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "回声图片补拉异常，已忽略 requestId={RequestId} messageId={MessageId}", requestId, messageId);
         }
         finally
         {
             _gate.Release();
         }
     }
+
+    private sealed record PendingImageJob(string? StateKey, string MessageId, string RequestId, int ImageCount);
+
+    private enum ImageRestoreOutcome
+    {
+        AlreadyComplete,
+        Restored,
+        AccountChanged,
+        Cancelled,
+        PermanentFailure,
+        TransientFailure,
+    }
+
+    private readonly record struct ImageRestoreResult(ImageRestoreOutcome Outcome, bool AnyRestored);
 
     /* ===================================================================== */
     /* 失败上报（FR-W-SYNC-6）                                                */

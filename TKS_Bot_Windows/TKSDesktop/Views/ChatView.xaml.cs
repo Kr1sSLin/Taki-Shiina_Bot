@@ -1,10 +1,13 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using TKSDesktop.App;
 using TKSDesktop.Core.Platform;
 using TKSDesktop.Core.Services;
@@ -20,6 +23,8 @@ namespace TKSDesktop.Views;
 public partial class ChatView : UserControl
 {
     private ViewModels.ChatViewModel? _viewModel;
+    private ViewModels.MessageItemViewModel? _deleteTargetItem;
+    private FrameworkElement? _deleteTargetBubble;
 
     /// <summary>构造。</summary>
     public ChatView()
@@ -117,10 +122,12 @@ public partial class ChatView : UserControl
         chat.ScrollToEndRequested += OnScrollToEnd;
         chat.ScrollToMessageRequested += OnScrollToMessage;
         chat.HideToTrayRequested += OnHideToTray;
+        chat.CopyTextRequested += OnCopyTextRequested;
     }
 
     private void Detach()
     {
+        CloseDeletePopup();
         var chat = _viewModel;
         if (chat is null)
         {
@@ -130,6 +137,7 @@ public partial class ChatView : UserControl
         chat.ScrollToEndRequested -= OnScrollToEnd;
         chat.ScrollToMessageRequested -= OnScrollToMessage;
         chat.HideToTrayRequested -= OnHideToTray;
+        chat.CopyTextRequested -= OnCopyTextRequested;
         _viewModel = null;
     }
 
@@ -137,6 +145,11 @@ public partial class ChatView : UserControl
 
     private void MessageScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (e.VerticalChange != 0 && MessageDeletePopup.IsOpen)
+        {
+            CloseDeletePopup();
+        }
+
         if (_viewModel is { } chat && sender is ScrollViewer viewer
             && e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0)
         {
@@ -192,6 +205,119 @@ public partial class ChatView : UserControl
     private void OnHideToTray(object? sender, EventArgs e)
         => HideToTrayRequested?.Invoke(this, EventArgs.Empty);
 
+    private void OnCopyTextRequested(object? sender, string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(text);
+        }
+        catch (ExternalException)
+        {
+            // Clipboard temporarily locked by another process.
+        }
+    }
+
+    private void MessageBubble_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement bubble
+            || bubble.DataContext is not ViewModels.MessageItemViewModel item
+            || item.IsHistorySeparator
+            || IsInteractiveBubbleChild(e.OriginalSource as DependencyObject, bubble))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (MessageDeletePopup.IsOpen && ReferenceEquals(_deleteTargetBubble, bubble))
+        {
+            CloseDeletePopup();
+            return;
+        }
+
+        OpenDeletePopup(bubble, item);
+    }
+
+    private void MessageBubble_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement bubble
+            || bubble.DataContext is not ViewModels.MessageItemViewModel item
+            || item.IsHistorySeparator
+            || IsInteractiveBubbleChild(e.OriginalSource as DependencyObject, bubble))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        OpenDeletePopup(bubble, item);
+    }
+
+    private static bool IsInteractiveBubbleChild(DependencyObject? source, DependencyObject boundary)
+    {
+        var current = source;
+        while (current is not null && !ReferenceEquals(current, boundary))
+        {
+            if (current is ButtonBase or ImageThumbnail)
+            {
+                return true;
+            }
+
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
+    private void OpenDeletePopup(FrameworkElement bubble, ViewModels.MessageItemViewModel item)
+    {
+        _deleteTargetItem = item;
+        _deleteTargetBubble = bubble;
+
+        MessageDeletePopup.PlacementTarget = bubble;
+        MessageDeletePopup.HorizontalOffset = item.IsUser ? Math.Max(0d, bubble.ActualWidth - 96d) : 0d;
+        MessageDeletePopup.VerticalOffset = -4d;
+        MessageDeletePopup.IsOpen = true;
+        _ = Dispatcher.BeginInvoke(() => MessageDeleteActionButton.Focus());
+    }
+
+    private void CloseDeletePopup()
+    {
+        MessageDeletePopup.IsOpen = false;
+        _deleteTargetItem = null;
+        _deleteTargetBubble = null;
+    }
+
+    private void DeletePopupAction_Click(object sender, RoutedEventArgs e)
+    {
+        var item = _deleteTargetItem;
+        CloseDeletePopup();
+        if (item is not null && _viewModel is { } chat)
+        {
+            chat.DeleteMessageCommand.Execute(item);
+        }
+    }
+
+    private void MessageDeletePopup_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CloseDeletePopup();
+        }
+    }
+
+    private void MessageDeletePopup_Closed(object? sender, EventArgs e)
+    {
+        _deleteTargetItem = null;
+        _deleteTargetBubble = null;
+    }
+
     /// <summary>
     /// 输入框键盘行为（FR-W-CHAT-1 / FR-W-SET-8）：
     /// <list type="bullet">
@@ -210,6 +336,12 @@ public partial class ChatView : UserControl
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
+            if (MessageDeletePopup.IsOpen)
+            {
+                CloseDeletePopup();
+                return;
+            }
+
             chat.HideToTrayCommand.Execute(null);
             return;
         }
@@ -323,6 +455,13 @@ public partial class ChatView : UserControl
 
         if (_viewModel is not { } chat)
         {
+            return;
+        }
+
+        if (e.Key == Key.Escape && MessageDeletePopup.IsOpen)
+        {
+            e.Handled = true;
+            CloseDeletePopup();
             return;
         }
 

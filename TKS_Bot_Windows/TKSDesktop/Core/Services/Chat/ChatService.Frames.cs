@@ -75,6 +75,11 @@ public sealed partial class ChatService
         }
 
         var messageId = string.IsNullOrWhiteSpace(payload.ClientMessageId) ? requestId : payload.ClientMessageId;
+        if (await IsLocallyDeletedAsync(messageId).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var existing = await _repository.GetMessageAsync(messageId).ConfigureAwait(false);
         if (existing is not null)
         {
@@ -176,7 +181,12 @@ public sealed partial class ChatService
     /// <summary>流式增量：首个非空 delta 建占位，之后就地 UPDATE（FR-W-CHAT-5/8）。</summary>
     private async Task AppendDeltaAsync(string requestId, ChatReplyStreamPayloadDto payload)
     {
+        var pendingId = StreamingAccumulator.PendingMessageId(requestId);
         var hadEntry = _streaming.Contains(requestId);
+        if (!hadEntry && await IsLocallyDeletedAsync(pendingId).ConfigureAwait(false))
+        {
+            return;
+        }
 
         // Append 对空 / 全空白 delta 返回 false 且不建条目 —— 不得为空白建占位。
         var created = _streaming.Append(requestId, payload.Delta, payload.ContentType, payload.ModelProvider);
@@ -197,7 +207,6 @@ public sealed partial class ChatService
         }
 
         var timestamp = _streamingStartedAt.TryGetValue(requestId, out var startedAt) ? startedAt : NowMs;
-        var pendingId = StreamingAccumulator.PendingMessageId(requestId);
 
         var record = new ChatMessageRecord(
             pendingId,
@@ -293,6 +302,11 @@ public sealed partial class ChatService
         long timestamp,
         ChatReplyStreamPayloadDto payload)
     {
+        if (await IsLocallyDeletedAsync(finalMessageId).ConfigureAwait(false))
+        {
+            return [];
+        }
+
         var segments = MessageSplitter.Split(finalMessageId, content, timestamp);
         if (segments.Count == 0)
         {
@@ -307,6 +321,11 @@ public sealed partial class ChatService
 
         foreach (var segment in segments)
         {
+            if (await IsLocallyDeletedAsync(segment.MessageId).ConfigureAwait(false))
+            {
+                continue;
+            }
+
             // 三路去重：已投递过的拆分后 messageId 必须跳过（WS / HTTP reply / 历史补拉）。
             if (await _repository.IsDeliveredAsync(segment.MessageId).ConfigureAwait(false))
             {

@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.Logging;
 using System.ComponentModel;
 using TKSDesktop.App;
 using TKSDesktop.Core.Platform;
@@ -50,6 +51,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public const double MinWindowHeight = 640d;
 
     private const string CloseBehaviorTray = "tray";
+    private const long ActivatedSyncThrottleMs = 15_000;
 
     private readonly ISettingsService _settings;
     private readonly IWindowChrome _windowChrome;
@@ -58,7 +60,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IChatService _chat;
     private readonly IUserNotificationService _notifications;
     private readonly IUiDispatcher _dispatcher;
+    private readonly ISyncService? _sync;
+    private readonly IAuthService? _auth;
+    private readonly ILogger<MainViewModel>? _logger;
 
+    private long _lastActivatedSyncTick = long.MinValue;
     private bool _disposed;
 
     /// <summary>构造。</summary>
@@ -70,7 +76,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IGlobalHotkey hotkey,
         IChatService chatService,
         IUserNotificationService notifications,
-        IUiDispatcher dispatcher)
+        IUiDispatcher dispatcher,
+        ISyncService? sync = null,
+        IAuthService? auth = null,
+        ILogger<MainViewModel>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(chat);
         ArgumentNullException.ThrowIfNull(settings);
@@ -89,6 +98,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _chat = chatService;
         _notifications = notifications;
         _dispatcher = dispatcher;
+        _sync = sync;
+        _auth = auth;
+        _logger = logger;
 
         // FR-W-UI-11：尊重系统「减少动画」。
         IsAnimationReduced = windowChrome.IsAnimationReduced;
@@ -241,7 +253,47 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _notifications.IsWindowFocused = true;
         _notifications.ClearMessageNotifications();
+        TryScheduleActivatedSync();
         return Chat.MarkVisibleIncomingReadAsync(ct);
+    }
+
+    private void TryScheduleActivatedSync()
+    {
+        if (_sync is null || _disposed)
+        {
+            return;
+        }
+
+        if (_auth is not null && _auth.State != AuthState.Authenticated)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref _lastActivatedSyncTick);
+        if (last != long.MinValue && now - last < ActivatedSyncThrottleMs)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _lastActivatedSyncTick, now, last) != last)
+        {
+            return;
+        }
+
+        _ = SyncOnActivatedAsync();
+    }
+
+    private async Task SyncOnActivatedAsync()
+    {
+        try
+        {
+            await _sync!.SyncIncrementalAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger?.LogWarning(ex, "窗口激活后增量追平同步失败");
+        }
     }
 
     /// <summary>窗口失活（隐藏到托盘 / 最小化）时调用。</summary>

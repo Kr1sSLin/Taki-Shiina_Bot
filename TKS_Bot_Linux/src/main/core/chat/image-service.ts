@@ -35,6 +35,7 @@ import {
   attachmentUsage as repoUsage,
   deleteAttachment,
   getAttachment,
+  getMessage,
   insertAttachment,
   listAllAttachmentPaths,
   listAttachmentsByMessage,
@@ -107,6 +108,7 @@ async function restoreHistoryImagesOnce(
   if (!messageId || !requestId || !Number.isInteger(imageCount) || imageCount < 1 || imageCount > PROTOCOL.MAX_IMAGE_COUNT) {
     return false
   }
+  if (!getMessage(messageId)) return false
   const current = listAttachmentsByMessage(messageId)
   const existing = current.filter((att) => existsSync(att.localPath))
   for (const missing of current.filter((att) => !existsSync(att.localPath))) deleteAttachment(missing.attachmentId)
@@ -120,39 +122,68 @@ async function restoreHistoryImagesOnce(
   }
   let restored = false
   for (let index = 0; index < imageCount; index += 1) {
-    const { mimeType, bytes } = await rest.downloadImage(requestId, index)
-    if (!stillCurrent()) throw new Error('History image account changed')
-    const valid = mimeType === 'image/png'
-      ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-      : mimeType === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
-    if (!valid) throw new Error('invalid history image bytes')
-    const digest = createHash('sha256').update(bytes).digest('hex')
-    const available = localHashes.get(digest) ?? 0
-    if (available > 0) {
-      localHashes.set(digest, available - 1)
-      continue
-    }
-    if (!hasFreeSpace(bytes.length)) throw new Error('insufficient attachment storage')
-    const dir = ensureAttachmentsDir()
-    const target = join(dir, `history-${randomUUID()}.${mimeType === 'image/png' ? 'png' : 'jpg'}`)
-    const temp = join(dir, `${randomUUID()}.tmp`)
-    writeFileSync(temp, bytes, { mode: 0o600 })
+    let target: string | null = null
     try {
-      renameSync(temp, target)
+      const { mimeType, bytes } = await rest.downloadImage(requestId, index)
+      if (!stillCurrent()) throw new Error('History image account changed')
+      if (!getMessage(messageId)) return restored
+      const valid = mimeType === 'image/png'
+        ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        : mimeType === 'image/jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+      if (!valid) throw new Error('invalid history image bytes')
+      const digest = createHash('sha256').update(bytes).digest('hex')
+      const available = localHashes.get(digest) ?? 0
+      if (available > 0) {
+        localHashes.set(digest, available - 1)
+        continue
+      }
+      if (!hasFreeSpace(bytes.length)) throw new Error('insufficient attachment storage')
+      const dir = ensureAttachmentsDir()
+      target = join(dir, `history-${randomUUID()}.${mimeType === 'image/png' ? 'png' : 'jpg'}`)
+      const temp = join(dir, `${randomUUID()}.tmp`)
+      writeFileSync(temp, bytes, { mode: 0o600 })
+      try {
+        renameSync(temp, target)
+      } catch (err) {
+        try { unlinkSync(temp) } catch { /* best effort */ }
+        target = null
+        throw err
+      }
+      let width: number | null = null
+      let height: number | null = null
+      try {
+        const dimensions = nativeImage.createFromBuffer(bytes).getSize()
+        width = dimensions.width || null
+        height = dimensions.height || null
+      } catch { /* bytes remain unchanged */ }
+      if (!stillCurrent()) {
+        try { unlinkSync(target) } catch { /* best effort */ }
+        target = null
+        throw new Error('History image account changed')
+      }
+      if (!getMessage(messageId)) {
+        try { unlinkSync(target) } catch { /* best effort */ }
+        target = null
+        return restored
+      }
+      insertAttachment({ messageId, sessionId: PROTOCOL.DEFAULT_SESSION_ID, mimeType, localPath: target,
+        fileSize: bytes.length, width, height })
+      target = null
+      restored = true
     } catch (err) {
-      try { unlinkSync(temp) } catch { /* best effort */ }
-      throw err
+      if (target) {
+        try { unlinkSync(target) } catch { /* best effort */ }
+      }
+      if (!stillCurrent() || (err instanceof Error && err.message === 'History image account changed')) {
+        throw err
+      }
+      log.warn('历史原图单张补拉失败，已跳过', {
+        messageId,
+        requestId,
+        index,
+        error: err instanceof Error ? err.message : String(err)
+      })
     }
-    let width: number | null = null
-    let height: number | null = null
-    try {
-      const dimensions = nativeImage.createFromBuffer(bytes).getSize()
-      width = dimensions.width || null
-      height = dimensions.height || null
-    } catch { /* bytes remain unchanged */ }
-    insertAttachment({ messageId, sessionId: PROTOCOL.DEFAULT_SESSION_ID, mimeType, localPath: target,
-      fileSize: bytes.length, width, height })
-    restored = true
   }
   return restored
 }

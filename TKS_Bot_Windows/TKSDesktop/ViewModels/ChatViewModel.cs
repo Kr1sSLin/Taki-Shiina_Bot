@@ -101,6 +101,9 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
     /// <summary>请求退出到托盘（Esc —— FR-W-DSK-6）。</summary>
     public event EventHandler? HideToTrayRequested;
 
+    /// <summary>请求复制指定文本到剪贴板（由 View 层执行，避免 ViewModel 引用 WPF）。</summary>
+    public event EventHandler<string>? CopyTextRequested;
+
     /* ---- 消息列表 ---- */
 
     /// <summary>消息（含 C-5 分隔线项）。</summary>
@@ -210,6 +213,9 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
 
     /// <summary>「重新连接」按钮文案。</summary>
     public string ReconnectText => I18n.T("conn.reconnect");
+
+    /// <summary>侧栏同步/重连按钮文案（已连接时显示刷新，断开或降级时显示重新连接）。</summary>
+    public string SyncActionText => IsDisconnected || IsDegraded ? I18n.T("conn.reconnect") : I18n.T("common.refresh");
 
     /// <summary>「加载更早的消息」按钮文案。</summary>
     public string LoadMoreText => I18n.T("chat.loadMore");
@@ -330,6 +336,7 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
         IsDisconnected = snapshot.Status is ConnectionStatus.Disconnected
             or ConnectionStatus.Unauthenticated;
         IsDegraded = snapshot.Degraded || snapshot.Status == ConnectionStatus.Degraded;
+        OnPropertyChanged(nameof(SyncActionText));
     }
 
     private void ApplyTyping(ChatTypingState state)

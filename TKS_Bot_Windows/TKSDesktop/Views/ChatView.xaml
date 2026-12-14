@@ -86,6 +86,9 @@
                                 CornerRadius="{DynamicResource Tks.Radius.Large}"
                                 Padding="10,8"
                                 Margin="0,0,0,4"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="MessageBubble_MouseLeftButtonUp"
+                                MouseRightButtonUp="MessageBubble_MouseRightButtonUp"
                                 Visibility="{Binding IsBot, Converter={StaticResource Tks.BoolToVisibility}}">
                             <StackPanel>
                                 <!-- Interaction header inside the SAME bubble (FR-W-INT-6). -->
@@ -142,6 +145,9 @@
                                 CornerRadius="{DynamicResource Tks.Radius.Large}"
                                 Padding="10,8"
                                 Margin="0,0,0,4"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="MessageBubble_MouseLeftButtonUp"
+                                MouseRightButtonUp="MessageBubble_MouseRightButtonUp"
                                 Visibility="{Binding IsUser, Converter={StaticResource Tks.BoolToVisibility}}">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal"
@@ -524,5 +530,66 @@
             </Border>
             </Grid>
         </Grid>
+
+        <!-- Compact C1 delete capsule popup (96x48, r=24). -->
+        <Popup x:Name="MessageDeletePopup"
+               Placement="Top"
+               StaysOpen="False"
+               AllowsTransparency="True"
+               PopupAnimation="Fade"
+               Closed="MessageDeletePopup_Closed"
+               PreviewKeyDown="MessageDeletePopup_PreviewKeyDown">
+            <Border Width="96"
+                    Height="48"
+                    CornerRadius="24"
+                    Background="{DynamicResource Tks.Brush.Surface}"
+                    BorderBrush="{DynamicResource Tks.Brush.Border}"
+                    BorderThickness="1"
+                    SnapsToDevicePixels="True">
+                <Button x:Name="MessageDeleteActionButton"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="0"
+                        Cursor="Hand"
+                        FocusVisualStyle="{StaticResource Tks.FocusVisual}"
+                        AutomationProperties.Name="{local:I18n common.delete}"
+                        Click="DeletePopupAction_Click">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Root"
+                                    Background="{TemplateBinding Background}"
+                                    CornerRadius="24"
+                                    SnapsToDevicePixels="True">
+                                <ContentPresenter HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Root" Property="Opacity" Value="0.86" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Root" Property="Opacity" Value="0.72" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center">
+                        <Viewbox Width="18" Height="18" Margin="0,0,8,0" IsHitTestVisible="False">
+                            <Path Width="24" Height="24"
+                                  Stretch="Uniform"
+                                  Fill="#EBA6A6"
+                                  Data="M6,19 C6,20.1 6.9,21 8,21 L16,21 C17.1,21 18,20.1 18,19 L18,7 L6,7 L6,19 Z M8,9 L16,9 L16,19 L8,19 L8,9 Z M15.5,4 L14.5,3 L9.5,3 L8.5,4 L5,4 L5,6 L19,6 L19,4 L15.5,4 Z" />
+                        </Viewbox>
+                        <TextBlock Text="{local:I18n common.delete}"
+                                   Foreground="{DynamicResource Tks.Brush.Accent}"
+                                   FontSize="{DynamicResource Tks.Font.Body}"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Border>
+        </Popup>
     </Grid>
 </UserControl>

@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.Input;
 using TKSDesktop.App;
 using TKSDesktop.Contracts;
+using TKSDesktop.Core.Services;
 
 namespace TKSDesktop.ViewModels;
 
@@ -130,15 +131,22 @@ public sealed partial class ChatViewModel
         }
     }
 
-    /// <summary>手动重连（FR-W-CONN-6 / FR-W-DSK-6 的 <c>Ctrl+Shift+R</c>）。</summary>
+    /// <summary>手动重连或同步（FR-W-CONN-6 / FR-W-DSK-6 的 <c>Ctrl+Shift+R</c>）。</summary>
     [RelayCommand]
     private async Task ReconnectAsync()
     {
-        await _chat.ReconnectAsync().ConfigureAwait(true);
-        ShowNotice(I18n.T("conn.reconnect.ok"));
+        if (IsDisconnected || IsDegraded || _chat.State.Status != ConnectionStatus.Connected)
+        {
+            await _chat.ReconnectAsync().ConfigureAwait(true);
+            await _sync.SyncFullAsync().ConfigureAwait(true);
+            ShowNotice(I18n.T("conn.reconnect.ok"));
+            return;
+        }
+
+        await _sync.SyncIncrementalAsync().ConfigureAwait(true);
     }
 
-    /// <summary>删除一条本地消息（右键菜单）。</summary>
+    /// <summary>删除一条本地消息（点击或右键删除胶囊即刻执行，无二次确认弹窗）。</summary>
     [RelayCommand]
     private async Task DeleteMessageAsync(MessageItemViewModel? item)
     {
@@ -147,12 +155,20 @@ public sealed partial class ChatViewModel
             return;
         }
 
-        if (!_prompt.Confirm(I18n.T("chat.delete.confirm")))
+        await _chat.DeleteLocalAsync(item.MessageId).ConfigureAwait(true);
+    }
+
+    /// <summary>复制一条消息正文（经事件交由 View 层写入剪贴板）。</summary>
+    [RelayCommand]
+    private void CopyMessage(MessageItemViewModel? item)
+    {
+        if (item is null || string.IsNullOrEmpty(item.Content))
         {
             return;
         }
 
-        await _chat.DeleteLocalAsync(item.MessageId).ConfigureAwait(true);
+        CopyTextRequested?.Invoke(this, item.Content);
+        ShowNotice(I18n.T("common.copied"));
     }
 
     /// <summary>

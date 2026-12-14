@@ -139,7 +139,8 @@ public sealed class RestClient : IDisposable
         var traceId = NewTraceId();
         if (string.IsNullOrWhiteSpace(requestId) || index < 0 || index >= ProtocolConstants.MaxImageCount)
         {
-            return ApiResult.Fail<HistoryImageBytes>(TksApiException.InvalidResponse("invalid image reference", traceId));
+            return ApiResult.Fail<HistoryImageBytes>(new TksApiException(
+                ApiFailureKind.InvalidResponse, "invalid image reference", traceId: traceId, clientCode: "INVALID_RESPONSE"));
         }
 
         var path = $"chat/images/{Uri.EscapeDataString(requestId)}/{index.ToString(CultureInfo.InvariantCulture)}";
@@ -180,15 +181,33 @@ public sealed class RestClient : IDisposable
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    return ApiResult.Fail<HistoryImageBytes>(TksApiException.Http(
-                        (int)response.StatusCode, null, $"HTTP {(int)response.StatusCode}", traceId));
+                    var statusCode = (int)response.StatusCode;
+                    string? errorBody = null;
+                    try
+                    {
+                        errorBody = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+                    {
+                        // Best-effort extraction of server business error code from non-2xx image responses.
+                    }
+
+                    var detail = ApiErrorExtractor.Extract(errorBody);
+                    return ApiResult.Fail<HistoryImageBytes>(new TksApiException(
+                        ApiFailureKind.Http,
+                        detail.Message ?? $"HTTP {statusCode}",
+                        code: detail.Code,
+                        httpStatus: statusCode,
+                        traceId: detail.TraceId ?? traceId,
+                        clientCode: statusCode.ToString(CultureInfo.InvariantCulture)));
                 }
 
                 var mime = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
                 if (mime is not ("image/jpeg" or "image/png")
                     || response.Content.Headers.ContentLength > ProtocolConstants.MaxImageBytes)
                 {
-                    return ApiResult.Fail<HistoryImageBytes>(TksApiException.InvalidResponse("invalid history image metadata", traceId));
+                    return ApiResult.Fail<HistoryImageBytes>(new TksApiException(
+                        ApiFailureKind.InvalidResponse, "invalid history image metadata", traceId: traceId, clientCode: "INVALID_RESPONSE"));
                 }
 
                 await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -200,13 +219,15 @@ public sealed class RestClient : IDisposable
                     if (read == 0) break;
                     if (buffer.Length + read > ProtocolConstants.MaxImageBytes)
                     {
-                        return ApiResult.Fail<HistoryImageBytes>(TksApiException.InvalidResponse("history image too large", traceId));
+                        return ApiResult.Fail<HistoryImageBytes>(new TksApiException(
+                            ApiFailureKind.InvalidResponse, "history image too large", traceId: traceId, clientCode: "INVALID_RESPONSE"));
                     }
                     buffer.Write(chunk, 0, read);
                 }
                 if (buffer.Length == 0)
                 {
-                    return ApiResult.Fail<HistoryImageBytes>(TksApiException.InvalidResponse("empty history image", traceId));
+                    return ApiResult.Fail<HistoryImageBytes>(new TksApiException(
+                        ApiFailureKind.InvalidResponse, "empty history image", traceId: traceId, clientCode: "INVALID_RESPONSE"));
                 }
                 return ApiResult.Success(new HistoryImageBytes(mime, buffer.ToArray()), traceId);
             }
@@ -691,7 +712,8 @@ public sealed class RestClient : IDisposable
         error = null;
 
         var baseUrl = _apiBaseUrlProvider();
-        if (string.IsNullOrWhiteSpace(baseUrl) || !Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var baseUri))
+        if (string.IsNullOrWhiteSpace(baseUrl)
+            || !Uri.TryCreate(App.UrlPolicy.NormalizeApiBaseUrl(baseUrl), UriKind.Absolute, out var baseUri))
         {
             error = "invalid api base url";
             return false;

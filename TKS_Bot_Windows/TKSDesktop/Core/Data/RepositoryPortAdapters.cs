@@ -109,6 +109,8 @@ public sealed class ChatRepositoryPortAdapter : IChatRepositoryPort, IAttachment
 
     public Task<string?> GetHistoryStateAsync(string key, CancellationToken ct = default) => _cursors.GetHistoryStateAsync(key, ct);
     public Task SetHistoryStateAsync(string key, string value, CancellationToken ct = default) => _cursors.SetHistoryStateAsync(key, value, ct);
+    public Task DeleteHistoryStateAsync(string key, CancellationToken ct = default) => _cursors.DeleteHistoryStateAsync(key, ct);
+    public Task<IReadOnlyList<KeyValuePair<string, string>>> ListHistoryStatesAsync(string prefix, CancellationToken ct = default) => _cursors.ListHistoryStatesAsync(prefix, ct);
 
     public Task<bool> IsDeliveredAsync(string messageId, CancellationToken cancellationToken = default)
         => _cursors.IsDeliveredAsync(messageId, cancellationToken);

@@ -45,10 +45,11 @@ import {
   clearConversationSession,
   countMessages,
   createStreamingPlaceholder,
-  deleteMessage as repoDeleteMessage,
+  deleteMessageLocally,
   deletePendingMessage,
   getMessage,
   isDelivered,
+  isLocallyDeleted,
   listAttachmentsByMessageIds,
   listMessages,
   markDelivered,
@@ -120,6 +121,11 @@ export class ChatService {
 
   constructor(deps: ChatServiceDeps) {
     this.deps = deps
+  }
+
+  private historyScope(): string {
+    const userId = getUserId()
+    return userId ? JSON.stringify([this.deps.rest.baseUrl, userId]) : 'local'
   }
 
   /* ------------------------------------------------------------------ 发送 */
@@ -268,11 +274,13 @@ export class ChatService {
 
     const payload = frame.payload
     const messageId = payload?.clientMessageId || requestId
+    const scope = this.historyScope()
+    if (isLocallyDeleted(scope, messageId)) return
     const imageCount = payload?.imageCount ?? 0
     const restore = (): void => {
       if (imageCount < 1) return
-      void restoreHistoryImages(this.deps.rest, messageId, requestId, imageCount)
-        .then((changed) => { if (changed) this.emitMessages([messageId], []) })
+      void restoreHistoryImages(this.deps.rest, messageId, requestId, imageCount, scope, () => scope === this.historyScope())
+        .then((changed) => { if (changed && !isLocallyDeleted(scope, messageId)) this.emitMessages([messageId], []) })
         .catch((err) => log.warn('回声图片补拉失败', { error: err instanceof Error ? err.message : String(err) }))
     }
 
@@ -337,6 +345,7 @@ export class ChatService {
 
       // FR-CHAT-5：首个非空 delta 时创建占位消息 `pending_{requestId}`（status=streaming）
       if (!this.streaming.has(requestId)) {
+        if (isLocallyDeleted(this.historyScope(), pendingMessageId(requestId))) return
         const contentType = (payload.contentType ?? 'text') as 'text' | 'image' | 'mixed'
         const modelProvider = payload.modelProvider ?? 'deepseek'
         createStreamingPlaceholder({
@@ -546,11 +555,14 @@ export class ChatService {
     interactionItemIcon?: string | null
     interactionItemName?: string | null
   }): ChatMessage[] {
+    const scope = this.historyScope()
+    if (isLocallyDeleted(scope, input.finalMessageId)) return []
     const parts = splitBotContent(input.finalMessageId, input.content, input.timestamp)
     if (parts.length === 0) return []
 
     const out: ChatMessage[] = []
     for (const part of parts) {
+      if (isLocallyDeleted(scope, part.messageId)) continue
       if (isDelivered(part.messageId)) continue
       upsertMessage({
         messageId: part.messageId,
@@ -696,8 +708,24 @@ export class ChatService {
   }
 
   deleteMessage(messageId: string): void {
-    repoDeleteMessage(messageId)
-    this.emitMessages([], [messageId])
+    const id = String(messageId ?? '').trim()
+    if (!id) return
+    const scope = this.historyScope()
+    const requestId = id.startsWith('interaction_user_') ? id.slice('interaction_user_'.length) : id
+    const pendingId = pendingMessageId(requestId)
+    deleteMessageLocally(scope, id, requestId)
+    this.clearStreaming(requestId)
+    this.queued.delete(requestId)
+    if (id.startsWith('pending_')) {
+      const streamReqId = id.slice('pending_'.length)
+      this.clearStreaming(streamReqId)
+      this.queued.delete(streamReqId)
+    }
+    if (this.streaming.size === 0 && this.queued.size === 0 && this.typing.typing) {
+      this.typing = { typing: false }
+      bus.send(IPC.evtTyping, this.typing)
+    }
+    this.emitMessages([], [id, pendingId])
   }
 
   search(keyword: string, limit = 100): ChatMessage[] {
@@ -742,16 +770,18 @@ export class ChatService {
     log.info('开始历史同步', { mode, since, cursorBefore, localMax, localCount: countMessages() })
 
     try {
-      const scope = JSON.stringify([this.deps.rest.baseUrl, getUserId()])
-      const unchanged = (): boolean => scope === JSON.stringify([this.deps.rest.baseUrl, getUserId()])
+      const scope = this.historyScope()
+      const unchanged = (): boolean => scope === this.historyScope()
       let checkpoint = full ? 'start' : getHistoryState(scope) ?? 'start'
       let inserted = 0, updated = 0
       const touchedIds: string[] = []
       let limited = false, blocked = false, resets = 0
       // 最新快照只负责提前上屏，不推进完整历史的游标。
       const queueImage = (item: TimelineItem): void => {
-        if (item.role === 'user' && item.requestId && item.imageCount) setHistoryState(`${scope}:image:${item.messageId}`,
-          JSON.stringify({ messageId: item.messageId, requestId: item.requestId, imageCount: item.imageCount }))
+        if (item.role === 'user' && item.requestId && item.imageCount && !isLocallyDeleted(scope, item.messageId)) {
+          setHistoryState(`${scope}:image:${item.messageId}`,
+            JSON.stringify({ messageId: item.messageId, requestId: item.requestId, imageCount: item.imageCount }))
+        }
       }
       if (full) {
         try {
@@ -801,16 +831,27 @@ export class ChatService {
           for (const item of items) queueImage(item)
           for (const operation of data?.operations ?? []) {
             if (operation.status !== 'failed') continue
+            const handled = new Set<string>()
             for (const source of operation.sources ?? []) {
+              const reqId = source.requestId ?? source.messageId
+              const isInteraction = (source as TimelineItem & { contentType?: string }).contentType === 'interaction'
+              const sourceMsgId = isInteraction ? `interaction_user_${reqId}` : source.messageId
+              if (isLocallyDeleted(scope, sourceMsgId) || isLocallyDeleted(scope, source.messageId)) {
+                handled.add(reqId)
+                continue
+              }
               if (!getMessage(source.messageId)) {
                 if (limited && source.timestamp <= since) continue
-                this.ingestTimeline([source])
+                this.ingestTimeline([source], scope)
               }
               updateMessageStatus(source.messageId, 'error', 'RESEND_NEW_REQUEST')
               queueImage(source)
               touchedIds.push(source.messageId)
             }
             for (const requestId of operation.requestIds) {
+              if (handled.has(requestId) || isLocallyDeleted(scope, requestId) || isLocallyDeleted(scope, `interaction_user_${requestId}`)) {
+                continue
+              }
               updateMessageStatus(requestId, 'error', 'RESEND_NEW_REQUEST')
               deletePendingMessage(requestId)
               this.clearStreaming(requestId)
@@ -830,10 +871,34 @@ export class ChatService {
         if (touchedIds.length > 0) this.emitMessages(touchedIds.splice(0), [])
         for (const job of listHistoryState(`${scope}:image:`)) {
           if (!unchanged()) throw new Error('History account changed')
-          const item = JSON.parse(job.value) as TimelineItem
-          if (await restoreHistoryImages(this.deps.rest, item.messageId, item.requestId!, item.imageCount!, scope, unchanged)) touchedIds.push(item.messageId)
-          if (!unchanged()) throw new Error('History account changed')
-          deleteHistoryState(job.key)
+          let item: TimelineItem
+          try {
+            item = JSON.parse(job.value) as TimelineItem
+          } catch {
+            deleteHistoryState(job.key)
+            continue
+          }
+          if (!item?.messageId || isLocallyDeleted(scope, item.messageId)) {
+            deleteHistoryState(job.key)
+            continue
+          }
+          try {
+            if (await restoreHistoryImages(this.deps.rest, item.messageId, item.requestId!, item.imageCount!, scope, unchanged)) {
+              touchedIds.push(item.messageId)
+            }
+            if (!unchanged()) throw new Error('History account changed')
+            deleteHistoryState(job.key)
+          } catch (err) {
+            if (!unchanged() || (err instanceof Error && err.message === 'History image account changed')) {
+              throw err
+            }
+            log.warn('历史原图补拉失败，已清理任务并继续同步', {
+              messageId: item.messageId,
+              requestId: item.requestId,
+              error: err instanceof Error ? err.message : String(err)
+            })
+            deleteHistoryState(job.key)
+          }
         }
         if (touchedIds.length > 0) this.emitMessages(touchedIds.splice(0), [])
         if (limited) break
@@ -878,6 +943,7 @@ export class ChatService {
     let inserted = 0
     let updated = 0
     const touchedIds: string[] = []
+    const effectiveScope = scope ?? this.historyScope()
     for (const item of items) {
       if (!item?.messageId) continue
       const authorityKey = `${scope}:sql:${item.messageId}`
@@ -885,10 +951,13 @@ export class ChatService {
       // FR-SYNC-9：剥离 `【MM-DD HH:MM】` 前缀
       const content = stripHistoryTimestampPrefix(item.content ?? '')
       const ts = Number(item.timestamp) || 0
+      const role = item.role as string
 
-      if (item.role === 'bot') {
+      if (role === 'bot' || role === 'assistant') {
+        if (isLocallyDeleted(effectiveScope, item.messageId)) continue
         const parts = splitBotContent(item.messageId, content, ts)
         for (const part of parts) {
+          if (isLocallyDeleted(effectiveScope, part.messageId)) continue
           if (isDelivered(part.messageId) && item.historySource !== 'sql') continue
           const created = upsertMessage({
             messageId: part.messageId,
@@ -908,12 +977,13 @@ export class ChatService {
           if (created !== 'unchanged') touchedIds.push(part.messageId)
         }
       } else {
+        if (isLocallyDeleted(effectiveScope, item.messageId)) continue
         const hasImages = Number(item.imageCount) > 0
         const created = upsertMessage({
           messageId: item.messageId,
           authoritative: item.historySource === 'sql',
           sessionId: PROTOCOL.DEFAULT_SESSION_ID,
-          role: item.role === 'system' ? 'system' : 'user',
+          role: role === 'system' ? 'system' : 'user',
           messageType: hasImages ? 'image' : 'text',
           contentType: hasImages ? (content && content !== '[图片]' ? 'mixed' : 'image') : 'text',
           modelProvider: null,

@@ -572,6 +572,51 @@
   color: var(--error);
 }
 
+/* 单击气泡紧凑「删除」胶囊（FR-04 & C1，对标 Android 96x48 / r24） */
+.message-delete-pill {
+  position: fixed;
+  z-index: 70;
+  width: 96px;
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--surface-border);
+  border-radius: 24px;
+  background: var(--surface-strong);
+  box-shadow: var(--surface-shadow);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+
+.message-delete-pill:hover {
+  background: color-mix(in srgb, var(--surface-strong) 88%, var(--accent-soft));
+  transform: translateY(-1px);
+}
+
+.message-delete-pill:active {
+  transform: scale(0.97);
+}
+
+.message-delete-pill:focus-visible {
+  border-radius: 24px;
+}
+
+.message-delete-pill-icon {
+  color: #eba6a6;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* ------------------------------- 输入区 --------------------------------- */
 
 .composer {
