@@ -220,7 +220,8 @@ export class ChatService {
         'chat',
         {
           method: 'POST',
-          body: { requestId: input.requestId, message: content, stream: false }
+          body: { requestId: input.requestId, message: content, stream: false },
+          timeoutMs: PROTOCOL.INTERACTION_TIMEOUT_MS
         }
       )
       updateMessageStatus(input.requestId, 'sent')

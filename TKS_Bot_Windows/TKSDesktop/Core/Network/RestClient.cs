@@ -73,7 +73,7 @@ public static class AuthFailureReasons
 ///   <item>**业务失败是 HTTP 200 + <c>code != 0</c>**（陷阱 4）：统一流程先读 body，再判 <c>code</c>，
 ///         **绝不**只看状态码。</item>
 ///   <item>超时**分级**：默认 <see cref="ProtocolConstants.RestTimeoutMs"/>（30s）、
-///         <c>POST /interaction/send</c> 显式传 <see cref="ProtocolConstants.InteractionTimeoutMs"/>（90s，
+///         <c>POST /interaction/send</c> 与 <c>POST /chat</c> 显式传 <see cref="ProtocolConstants.InteractionTimeoutMs"/>（130s，
 ///         必须 &gt; nginx <c>proxy_read_timeout=60s</c>）。</item>
 ///   <item>401 → 续签 → **重放原请求一次**（仅一次，避免死循环）；续签在途时其余调用排队复用结果。</item>
 ///   <item>全程 <c>async</c>，**不使用</b> <c>.Result</c> / <c>.Wait()</c>。</item>

@@ -199,6 +199,7 @@ HTTP 请求：
 1. **跨四端冻结常量**（权威机器真源见 `design/foundation-protocol-samples.json` 的 `crossPlatformConstants`，由 `scripts/check_cross_platform_contracts.py` 纳入 CI 自动化阻断校验）：
    - 心跳保活周期：`25_000 ms`（服务端 `api/ws/chat_ws_router.py` 回显 `pong.pingTimestamp`；Android `OkHttpBotWebSocketClient.kt`、Linux `PROTOCOL.HEARTBEAT_INTERVAL_MS`、Windows `ProtocolConstants.HeartbeatIntervalMs`）；
    - 流式超时：`150_000 ms`（Android `ChatSessionCoordinator.STREAMING_TIMEOUT_MS`、Linux `PROTOCOL.STREAMING_TIMEOUT_MS`、Windows `ProtocolConstants.StreamingTimeoutMs`）；
+   - 互动与 HTTP 聊天请求超时：`130_000 ms`（高于服务端单轮截止 `120s` 与外层等待 `125s`；Android `InteractionTimeoutInterceptor` 覆盖 `POST /interaction/send` 与 `POST /chat`、Linux `PROTOCOL.INTERACTION_TIMEOUT_MS` 覆盖互动与 `sendViaRest`、Windows `ProtocolConstants.InteractionTimeoutMs` 覆盖互动与 `SendChatAsync`）；
    - 图片预算：单轮最多 `3` 张、单图上限 `20 MiB`（`20,971,520` 字节）、服务端与客户端整轮 inline 原图总预算 `14,000,000` 字节、允许 MIME 集合 `["image/jpeg", "image/png"]`（桌面端另保留 `24 MiB` 附件总容量防御 nginx 413）；
    - 历史游标重置码：`40910`（`cursor_reset_required`）；
    - 历史日切分隔符：`"──── 新的一天 ────"`；

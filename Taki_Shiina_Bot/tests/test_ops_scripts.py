@@ -309,6 +309,16 @@ class PureContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.check_token_writer('class RefreshTokenStore:\n def _save(self, data):\n  os.replace("temp", self.path)\n')
 
+    def test_legacy_direct_writer_and_misused_realpath_replace(self):
+        m.check_token_writer('class RefreshTokenStore:\n def _save(self, data):\n  open(self.path, "w")\n')
+        with self.assertRaises(ValueError):
+            m.check_token_writer(
+                'class RefreshTokenStore:\n'
+                ' def _save(self, data):\n'
+                '  target = os.path.realpath(self.path)\n'
+                '  os.replace("temp", self.path)\n'
+            )
+
 
 class SandboxTests(unittest.TestCase):
     def setUp(self):
@@ -692,6 +702,7 @@ class CrossPlatformContractsTests(unittest.TestCase):
         "notification_ids",
         "recovery_actions",
         "reconnect_send_policy",
+        "http_long_timeouts_ms",
     )
     AUTHORITATIVE_FILES = (
         "design/foundation-protocol-samples.json",
@@ -706,6 +717,7 @@ class CrossPlatformContractsTests(unittest.TestCase):
         "Taki_Shiina_Bot/services/chat/input_budget.py",
         "Taki_Shiina_Bot/services/gamification/interaction_handler.py",
         "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/ws/OkHttpBotWebSocketClient.kt",
+        "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/InteractionTimeoutInterceptor.kt",
         "TKS_Bot_Android/core/push/src/main/java/com/krisslin/androidaiassistant/core/push/AppNotifier.kt",
         "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatSessionCoordinator.kt",
         "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatImageAttachmentManager.kt",
@@ -714,11 +726,14 @@ class CrossPlatformContractsTests(unittest.TestCase):
         "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/ChatErrorPolicy.kt",
         "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat/OutboundMessageQueue.kt",
         "TKS_Bot_Linux/src/shared/levels.ts",
+        "TKS_Bot_Linux/src/main/core/gamification/gamification-service.ts",
         "TKS_Bot_Linux/src/main/core/chat/chat-service.ts",
         "TKS_Bot_Linux/mock-server/server.mjs",
         "TKS_Bot_Linux/src/main/core/push/notification-service.ts",
         "TKS_Bot_Linux/src/shared/errors.ts",
         "TKS_Bot_Windows/TKSDesktop/Contracts/ProtocolConstants.cs",
+        "TKS_Bot_Windows/TKSDesktop/Core/Services/GamificationService.cs",
+        "TKS_Bot_Windows/TKSDesktop/Core/Network/TransportPortAdapters.cs",
         "TKS_Bot_Windows/TKSDesktop/Core/Services/Sync/SyncService.cs",
         "TKS_Bot_Windows/TKSDesktop/Platform/Notification/SemanticNotificationId.cs",
     )
@@ -759,7 +774,7 @@ class CrossPlatformContractsTests(unittest.TestCase):
         self.assertEqual(json_run.returncode, 0, json_run.stderr or json_run.stdout)
         payload = json.loads(json_run.stdout)
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["summary"], {"total": 8, "passed": 8, "failed": 0})
+        self.assertEqual(payload["summary"], {"total": 9, "passed": 9, "failed": 0})
         self.assertEqual(tuple(c["id"] for c in payload["checks"]), self.EXPECTED_CHECK_IDS)
         self.assertTrue(all(c["ok"] and not c["errors"] for c in payload["checks"]))
 
@@ -770,7 +785,7 @@ class CrossPlatformContractsTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(plain_run.returncode, 0, plain_run.stderr)
-        self.assertIn("PASS (8/8 passed)", plain_run.stdout)
+        self.assertIn("PASS (9/9 passed)", plain_run.stdout)
 
         workflow = (ROOT / ".github/workflows/backend.yml").read_text(encoding="utf-8")
         self.assertIn("scripts/check_cross_platform_contracts.py", workflow)
@@ -927,6 +942,76 @@ class CrossPlatformContractsTests(unittest.TestCase):
             report = self.mod.check_contracts(repo)
             self.assertFalse(report["ok"])
             self.assertEqual([c["id"] for c in report["checks"] if not c["ok"]], ["reconnect_send_policy"])
+
+    def test_fault_injection_fails_http_long_timeouts_contract(self):
+        mutations = [
+            (
+                "design/foundation-protocol-samples.json",
+                '"interactionTimeoutMs": 130000',
+                '"interactionTimeoutMs": 60000',
+            ),
+            (
+                "design/foundation-protocol-samples.json",
+                '"httpChatTimeoutMs": 130000',
+                '"httpChatTimeoutMs": 30000',
+            ),
+            (
+                "design/foundation-contracts.md",
+                "130_000 ms",
+                "30_000 ms",
+            ),
+            (
+                "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/InteractionTimeoutInterceptor.kt",
+                "chain.withReadTimeout(130, TimeUnit.SECONDS)",
+                "chain.withReadTimeout(30, TimeUnit.SECONDS)",
+            ),
+            (
+                "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/InteractionTimeoutInterceptor.kt",
+                ' || path.endsWith("/chat")',
+                "",
+            ),
+            (
+                "TKS_Bot_Linux/src/shared/levels.ts",
+                "INTERACTION_TIMEOUT_MS: 130_000,",
+                "INTERACTION_TIMEOUT_MS: 60_000,",
+            ),
+            (
+                "TKS_Bot_Linux/src/main/core/gamification/gamification-service.ts",
+                "timeoutMs: PROTOCOL.INTERACTION_TIMEOUT_MS",
+                "timeoutMs: PROTOCOL.REST_TIMEOUT_MS",
+            ),
+            (
+                "TKS_Bot_Linux/src/main/core/chat/chat-service.ts",
+                "timeoutMs: PROTOCOL.INTERACTION_TIMEOUT_MS",
+                "timeoutMs: PROTOCOL.REST_TIMEOUT_MS",
+            ),
+            (
+                "TKS_Bot_Windows/TKSDesktop/Contracts/ProtocolConstants.cs",
+                "InteractionTimeoutMs = 130_000;",
+                "InteractionTimeoutMs = 60_000;",
+            ),
+            (
+                "TKS_Bot_Windows/TKSDesktop/Core/Services/GamificationService.cs",
+                "ProtocolConstants.InteractionTimeoutMs",
+                "ProtocolConstants.RestTimeoutMs",
+            ),
+            (
+                "TKS_Bot_Windows/TKSDesktop/Core/Network/TransportPortAdapters.cs",
+                "ProtocolConstants.InteractionTimeoutMs",
+                "ProtocolConstants.RestTimeoutMs",
+            ),
+        ]
+
+        for rel, old, new in mutations:
+            with self.subTest(rel=rel, old=old):
+                repo = self._mirror_repo()
+                self._replace_in_file(repo, rel, old, new)
+                report = self.mod.check_contracts(repo)
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["summary"]["failed"], 1)
+                failed = [c for c in report["checks"] if not c["ok"]]
+                self.assertEqual([c["id"] for c in failed], ["http_long_timeouts_ms"])
+                self.assertTrue(failed[0]["errors"])
 
     def test_missing_or_invalid_golden_source_returns_exit_code_1(self):
         with tempfile.TemporaryDirectory() as tmp:

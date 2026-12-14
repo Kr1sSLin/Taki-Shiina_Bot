@@ -29,7 +29,7 @@ public sealed class RestPortAdapter : IRestPort, IHistoryImagePort, IMemoryEvent
     public async Task<PortCall<RestChatDataDto>> SendChatAsync(RestChatRequestDto request, CancellationToken cancellationToken = default)
     {
         var result = await _rest.PostAsync<RestChatDataDto>("/chat", request,
-            ProtocolConstants.RestTimeoutMs, cancellationToken: cancellationToken).ConfigureAwait(false);
+            ProtocolConstants.InteractionTimeoutMs, cancellationToken: cancellationToken).ConfigureAwait(false);
         var call = ToPortCall(result, static data => data);
         return call.Success ? call : call with { Value = result.FailureValue };
     }

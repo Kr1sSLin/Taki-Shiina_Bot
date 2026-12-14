@@ -1058,6 +1058,6 @@ public sealed class GateSpecStaticTests
         // V-W-C5 (trap 7): lowering this below the nginx proxy_read_timeout of 60s breaks the gate.
         Assert.True(ProtocolConstants.InteractionTimeoutMs > 60_000,
             $"V-W-S / trap 7: InteractionTimeoutMs must be > 60000, found {ProtocolConstants.InteractionTimeoutMs}.");
-        Assert.Equal(90_000, ProtocolConstants.InteractionTimeoutMs);
+        Assert.Equal(130_000, ProtocolConstants.InteractionTimeoutMs);
     }
 }

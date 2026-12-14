@@ -9,7 +9,7 @@ plugins {
  * 发布签名（构建约定）。
  *
  * 密钥信息一律由环境变量注入，**不进仓库**（见仓库根 `scripts/release.sh`）：
- *   TKS_ANDROID_KEYSTORE      密钥库绝对路径（如 /home/administrator/1.jks）
+ *   TKS_ANDROID_KEYSTORE      密钥库绝对路径（如 /path/to/release.jks）
  *   TKS_ANDROID_KEYSTORE_PASS storePassword 与 keyPassword
  *   TKS_ANDROID_KEY_ALIAS     密钥别名（默认 "1"）
  *

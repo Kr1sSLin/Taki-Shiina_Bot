@@ -117,8 +117,8 @@ export const PROTOCOL = {
   RECONNECT_MAX_ATTEMPTS: 15,
   /** 客户端流式超时 150s，每收到 delta 重置（FR-CHAT-8）。 */
   STREAMING_TIMEOUT_MS: 150_000,
-  /** 互动请求 HTTP 超时必须 > 60s（FR-INT-8 / §7.1a）。 */
-  INTERACTION_TIMEOUT_MS: 90_000,
+  /** 互动与 REST 降级聊天 HTTP 超时 130s，高于服务端单轮 120s / 外层等待 125s（FR-INT-8 / §7.1a）。 */
+  INTERACTION_TIMEOUT_MS: 130_000,
   /** 常规 REST 超时。 */
   REST_TIMEOUT_MS: 30_000,
   /** 历史同步 limit（FR-SYNC-3）。 */

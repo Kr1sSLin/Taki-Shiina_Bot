@@ -11,10 +11,9 @@ productName: TKS Desktop
 copyright: Copyright © TKS Desktop
 
 directories:
-  # 发布产物（deb / AppImage / rpm / flatpak）统一输出到桌面的 Release 目录，
-  # 与 Android 的 apk 安装包放在一起，便于分发。
-  # ⚠️ 这是本机约定路径；换机器构建时用 `-c.directories.output=<路径>` 覆盖。
-  output: /home/administrator/Desktop/Release
+  # 发布产物（deb / AppImage / rpm / flatpak）默认输出到工程内 dist/ 目录；
+  # 如需自定义路径，可在构建时用 `-c.directories.output=<路径>` 覆盖。
+  output: dist
   buildResources: build
 
 # 把 build/sandbox-launcher.sh 装成包内的 `tks-desktop`，真身改名 `tks-desktop.bin`。

@@ -1,7 +1,7 @@
 TKS Desktop for Windows —— 最终用户许可与使用须知
 TKS Desktop for Windows - End User Notice
 
-本软件为个人自用 / 内测用途（PRD 决策 7：仅 Kris 自用）。
+本软件为个人 / 内测使用版本。
 This software is for personal / internal testing use.
 
 1. 未做代码签名（FR-W-PKG-4）
@@ -30,8 +30,7 @@ This software is for personal / internal testing use.
    - 服务端聊天记录只保留 300 条，本地库保留更长时间（可导出）。
    - 离线时**禁止发送消息**（不做离线队列）。
    - 服务端默认单账号，不支持注册 / 改密 / 找回。
-   - 发布前需完成的运维侧检查：nginx 补 /healthz location、
-     client_max_body_size 调大、积分四组路由分流至 :8001。
+   - 服务端部署与反向代理配置（如健康检查、上传体积限制及路由转发）需由服务端运维按部署文档完成。
 
 5. 隐私（NFR-W-7 / FR-W-SEC-7）
    本软件**不做任何遥测、崩溃上报或外部网络请求**。

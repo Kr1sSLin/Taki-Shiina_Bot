@@ -14,17 +14,18 @@
 #   scripts/release.sh --no-bump    # 不递增版本号，按当前版本号重新构建
 #
 # 环境变量：
-#   TKS_RELEASE_DIR   产物输出目录（默认 /home/administrator/Desktop/Release）
+#   TKS_RELEASE_DIR   产物输出目录（默认 $HOME/Desktop/Release）
 #   TKS_ANDROID_KEYSTORE / TKS_ANDROID_KEYSTORE_PASS / TKS_ANDROID_KEY_ALIAS
-#                      Android 发布签名；缺省时自动回退到 ~/1.jks + 123456 + 别名 1
-#   ANDROID_HOME       Android SDK（默认 /home/administrator/Android/Sdk）
+#                      Android 发布签名（未设置时尝试读取未进 Git 的 TKS_Bot_Android/keystore.properties；
+#                      缺失时清除三者并退化产出未签名 APK）
+#   ANDROID_HOME       Android SDK（默认 $HOME/Android/Sdk）
 #
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LINUX_DIR="$ROOT/TKS_Bot_Linux"
 ANDROID_DIR="$ROOT/TKS_Bot_Android"
-RELEASE_DIR="${TKS_RELEASE_DIR:-/home/administrator/Desktop/Release}"
+RELEASE_DIR="${TKS_RELEASE_DIR:-$HOME/Desktop/Release}"
 
 BUMP=1
 TARGETS=()
@@ -42,13 +43,8 @@ done
 export GRADLE_USER_HOME="$ROOT/.gradle-home"
 export ANDROID_USER_HOME="$ROOT/.android-home"
 export XDG_DATA_HOME="$ROOT/.xdg-home"
-export ANDROID_HOME="${ANDROID_HOME:-/home/administrator/Android/Sdk}"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export JAVA_HOME="${JAVA_HOME:-$ROOT/.jdk-home/jdk-17.0.20.1+1}"
-
-# Android 发布签名（沿用旧包同一密钥 CN=KrisSLin，保证可覆盖安装）
-export TKS_ANDROID_KEYSTORE="${TKS_ANDROID_KEYSTORE:-$HOME/1.jks}"
-export TKS_ANDROID_KEYSTORE_PASS="${TKS_ANDROID_KEYSTORE_PASS:-123456}"
-export TKS_ANDROID_KEY_ALIAS="${TKS_ANDROID_KEY_ALIAS:-1}"
 
 mkdir -p "$RELEASE_DIR"
 
@@ -100,10 +96,11 @@ bump_android_version() {
 build_deb() {
   log "构建 Linux deb"
   ( cd "$LINUX_DIR" && npm run build:deb )
-  local src="$RELEASE_DIR/TKS Desktop-$LINUX_VERSION-amd64.deb"
+  local dist_dir="$LINUX_DIR/dist"
+  local src="$dist_dir/TKS Desktop-$LINUX_VERSION-amd64.deb"
   # electron-builder 的产物名用 `${arch}`，x64 会落成 amd64
   if [ ! -f "$src" ]; then
-    src="$(ls -t "$RELEASE_DIR"/TKS\ Desktop-"$LINUX_VERSION"-*.deb 2>/dev/null | head -1 || true)"
+    src="$(ls -t "$dist_dir"/TKS\ Desktop-"$LINUX_VERSION"-*.deb 2>/dev/null | head -1 || true)"
   fi
   [ -f "$src" ] || { echo "未找到 deb 产物" >&2; exit 1; }
   # 统一命名，便于区分版本
@@ -111,25 +108,32 @@ build_deb() {
   mv -f "$src" "$dst"
   deb_path="$dst"
   ok "deb → $dst ($(du -h "$dst" | cut -f1))"
-  # electron-builder 会在输出目录留下 unpacked 目录与两个 builder-*.yml 中间文件，
-  # Release 只保留可分发产物，构建完成后清理干净。
-  rm -rf "$RELEASE_DIR"/linux-unpacked "$RELEASE_DIR"/builder-debug.yml \
-         "$RELEASE_DIR"/builder-effective-config.yaml
+  # electron-builder 会在 dist 目录留下 unpacked 目录与两个 builder-*.yml 中间文件，
+  # 归档到 Release 后清理干净。
+  rm -rf "$dist_dir"/linux-unpacked "$dist_dir"/builder-debug.yml \
+         "$dist_dir"/builder-effective-config.yaml
 }
 
 build_apk() {
-  log "构建 Android APK（release，含签名）"
-  # ⚠️ 关键坑（Windows 侧实测同源，Gradle 行为与平台无关）：
-  # TKS_Bot_Android/app/build.gradle.kts 判定 hasReleaseSigning 时**只看环境变量是否有值**，
-  # 并不校验密钥文件是否存在：
-  #     val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() && !releaseKeystorePass.isNullOrBlank()
-  # 因此密钥文件缺失时必须把这些变量**清掉**，否则 Gradle 会创建出 signingConfig 并在
-  # :app:validateSigningRelease 直接硬失败（Keystore file '...' not found for signing config 'release'），
-  # 而不是按设计退化为未签名产物。脚本顶部（第 48-51 行）默认导出这些变量，所以必须在这里撤销。
-  # 注意 `set -u` 下 unset 后不能再引用，故先取副本用于提示。
-  ks_path="${TKS_ANDROID_KEYSTORE:-}"
-  if [ -z "$ks_path" ] || [ ! -f "$ks_path" ]; then
-    warn "未找到签名密钥 ${ks_path:-（未设置）} —— 已清除签名环境变量，将产出未签名 APK"
+  log "构建 Android APK（release）"
+  # 优先读取显式环境变量；未设置时自动尝试读取本机 gitignore 的 TKS_Bot_Android/keystore.properties，
+  # 既避免仓库硬编码默认凭据，又保留本机一键打签名 APK 的便利性。
+  local ks_props="$ANDROID_DIR/keystore.properties"
+  local ks_path="${TKS_ANDROID_KEYSTORE:-}"
+  local ks_pass="${TKS_ANDROID_KEYSTORE_PASS:-}"
+  local ks_alias="${TKS_ANDROID_KEY_ALIAS:-}"
+  if [ -f "$ks_props" ]; then
+    [ -n "$ks_path" ]  || ks_path="$(grep -E '^storeFile=' "$ks_props" | head -1 | cut -d= -f2- | tr -d '\r' || true)"
+    [ -n "$ks_pass" ]  || ks_pass="$(grep -E '^storePassword=' "$ks_props" | head -1 | cut -d= -f2- | tr -d '\r' || true)"
+    [ -n "$ks_alias" ] || ks_alias="$(grep -E '^keyAlias=' "$ks_props" | head -1 | cut -d= -f2- | tr -d '\r' || true)"
+  fi
+  if [ -n "$ks_path" ] && [ -n "$ks_pass" ] && [ -n "$ks_alias" ] && [ -f "$ks_path" ]; then
+    export TKS_ANDROID_KEYSTORE="$ks_path"
+    export TKS_ANDROID_KEYSTORE_PASS="$ks_pass"
+    export TKS_ANDROID_KEY_ALIAS="$ks_alias"
+    ok "签名密钥：$ks_path（别名 $ks_alias）"
+  else
+    warn "未提供完整签名凭据或密钥文件不存在 —— 已清除签名环境变量，将产出未签名 APK"
     unset TKS_ANDROID_KEYSTORE TKS_ANDROID_KEYSTORE_PASS TKS_ANDROID_KEY_ALIAS
   fi
   ( cd "$ANDROID_DIR" && ./gradlew :app:assembleRelease --console=plain \

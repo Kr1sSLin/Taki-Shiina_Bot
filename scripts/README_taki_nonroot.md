@@ -4,15 +4,15 @@
 
 ## 上传脚本，先准备，再选择维护窗口切换
 
-将仓库中的 `scripts/migrate_taki_nonroot.py` 上传为服务器的 `/root/migrate_taki_nonroot.py`。脚本只依赖 Python 标准库，迁移前的服务必须仍是本次已确认的部署。
+将仓库中的 `scripts/migrate_taki_nonroot.py` 上传至服务器运维目录（如 `/usr/local/sbin/migrate_taki_nonroot.py`，按需通过 `TAKI_MIGRATE_OLD_DIR` / `TAKI_MIGRATE_SOURCE_DIR` 指定旧目录）。脚本只依赖 Python 标准库，迁移前的服务必须仍是本次已确认的部署。
 
 ### 第一步：准备，不停服
 
 ```bash
 sudo systemd-run --unit=taki-nonroot-prepare --collect \
-  /usr/bin/python3 /root/migrate_taki_nonroot.py prepare
+  /usr/bin/python3 /usr/local/sbin/migrate_taki_nonroot.py prepare
 sudo journalctl -u taki-nonroot-prepare -n 80 --no-pager
-sudo python3 /root/migrate_taki_nonroot.py status
+sudo python3 /usr/local/sbin/migrate_taki_nonroot.py status
 ```
 
 准备是后台 systemd 任务，SSH 断开不会终止它。安装依赖需要时间；`status` 显示 `prepared`、日志出现 `PREPARED` 后才能切换。`status` 可以在后台任务运行时查看；其他修改命令若提示锁被占用，不要重复启动。
@@ -21,7 +21,7 @@ sudo python3 /root/migrate_taki_nonroot.py status
 
 - 创建无登录权限的 `taki` 账号，复制当前发布代码；不从本地工作区发布新代码。
 - 从服务器现有 `.venv` 导出所有已安装包的精确版本，在新路径重建虚拟环境。不移动原 `.venv`，不升级依赖。通过包源下载二进制 wheel；无对应 wheel 或依赖不一致时停止，现有服务不变。
-- 备份现有 unit、三个 `90-tks-controlled-upgrade.conf` 和依赖快照到 `/root/taki-nonroot-migration/`，该目录仅 root 可访问。
+- 备份现有 unit、三个 `90-tks-controlled-upgrade.conf` 和依赖快照到 `/var/lib/taki-nonroot-migration/`，该目录仅管理员可访问。
 - 将原 `.env` 和刷新令牌文件收紧为 `600`，不更改内容；复制同一份配置为 `/etc/taki/backend.env`，权限为 root:taki `640`。
 - 以 `taki` 检查新环境可读取配置、导入框架依赖且不可写发布目录。不导入后端应用，不发送测试模型请求。
 
@@ -33,9 +33,9 @@ Python 虚拟环境不能直接当作可移动目录使用，应在新位置重�
 
 ```bash
 sudo systemd-run --unit=taki-nonroot-apply --collect \
-  /usr/bin/python3 /root/migrate_taki_nonroot.py apply
+  /usr/bin/python3 /usr/local/sbin/migrate_taki_nonroot.py apply
 sudo journalctl -u taki-nonroot-apply -n 100 --no-pager
-sudo python3 /root/migrate_taki_nonroot.py status
+sudo python3 /usr/local/sbin/migrate_taki_nonroot.py status
 ```
 
 切换阶段：
@@ -55,9 +55,9 @@ sudo python3 /root/migrate_taki_nonroot.py status
 | 代码和新 `.venv` | `/srv/taki/releases/0f8a000-r1`，root 所有，taki 只读 |
 | 数据，包括刷新令牌 | `/var/lib/taki`，taki 所有，其他用户不可读 |
 | 配置及密钥 | `/etc/taki/backend.env`，root:taki 640 |
-| 原代码 | `/root/taki-releases/0f8a000-r1`，保留用于回退 |
-| 原数据快照 | `/root/Taki-Shiina_Bot/Taki_Shiina_Bot`，保留但不再作为运行数据 |
-| 迁移状态、原 unit 和日志 | `/root/taki-nonroot-migration`，仅 root 可访问 |
+| 原代码 | `/srv/taki-legacy/releases/0f8a000-r1`，保留用于回退 |
+| 原数据快照 | `/srv/taki-legacy/Taki-Shiina_Bot/Taki_Shiina_Bot`，保留但不再作为运行数据 |
+| 迁移状态、原 unit 和日志 | `/var/lib/taki-nonroot-migration`，仅管理员可访问 |
 
 旧数据目录原本也是源码目录，初次数据复制会保留其中的非缓存文件，不在权限迁移中清理或删除这些文件。它们不进入新服务的 `PYTHONPATH`。发布目录内的 `.env` 和刷新令牌链接分别指向新配置、新数据；旧发布目录的两个链接也更新到同一位置，以供回退。
 
@@ -79,9 +79,9 @@ sudo python3 /root/migrate_taki_nonroot.py status
 
 ```bash
 sudo systemd-run --unit=taki-nonroot-rollback --collect \
-  /usr/bin/python3 /root/migrate_taki_nonroot.py rollback
+  /usr/bin/python3 /usr/local/sbin/migrate_taki_nonroot.py rollback
 sudo journalctl -u taki-nonroot-rollback -n 100 --no-pager
-sudo python3 /root/migrate_taki_nonroot.py status
+sudo python3 /usr/local/sbin/migrate_taki_nonroot.py status
 ```
 
 - 在数据提交前中断：恢复原服务，原数据仍权威；不使用未完成的复制目录。

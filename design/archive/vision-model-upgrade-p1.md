@@ -124,7 +124,7 @@ No broken requirements found.
 ```bash
 # 在预发 / 算力节点的发布目录内执行（默认使用项目 .venv）
 # 运行前临时导出预发 Key：export GEMINI_API_KEY="<staging-key>"
-cd /root/taki-releases/<staging-release>/Taki_Shiina_Bot
+cd /srv/taki/releases/<staging-release>/Taki_Shiina_Bot
 
 ../.venv/bin/python - <<'PY'
 import asyncio, io, os, statistics, time
@@ -197,8 +197,8 @@ PY
 
 现网服务结构参考 `design/production-runtime-20261126.md`：
 - 涉及识图调用的两个独立服务：`taki-ws` 与 `taki-http`（均可通过可靠运行时执行 `describe_images`）；
-- 运行数据与旧 `.env` 目录：`BOT_DATA_DIR=/root/Taki-Shiina_Bot/Taki_Shiina_Bot`；
-- 发布目录：`/root/taki-releases/<release-name>/Taki_Shiina_Bot`（共用或独立的 `.venv`）。
+- 运行数据与旧 `.env` 目录：`BOT_DATA_DIR=/var/lib/taki`；
+- 发布目录：`/srv/taki/releases/<release-name>/Taki_Shiina_Bot`（共用或独立的 `.venv`）。
 
 ### 3.1 错峰隔离铁律（与 P1 代码重构解耦）
 
@@ -211,7 +211,7 @@ PY
 2. **现网 `.venv` SDK 能力就地核验通过**：在目标发布目录的现网 `.venv` 中执行以下单行命令并确认退出码为 `0` 且输出包含 `'thinking_level'`：
 
 ```bash
-cd /root/taki-releases/<active-p1-release>
+cd /srv/taki/releases/<active-p1-release>
 .venv/bin/python -c "from google.genai import types; types.ThinkingLevel.MINIMAL; print(types.ThinkingConfig.model_fields.keys())"
 ```
 

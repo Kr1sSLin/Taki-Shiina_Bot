@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TKSDesktop.Contracts;
 using TKSDesktop.Core.Auth;
@@ -291,9 +292,36 @@ public sealed class NetworkRestClientEnvelopeTests
             ProtocolConstants.InteractionTimeoutMs > 60_000,
             "InteractionTimeoutMs 必须 > 60000ms（nginx proxy_read_timeout=60s）");
         Assert.Equal(30_000, ProtocolConstants.RestTimeoutMs);
-        Assert.Equal(90_000, ProtocolConstants.InteractionTimeoutMs);
+        Assert.Equal(130_000, ProtocolConstants.InteractionTimeoutMs);
         Assert.Equal(10_000, ProtocolConstants.ConnectivityTimeoutMs);
         Assert.NotEqual(ProtocolConstants.RestTimeoutMs, ProtocolConstants.InteractionTimeoutMs);
+    }
+
+    [Fact]
+    public async Task RestPortAdapter_SendChatAsync_UsesInteractionTimeout130s()
+    {
+        var handler = new StubHttpMessageHandler(
+            (HttpStatusCode.OK, """{"code":0,"message":"ok","data":{"reply":"ok","messageId":"m-1"}}"""));
+        var tokens = new FakeTokenProvider();
+        var logger = new CapturingRestClientLogger();
+        using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var client = new RestClient(
+            http,
+            tokens,
+            () => "https://takishiinabot.top/api/v1/",
+            logger);
+        var port = new RestPortAdapter(client);
+
+        var result = await port.SendChatAsync(
+            new TKSDesktop.Contracts.Dtos.RestChatRequestDto { RequestId = "req-timeout", Message = "hi" });
+
+        Assert.True(result.Success);
+        Assert.Equal(1, handler.RequestCount);
+        var recorded = Assert.Single(logger.RequestTimeouts);
+        Assert.Equal("POST", recorded.Method);
+        Assert.Equal("/api/v1/chat", recorded.Path);
+        Assert.Equal(ProtocolConstants.InteractionTimeoutMs, recorded.TimeoutMs);
+        Assert.Equal(130_000, recorded.TimeoutMs);
     }
 
     [Fact]
@@ -316,6 +344,53 @@ public sealed class NetworkRestClientEnvelopeTests
         Assert.Null(result.Error.HttpStatus);
         Assert.False(result.Error.ShouldClearCredentials);
         Assert.Empty(tokens.UnauthorizedReasons);
+    }
+
+    private sealed class CapturingRestClientLogger : ILogger<RestClient>
+    {
+        public List<(string Method, string Path, int TimeoutMs)> RequestTimeouts { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (state is not IReadOnlyList<KeyValuePair<string, object?>> fields)
+            {
+                return;
+            }
+
+            string? method = null;
+            string? path = null;
+            int? timeoutMs = null;
+
+            foreach (var (key, value) in fields)
+            {
+                switch (key)
+                {
+                    case "Method" when value is string m:
+                        method = m;
+                        break;
+                    case "Path" when value is string p:
+                        path = p;
+                        break;
+                    case "TimeoutMs" when value is int t:
+                        timeoutMs = t;
+                        break;
+                }
+            }
+
+            if (method is not null && path is not null && timeoutMs.HasValue)
+            {
+                RequestTimeouts.Add((method, path, timeoutMs.Value));
+            }
+        }
     }
 
     private sealed class HangingHttpMessageHandler : HttpMessageHandler

@@ -239,7 +239,7 @@ preload ── window.tks = { auth, connection, chat, images, sync, history,
 | 积分路由业务失败是 **HTTP 200 + `code != 0`**，不能只看 `response.ok` | `core/network/rest-client.ts::unwrap` |
 | `/level/config`、`/points/history`、`/points/makeup-card*` 是 **snake_case** | `shared/protocol.ts` 逐字段手写 DTO（FR-PROTO-1） |
 | WS 无效 token 先 `accept` 再发 `auth.expired`，随后以 **4001** 关闭 | `core/network/ws-client.ts::isAuthFailure` |
-| 新互动总生成预算 60s、单次 20s；旧请求快照兼容；服务端外层等待 125s | `PROTOCOL.INTERACTION_TIMEOUT_MS = 90s`；超时查询原操作，代理建议 150s，见[当前合同](../design/backend-entrypoints.md) |
+| 新互动总生成预算 60s、单次 20s；旧请求快照兼容；服务端外层等待 125s | `PROTOCOL.INTERACTION_TIMEOUT_MS = 130s`；超时查询原操作，代理建议 150s，见[当前合同](../design/backend-entrypoints.md) |
 | `INSERT OR REPLACE` 会因外键 CASCADE **删掉附件行** | `message-repository.ts` 全部改用 `UPDATE`（FR-DB-1） |
 | 互动回复三路到达（WS 推送 / HTTP `reply` / 历史补拉）需按 `messageId` 去重 | `delivered_bot_messages` 表（FR-INT-12 / EDGE-L21） |
 | 新历史 `cursor=start` → 保存不透明 `nextCursor`；仅旧服务端有限回退使用 `since`，不推进新检查点 | `chat-service.ts::doSync`，见[协议与升级顺序](../design/backend-entrypoints.md) |

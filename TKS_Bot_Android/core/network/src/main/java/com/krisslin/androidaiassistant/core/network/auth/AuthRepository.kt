@@ -5,9 +5,11 @@ import com.krisslin.androidaiassistant.core.network.api.LoginRequest
 import com.krisslin.androidaiassistant.core.network.api.RefreshTokenRequest
 import android.util.Base64
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import retrofit2.HttpException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,9 +64,14 @@ class AuthRepository @Inject constructor(
                 tokenManager.saveTokens(response.accessToken, response.refreshToken)
                 lastRefreshAtMs = System.currentTimeMillis()
                 response.accessToken
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                // 刷新失败，清除 token 让用户重新登录
-                tokenManager.clearTokens()
+                // 仅在服务端明确判定 refresh token 失效（401/403）时清除本地凭证；
+                // 502/503/504、弱网 IOException、超时等暂态故障保留本地 token，避免误踢登出。
+                if (e is HttpException && (e.code() == 401 || e.code() == 403)) {
+                    tokenManager.clearTokens()
+                }
                 null
             }
         }

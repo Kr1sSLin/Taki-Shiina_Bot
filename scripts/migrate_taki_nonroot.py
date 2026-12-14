@@ -19,12 +19,12 @@ import sys
 import time
 import urllib.request
 
-OLD = Path('/root/taki-releases/0f8a000-r1')
-SOURCE = Path('/root/Taki-Shiina_Bot/Taki_Shiina_Bot')
-NEW = Path('/srv/taki/releases/0f8a000-r1')
-DATA = Path('/var/lib/taki')
-CONFIG = Path('/etc/taki/backend.env')
-STATE = Path('/root/taki-nonroot-migration')
+OLD = Path(os.getenv('TAKI_MIGRATE_OLD_DIR', '/srv/taki-legacy/releases/0f8a000-r1'))
+SOURCE = Path(os.getenv('TAKI_MIGRATE_SOURCE_DIR', '/srv/taki-legacy/Taki-Shiina_Bot/Taki_Shiina_Bot'))
+NEW = Path(os.getenv('TAKI_MIGRATE_NEW_DIR', '/srv/taki/releases/0f8a000-r1'))
+DATA = Path(os.getenv('TAKI_MIGRATE_DATA_DIR', '/var/lib/taki'))
+CONFIG = Path(os.getenv('TAKI_MIGRATE_CONFIG_PATH', '/etc/taki/backend.env'))
+STATE = Path(os.getenv('TAKI_MIGRATE_STATE_DIR', '/var/lib/taki-nonroot-migration'))
 SERVICES = ('taki-auth', 'taki-http', 'taki-ws')
 DATA_DROP = '95-taki-data.conf'
 USER_DROP = '99-taki-nonroot.conf'
@@ -81,16 +81,31 @@ def check_token_writer(text: str) -> None:
     methods = [node for store in stores for node in store.body if isinstance(node, ast.FunctionDef) and node.name == '_save']
     if len(methods) != 1:
         raise ValueError('Cannot establish deployed refresh-token writer behavior')
+    def is_self_path(node: ast.AST) -> bool:
+        return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'self' and node.attr == 'path'
+    def is_realpath_self(node: ast.AST) -> bool:
+        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'realpath'
+                and isinstance(node.func.value, ast.Attribute) and isinstance(node.func.value.value, ast.Name)
+                and node.func.value.value.id == 'os' and node.func.value.attr == 'path'
+                and len(node.args) == 1 and is_self_path(node.args[0]))
     calls = [node for node in ast.walk(methods[0]) if isinstance(node, ast.Call)]
     direct_write = any(
         isinstance(call.func, ast.Name) and call.func.id == 'open' and len(call.args) >= 2
-        and isinstance(call.args[0], ast.Attribute) and isinstance(call.args[0].value, ast.Name)
-        and call.args[0].value.id == 'self' and call.args[0].attr == 'path'
-        and isinstance(call.args[1], ast.Constant) and call.args[1].value == 'w'
+        and is_self_path(call.args[0]) and isinstance(call.args[1], ast.Constant) and call.args[1].value == 'w'
         for call in calls
     )
-    replaces = any(isinstance(call.func, ast.Attribute) and call.func.attr in ('replace', 'rename') for call in calls)
-    if not direct_write or replaces:
+    resolved = {
+        target.id for node in ast.walk(methods[0])
+        if isinstance(node, ast.Assign) and is_realpath_self(node.value)
+        for target in node.targets if isinstance(target, ast.Name)
+    }
+    replace_calls = [call for call in calls if isinstance(call.func, ast.Attribute) and call.func.attr in ('replace', 'rename')]
+    safe_replace = bool(replace_calls) and all(
+        call.func.attr == 'replace' and isinstance(call.func.value, ast.Name) and call.func.value.id == 'os'
+        and len(call.args) >= 2 and ((isinstance(call.args[1], ast.Name) and call.args[1].id in resolved) or is_realpath_self(call.args[1]))
+        for call in replace_calls
+    )
+    if not ((direct_write and not replace_calls) or safe_replace):
         raise ValueError('Deployed token writer differs: readonly-code symlink layout needs review before migration')
 
 
@@ -267,7 +282,7 @@ def prepare() -> None:
     check_token_writer((OLD / 'Taki_Shiina_Bot/services/security/auth_store.py').read_text(encoding='utf-8'))
     # Reject additional path dependencies without printing credential values.
     for line in (SOURCE / '.env').read_text(encoding='utf-8').splitlines():
-        match = re.match(r'\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\'\"]?/root/.*)', line)
+        match = re.match(r'\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\'\"]?/(?:root|home/(?!taki\b)[^/\s]+)/.*)', line)
         if match:
             raise ValueError(f'Additional absolute private path in config key: {match[1]}')
     for name, (kind, _) in inventory(SOURCE).items():

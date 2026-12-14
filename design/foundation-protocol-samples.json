@@ -322,6 +322,8 @@
   "crossPlatformConstants": {
     "heartbeatIntervalMs": 25000,
     "streamingTimeoutMs": 150000,
+    "interactionTimeoutMs": 130000,
+    "httpChatTimeoutMs": 130000,
     "imageBudget": {
       "maxCount": 3,
       "maxSingleImageBytes": 20971520,

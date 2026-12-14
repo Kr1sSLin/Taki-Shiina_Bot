@@ -273,21 +273,21 @@ release 变体的签名密钥**不进仓库**，由环境变量注入
 （`TKS_Bot_Android/app/build.gradle.kts` 顶部的 `signingConfigs`）：
 
 ```bash
-TKS_ANDROID_KEYSTORE=~/1.jks       # 密钥库路径
-TKS_ANDROID_KEYSTORE_PASS=...      # storePassword 与 keyPassword
-TKS_ANDROID_KEY_ALIAS=1            # 别名，默认 "1"
+TKS_ANDROID_KEYSTORE=/path/to/release.jks   # 密钥库路径（也可写入未进 Git 的 TKS_Bot_Android/keystore.properties）
+TKS_ANDROID_KEYSTORE_PASS=...               # storePassword 与 keyPassword
+TKS_ANDROID_KEY_ALIAS=release               # 密钥别名
 ```
 
-发布脚本内置上述默认值。缺任一变量时不创建 signingConfig，
+未设置签名变量且无本地 `keystore.properties` 时不创建 signingConfig，
 release 产物退化为 `app-release-unsigned.apk`，构建依然可跑通。
-**沿用同一密钥（CN=KrisSLin）才能覆盖安装已装的旧版本。**
+**沿用同一密钥才能覆盖安装已装的旧版本。**
 
 ### 构建环境
 
 | 依赖 | 位置 |
 |---|---|
-| Android SDK | `/home/administrator/Android/Sdk`（`platforms;android-34` + `build-tools;34.0.0`），可用 `ANDROID_HOME` 覆盖 |
-| JDK | 可用 `JAVA_HOME` 指定 JDK17/21；发布脚本默认 `.jdk-home/jdk-17.0.20.1+1`，需自行准备。M0实测使用已有 `/home/administrator/.jdks/jbr-21.0.11` |
+| Android SDK | `$HOME/Android/Sdk`（Windows 默认 `%LOCALAPPDATA%\Android\Sdk`，含 `platforms;android-34` + `build-tools;34.0.0`），可用 `ANDROID_HOME` 覆盖 |
+| JDK | 可用 `JAVA_HOME` 指定 JDK 17/21（如 Android Studio 自带 JBR 21）；发布脚本默认 `.jdk-home/jdk-17.0.20.1+1` |
 | Gradle 目录 | 发布脚本默认仓库内 `.gradle-home` / `.android-home` / `.xdg-home`；M0复用了本机 `~/.gradle` 的 Gradle8.13 缓存 |
 
 > 首次在缺少 SDK 的机器上构建，需先装 SDK：
@@ -327,9 +327,11 @@ release 产物退化为 `app-release-unsigned.apk`，构建依然可跑通。
 - 使用有意义的 commit message
 - 重要变更需更新相应文档
 
-## 📄 许可证
+## 📄 许可证与版权分层声明
 
-请查看各子项目的具体许可证信息。
+- **源代码许可证**：本仓库源代码采用 [Apache License 2.0](LICENSE) 开源许可。
+- **第三方表情资源**：桌面端内置的 Twemoji 14.0.2 图像资源遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可（详见 `TKS_Bot_Linux/src/renderer/public/emoji/LICENSE.txt` 与 `TKS_Bot_Windows/TKSDesktop/Resources/Assets/Emoji/LICENSE.txt`）。
+- **角色与原作设定免责声明**：Apache-2.0 开源许可**仅适用于本仓库的软件源代码**。「椎名立希（Taki Shiina）」及 *BanG Dream! It's MyGO!!!!!* 相关角色姓名、世界观与原作设定知识产权均归 Bushiroad Inc. 及原版权方所有；本项目为非商业技术架构与 AI 对话工程研究展示，与官方无任何隶属或授权关系。
 
 ---
 

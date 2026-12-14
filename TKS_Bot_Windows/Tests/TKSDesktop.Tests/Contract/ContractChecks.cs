@@ -54,7 +54,7 @@ internal static partial class ContractChecks
         yield return Check("c2_reconnect_max_15_attempts", () => Assert.Equal(15, ProtocolConstants.ReconnectMaxAttempts));
         yield return Check("c2_ws_close_code_4001", () => Assert.Equal(4001, ProtocolConstants.WsCloseInvalidToken));
         yield return Check("timeout_rest_30s", () => Assert.Equal(30_000, ProtocolConstants.RestTimeoutMs));
-        yield return Check("timeout_interaction_90s", () => Assert.Equal(90_000, ProtocolConstants.InteractionTimeoutMs));
+        yield return Check("timeout_interaction_130s", () => Assert.Equal(130_000, ProtocolConstants.InteractionTimeoutMs));
         yield return Check("timeout_streaming_150s", () => Assert.Equal(150_000, ProtocolConstants.StreamingTimeoutMs));
         yield return Check("timeout_connectivity_10s", () => Assert.Equal(10_000, ProtocolConstants.ConnectivityTimeoutMs));
         yield return Check("auth_proactive_refresh_60s", () => Assert.Equal(60_000, ProtocolConstants.ProactiveRefreshThresholdMs));

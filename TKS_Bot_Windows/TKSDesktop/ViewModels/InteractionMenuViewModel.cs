@@ -235,7 +235,7 @@ public sealed partial class InteractionMenuViewModel : ObservableObject, IDispos
     }
 
     /// <summary>
-    /// 送出一件物品（幂等 <c>requestId</c>；超时 90s 由服务层按 <c>ProtocolConstants.InteractionTimeoutMs</c> 控制 —— FR-W-INT-8）。
+    /// 送出一件物品（幂等 <c>requestId</c>；超时 130s 由服务层按 <c>ProtocolConstants.InteractionTimeoutMs</c> 控制 —— FR-W-INT-8）。
     /// </summary>
     [RelayCommand]
     private async Task SendAsync(InteractionItemViewModel? item)

@@ -7,7 +7,7 @@
 用法（务必先停服，避免与运行中的 ws_api.py 并发写同一文件）：
     sudo systemctl stop taki-ws
     sudo systemctl stop <http-api 服务名>          # 若有独立 HTTP 服务
-    cd /root/Taki-Shiina_Bot/Taki_Shiina_Bot
+    cd /srv/taki/current/Taki_Shiina_Bot
     ./.venv/bin/python clean_empty_messages.py --dry-run
     ./.venv/bin/python clean_empty_messages.py      # 确认 dry-run 输出后执行
     sudo systemctl start taki-ws

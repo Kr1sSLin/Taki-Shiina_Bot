@@ -1,22 +1,20 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime
 import os
 import platform
 import sys
-from datetime import datetime
+import threading
+import time
+
+import httpx
 
 # 加载 .env 文件（惰性按需加载，避免 import 期产生磁盘 I/O 副作用）
 try:
     from dotenv import load_dotenv
 except ImportError:
     load_dotenv = None  # 如果没有 python-dotenv，继续使用系统环境变量
-
-# 动态导入检查
-try:
-    import requests
-except ImportError:
-    print("❌ 缺少 requests 库，请执行: pip install requests")
-    raise ImportError("requests 库未安装")
 
 # ================= 🔧 飞书配置 =================
 # 可能的飞书域名（按优先级排序）
@@ -55,12 +53,15 @@ def _ensure_dotenv_loaded() -> None:
         FEISHU_WEBHOOK_URL = _normalize_webhook_url(os.getenv("FEISHU_WEBHOOK_URL"), announce=True)
 
 
-# ================= ⏱️ 限流控制 =================
-_last_send_time: float = 0
+# ================= ⏱️ 限流与异步任务跟踪 =================
+_rate_limit_lock = threading.Lock()
+_last_send_time: float | None = None
 MIN_SEND_INTERVAL = 60  # 最小发送间隔：60秒
+_pending_tasks: set[asyncio.Task[bool]] = set()
+
 
 def _get_system_info() -> tuple[str, str, str]:
-    """获取系统信息"""
+    """获取系统信息。"""
     try:
         hostname = platform.node()
         system = f"{platform.system()} {platform.release()}"
@@ -69,46 +70,35 @@ def _get_system_info() -> tuple[str, str, str]:
     except (OSError, ValueError, RuntimeError, AttributeError, IndexError):
         return "Unknown", "Unknown", "Unknown"
 
-def _should_send_alert() -> bool:
-    """检查是否应该发送告警（防止频繁发送）"""
-    global _last_send_time
-    current_time = datetime.now().timestamp()
-    
-    if current_time - _last_send_time < MIN_SEND_INTERVAL:
-        time_remaining = int(MIN_SEND_INTERVAL - (current_time - _last_send_time))
-        print(f"⚠️ 告警发送间隔过短，还需等待 {time_remaining} 秒")
-        return False
-    
-    _last_send_time = current_time
-    return True
 
-def send_alert(error_message: object, bypass_rate_limit: bool = False) -> bool:
-    """
-    发送告警信息到飞书群
-    
-    Args:
-        error_message (str): 错误信息内容
-        bypass_rate_limit (bool): 是否跳过限流检查（用于启动通知等场景）
-        
-    Returns:
-        bool: 发送成功返回 True，失败返回 False
-    """
+def _should_send_alert() -> bool:
+    """检查是否应该发送告警（线程安全单调时钟防抖）。"""
+    global _last_send_time
+    now = time.monotonic()
+    with _rate_limit_lock:
+        if _last_send_time is not None and now - _last_send_time < MIN_SEND_INTERVAL:
+            time_remaining = int(MIN_SEND_INTERVAL - (now - _last_send_time))
+            print(f"⚠️ 告警发送间隔过短，还需等待 {time_remaining} 秒")
+            return False
+        _last_send_time = now
+        return True
+
+
+def _prepare_alert(*, bypass_rate_limit: bool) -> str | None:
     _ensure_dotenv_loaded()
-    # 检查是否已配置
-    if not FEISHU_WEBHOOK_URL:
+    webhook_url = (FEISHU_WEBHOOK_URL or "").strip()
+    if not webhook_url:
         print("⚠️ 飞书告警未配置，跳过发送")
-        return False
-    
-    # 限流检查（可选跳过）
+        return None
     if not bypass_rate_limit and not _should_send_alert():
-        return False
-    
+        return None
+    return webhook_url
+
+
+async def _post_alert_async(webhook_url: str, error_message: object) -> bool:
     try:
-        # 获取系统信息
         hostname, system, python_ver = _get_system_info()
-        current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        
-        # 构造简单的纯文本消息
+        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         alert_text = (
             f"🚨 [立希Bot] 重要事件报警\n\n"
             f"⏰ 错误时间: {current_time}\n"
@@ -116,66 +106,71 @@ def send_alert(error_message: object, bypass_rate_limit: bool = False) -> bool:
             f"🐍 Python版本: {python_ver}\n\n"
             f"📋 错误详情:\n{str(error_message)}"
         )
-        
-        # 使用纯文本格式
-        payload = {
-            "msg_type": "text",
-            "content": {
-                "text": alert_text
-            }
-        }
-        
-        # 发送 HTTP 请求
+        payload = {"msg_type": "text", "content": {"text": alert_text}}
         headers = {"Content-Type": "application/json"}
-        response = requests.post(
-            FEISHU_WEBHOOK_URL,
-            json=payload,
-            headers=headers,
-            timeout=10
-        )
-        
-        # 检查响应状态
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(webhook_url, json=payload, headers=headers)
         if response.status_code == 200:
             result = response.json()
-            if result.get("code") == 0:
+            if isinstance(result, dict) and result.get("code") == 0:
                 print("✅ 飞书告警已发送")
                 return True
-            else:
-                print(f"❌ 飞书API返回错误: {result}")
-                return False
-        else:
-            print(f"❌ HTTP请求失败: {response.status_code}")
+            print(f"❌ 飞书API返回错误: {result}")
             return False
-            
-    except requests.exceptions.Timeout:
+        print(f"❌ HTTP请求失败: {response.status_code}")
+        return False
+    except httpx.TimeoutException:
         print("❌ 飞书请求超时，请检查网络连接")
         return False
-    except requests.exceptions.RequestException as e:
-        print(f"❌ 网络请求异常: {e}")
+    except httpx.HTTPError as exc:
+        print(f"❌ 网络请求异常: {exc}")
         return False
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as e:
-        print(f"❌ 发送告警时发生未知错误: {e}")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+        print(f"❌ 发送告警时发生未知错误: {exc}")
         return False
 
+
+async def send_alert_async(error_message: object, bypass_rate_limit: bool = False) -> bool:
+    """异步发送告警信息到飞书群。"""
+    webhook_url = _prepare_alert(bypass_rate_limit=bypass_rate_limit)
+    if not webhook_url:
+        return False
+    return await _post_alert_async(webhook_url, error_message)
+
+
+def send_alert(error_message: object, bypass_rate_limit: bool = False) -> bool:
+    """发送告警信息到飞书群（在运行中的事件循环内非阻塞调度，否则同步等待结果）。"""
+    webhook_url = _prepare_alert(bypass_rate_limit=bypass_rate_limit)
+    if not webhook_url:
+        return False
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_post_alert_async(webhook_url, error_message))
+    task: asyncio.Task[bool] = loop.create_task(_post_alert_async(webhook_url, error_message))
+    _pending_tasks.add(task)
+    task.add_done_callback(_pending_tasks.discard)
+    return True
+
+
 def test_alert() -> bool:
-    """测试函数 - 发送测试告警"""
+    """测试函数 - 发送测试告警。"""
     test_message = "这是一条测试告警消息，用于验证飞书通知功能是否正常工作。"
     print("📤 正在发送测试告警...")
-    
     success = send_alert(test_message)
     if success:
         print("✅ 测试完成，请检查飞书群是否收到消息")
     else:
         print("❌ 测试失败，请检查配置")
-    
     return success
+
 
 # ================= 🧪 测试入口 =================
 if __name__ == "__main__":
     _ensure_dotenv_loaded()
     print("🔧 飞书告警模块测试")
     if FEISHU_WEBHOOK_URL:
-        print(f"📡 Webhook 已配置")
+        print("📡 Webhook 已配置")
         test_alert()
     else:
         print("❌ 环境变量 FEISHU_WEBHOOK_URL 未设置")

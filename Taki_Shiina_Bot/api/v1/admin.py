@@ -17,6 +17,7 @@ from __future__ import annotations
 from services.chat_store.async_storage import gamification_call
 
 import hmac
+import ipaddress
 import logging
 import os
 import time
@@ -26,6 +27,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 
 from api.v1.deps import (
+    CODE_FORBIDDEN,
     CODE_INVALID_PARAM,
     CODE_ITEM_NOT_FOUND,
     business_error,
@@ -39,13 +41,41 @@ from services.gamification.points_events import points_changed_event
 from services.gamification.points_service import InsufficientPointsError
 from core.time_utils import get_business_today, parse_business_date
 
+_ALLOWED_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+_PROXY_FORWARD_HEADERS: tuple[str, ...] = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+
+def _is_direct_loopback_host(host: str) -> bool:
+    normalized = (host or "").strip().lower()
+    if not normalized:
+        return False
+    if normalized in _ALLOWED_LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
 def require_admin_access(
     request: Request,
     authorization: str | None = Header(default=None),
     x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
 ):
-    """Require ordinary API auth plus the independent admin shared secret."""
+    """Require direct loopback origin (no proxy forwarding), ordinary API auth, and X-Admin-Token."""
     trace_id = resolve_trace_id(request)
+    for hdr in _PROXY_FORWARD_HEADERS:
+        if hdr in request.headers:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": CODE_FORBIDDEN, "message": "管理接口禁止经反向代理转发访问", "data": None, "traceId": trace_id},
+            )
+    client_host = (request.client.host if request.client is not None else "") or ""
+    if not _is_direct_loopback_host(client_host):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": CODE_FORBIDDEN, "message": "管理接口仅允许本机环回地址直连", "data": None, "traceId": trace_id},
+        )
     require_auth(authorization, trace_id)
     expected = (os.getenv("ADMIN_API_TOKEN", "") or "").strip()
     supplied = (x_admin_token or "").strip()

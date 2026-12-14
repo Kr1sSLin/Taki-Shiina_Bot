@@ -10,7 +10,7 @@ namespace TKSDesktop.Core.Services.Ports;
 /// 使领域层无需依赖 `Core.Network.RestClient` 具体类，也让超时可被注入与断言。
 ///
 /// ⚠️ **超时语义**：所有方法**必须**接受 <paramref name="timeoutMs"/>，并透传给底层 HTTP 调用。
-///    `POST /interaction/send` 传 <c>ProtocolConstants.InteractionTimeoutMs</c>（90 000），
+///    `POST /interaction/send` 传 <c>ProtocolConstants.InteractionTimeoutMs</c>（130 000），
 ///    其余传 <c>ProtocolConstants.RestTimeoutMs</c>（30 000）。
 /// ⚠️ 实现方**不得**只判断 HTTP 状态码：必须解包信封并按 `code` 判定成败（陷阱 4）。
 /// ⚠️ 未知字段与未知结构必须容忍（NFR-W-12）。
@@ -53,7 +53,7 @@ public interface IGamificationPort
     /// <summary>
     /// `POST /interaction/send` —— 送出互动。
     /// ⚠️ <paramref name="requestId"/> 是**幂等键**，重试必须复用同一值（FR-W-INT-11）。
-    /// ⚠️ 超时**必须**传 <c>ProtocolConstants.InteractionTimeoutMs</c>（90s &gt; nginx 的 60s，陷阱 7）。
+    /// ⚠️ 超时**必须**传 <c>ProtocolConstants.InteractionTimeoutMs</c>（130s &gt; nginx 的 60s 且覆盖服务端外层等待 125s，陷阱 7）。
     /// </summary>
     Task<PortCall<InteractionSendDataDto>> SendInteractionAsync(
         string itemId,

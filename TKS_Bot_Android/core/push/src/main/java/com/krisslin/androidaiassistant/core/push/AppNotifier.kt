@@ -115,11 +115,10 @@ class AppNotifier @Inject constructor(
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(pi)
-            .setFullScreenIntent(pi, true)
             .setAutoCancel(true)
             .setTimeoutAfter(AUTO_DISMISS_TIMEOUT_MS)
             .build()
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ERROR, notification)
+        notifySafely(NOTIFICATION_ID_ERROR, notification)
     }
 
     fun showReminder(text: String, target: String) {
@@ -136,11 +135,10 @@ class AppNotifier @Inject constructor(
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(pi)
-            .setFullScreenIntent(pi, true)
             .setAutoCancel(true)
             .setTimeoutAfter(AUTO_DISMISS_TIMEOUT_MS)
             .build()
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_REMINDER, notification)
+        notifySafely(NOTIFICATION_ID_REMINDER, notification)
     }
 
     fun showChatMessage(content: String, messageId: String? = null) {
@@ -156,7 +154,6 @@ class AppNotifier @Inject constructor(
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(pi)
-            .setFullScreenIntent(pi, true)
             .setAutoCancel(true)
             .setTimeoutAfter(AUTO_DISMISS_TIMEOUT_MS)
             .build()
@@ -181,7 +178,6 @@ class AppNotifier @Inject constructor(
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(pi)
-            .setFullScreenIntent(pi, true)
             .setAutoCancel(true)
             .setTimeoutAfter(AUTO_DISMISS_TIMEOUT_MS)
             .build()
@@ -201,7 +197,7 @@ class AppNotifier @Inject constructor(
                 }
                 if (!seen) {
                     if (!appForeground && canPostNotifications()) {
-                        NotificationManagerCompat.from(context).notify(notificationId, notification)
+                        notifySafely(notificationId, notification)
                     }
                     db.execSQL("INSERT INTO notified_messages(message_id) VALUES(?)", arrayOf(messageId))
                 }
@@ -281,7 +277,7 @@ class AppNotifier @Inject constructor(
             .setAutoCancel(true)
             .setTimeoutAfter(AUTO_DISMISS_TIMEOUT_MS)
             .build()
-        NotificationManagerCompat.from(context).notify(id, notification)
+        notifySafely(id, notification)
     }
 
     /**
@@ -297,6 +293,21 @@ class AppNotifier @Inject constructor(
         manager.cancel(NOTIFICATION_ID_LEVEL)
         manager.cancel(NOTIFICATION_ID_STREAK)
         manager.cancel(NOTIFICATION_ID_PROGRESS)
+    }
+
+    private fun notifySafely(notificationId: Int, notification: Notification) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                NotificationManagerCompat.from(context).notify(notificationId, notification)
+            } catch (_: SecurityException) {
+                // 权限在运行期被撤销时静默降级，避免崩溃
+            }
+        }
     }
 
     private fun canPostNotifications(): Boolean {

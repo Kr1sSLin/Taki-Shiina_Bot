@@ -6,6 +6,11 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -52,7 +57,31 @@ class ApiEndpointsTestCase(unittest.TestCase):
             )
         )
         register_gamification(self.rig.gamification)
+        self.app = app
         self.client = TestClient(app)
+
+    def test_admin_rejects_proxy_forward_headers(self):
+        for header, value in (
+            ("X-Forwarded-For", "203.0.113.10"),
+            ("X-Real-IP", "203.0.113.10"),
+            ("Forwarded", "for=203.0.113.10"),
+        ):
+            with self.subTest(header=header):
+                resp = self.client.get(
+                    "/api/v1/admin/gamification-config",
+                    headers={**ADMIN_HEADER, header: value},
+                )
+                self.assertEqual(resp.status_code, 403)
+                self.assertIn("反向代理", resp.json()["detail"]["message"])
+
+    def test_admin_rejects_non_loopback_client_and_allows_loopback_ip(self):
+        remote = TestClient(self.app, client=("203.0.113.9", 50000))
+        denied = remote.get("/api/v1/admin/gamification-config", headers=ADMIN_HEADER)
+        self.assertEqual(denied.status_code, 403)
+
+        loopback = TestClient(self.app, client=("127.0.0.2", 50000))
+        allowed = loopback.get("/api/v1/admin/gamification-config", headers=ADMIN_HEADER)
+        self.assertEqual(allowed.status_code, 200)
 
     def test_admin_test_api_can_be_disabled(self):
         with patch.dict("os.environ", {"ENABLE_ADMIN_TEST_API": "0"}):
@@ -449,6 +478,210 @@ class ApiEndpointsTestCase(unittest.TestCase):
             "/api/v1/admin/interaction-prompt-preview?itemId=nope", headers=AUTH_HEADER
         )
         self.assertEqual(missing.status_code, 404)
+
+
+class AuthAndRefreshTokenStoreTestCase(unittest.TestCase):
+    def setUp(self):
+        from api.v1.auth import router as auth_router
+        from services.security.auth_store import reset_login_rate_limiter
+
+        reset_login_rate_limiter()
+        self.addCleanup(reset_login_rate_limiter)
+        app = FastAPI()
+        app.include_router(auth_router, prefix="/api/v1")
+        self.client = TestClient(app)
+        self.package_root = Path(__file__).resolve().parents[1]
+
+    def _base_env(self, data_dir: str, **overrides: str) -> dict[str, str]:
+        env = {
+            "BOT_DATA_DIR": data_dir,
+            "AUTH_USERNAME": "taki_owner",
+            "AUTH_USER_ID": "taki_owner",
+            "AUTH_PASSWORD": "plain-secret-password",
+            "AUTH_PASSWORD_HASH": "",
+            "AUTH_PASSWORD_SALT": "",
+            "AUTH_JWT_SECRET": "test-auth-jwt-secret",
+            "AUTH_MAX_DEVICES": "",
+            "BOT_DEVICE_TOKENS": "",
+        }
+        env.update(overrides)
+        return env
+
+    def test_login_respects_dynamic_bot_data_dir_without_polluting_package_root(self):
+        pkg_token_file = self.package_root / "refresh_tokens.json"
+        existed_before = pkg_token_file.exists()
+        bytes_before = pkg_token_file.read_bytes() if existed_before else None
+
+        with tempfile.TemporaryDirectory() as dir1, tempfile.TemporaryDirectory() as dir2:
+            with patch.dict(os.environ, self._base_env(dir1)):
+                resp1 = self.client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "taki_owner", "password": "plain-secret-password", "deviceId": "dev-a"},
+                )
+            self.assertEqual(resp1.status_code, 200, resp1.text)
+            self.assertTrue((Path(dir1) / "refresh_tokens.json").exists())
+            self.assertFalse((Path(dir2) / "refresh_tokens.json").exists())
+
+            with patch.dict(os.environ, self._base_env(dir2)):
+                resp2 = self.client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "taki_owner", "password": "plain-secret-password", "deviceId": "dev-b"},
+                )
+            self.assertEqual(resp2.status_code, 200, resp2.text)
+            self.assertTrue((Path(dir2) / "refresh_tokens.json").exists())
+
+        self.assertEqual(pkg_token_file.exists(), existed_before)
+        if existed_before:
+            self.assertEqual(pkg_token_file.read_bytes(), bytes_before)
+
+    def test_login_default_max_devices_four_and_explicit_zero_unlimited(self):
+        with tempfile.TemporaryDirectory() as data_dir, patch.dict(os.environ, self._base_env(data_dir)):
+            tokens = []
+            for idx in range(6):
+                resp = self.client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "taki_owner", "password": "plain-secret-password", "deviceId": f"dev-{idx}"},
+                )
+                self.assertEqual(resp.status_code, 200, resp.text)
+                tokens.append(resp.json()["refreshToken"])
+            for evicted_idx in (0, 1):
+                evicted = self.client.post("/api/v1/auth/refresh", json={"refreshToken": tokens[evicted_idx]})
+                self.assertEqual(evicted.status_code, 401)
+            for kept_idx in range(2, 6):
+                rotated = self.client.post("/api/v1/auth/refresh", json={"refreshToken": tokens[kept_idx]})
+                self.assertEqual(rotated.status_code, 200, f"device dev-{kept_idx} should remain active")
+
+        with tempfile.TemporaryDirectory() as unlimited_dir, patch.dict(
+            os.environ, self._base_env(unlimited_dir, AUTH_MAX_DEVICES="0")
+        ):
+            unlimited_tokens = [
+                self.client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "taki_owner", "password": "plain-secret-password", "deviceId": f"u-{idx}"},
+                ).json()["refreshToken"]
+                for idx in range(6)
+            ]
+            for idx, refresh_token in enumerate(unlimited_tokens):
+                rotated = self.client.post("/api/v1/auth/refresh", json={"refreshToken": refresh_token})
+                self.assertEqual(rotated.status_code, 200, f"unlimited device u-{idx} should not be evicted")
+
+    def test_login_rate_limit_cooldown_blocks_before_pbkdf2_and_resets(self):
+        from api.v1 import auth as auth_mod
+        from core.auth_utils import hash_password, verify_password
+
+        salt = "cooldown-salt"
+        pw_hash = hash_password("correct-password", salt)
+        with tempfile.TemporaryDirectory() as data_dir:
+            env = self._base_env(
+                data_dir,
+                AUTH_PASSWORD="",
+                AUTH_PASSWORD_HASH=pw_hash,
+                AUTH_PASSWORD_SALT=salt,
+                AUTH_LOGIN_MAX_FAILURES="3",
+                AUTH_LOGIN_COOLDOWN_SECONDS="30",
+            )
+            headers_ip1 = {"X-Real-IP": "198.51.100.10"}
+            headers_ip2 = {"X-Real-IP": "198.51.100.11"}
+            with patch.dict(os.environ, env):
+                for _ in range(3):
+                    r = self.client.post(
+                        "/api/v1/auth/login",
+                        headers=headers_ip1,
+                        json={"username": "taki_owner", "password": "wrong"},
+                    )
+                    self.assertEqual(r.status_code, 401)
+
+                with patch.object(auth_mod, "verify_password", wraps=verify_password) as spy:
+                    locked = self.client.post(
+                        "/api/v1/auth/login",
+                        headers=headers_ip1,
+                        json={"username": "taki_owner", "password": "correct-password"},
+                    )
+                    self.assertEqual(locked.status_code, 429)
+                    self.assertEqual(locked.json()["detail"]["code"], 42901)
+                    self.assertGreaterEqual(int(locked.headers["Retry-After"]), 1)
+                    spy.assert_not_called()
+
+                other_ip = self.client.post(
+                    "/api/v1/auth/login",
+                    headers=headers_ip2,
+                    json={"username": "taki_owner", "password": "correct-password"},
+                )
+                self.assertEqual(other_ip.status_code, 200)
+
+    def test_login_wrong_username_verifies_password_and_plaintext_uses_compare_digest(self):
+        from api.v1 import auth as auth_mod
+        from core.auth_utils import hash_password, verify_password
+
+        salt = "fixed-salt-for-test"
+        pw_hash = hash_password("hashed-secret", salt)
+        with tempfile.TemporaryDirectory() as data_dir:
+            hashed_env = self._base_env(
+                data_dir,
+                AUTH_PASSWORD="",
+                AUTH_PASSWORD_HASH=pw_hash,
+                AUTH_PASSWORD_SALT=salt,
+            )
+            with patch.dict(os.environ, hashed_env), \
+                 patch.object(auth_mod, "verify_password", wraps=verify_password) as verify_spy:
+                resp = self.client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "wrong_user", "password": "any-password"},
+                )
+            self.assertEqual(resp.status_code, 401)
+            verify_spy.assert_called_once_with("any-password", salt, pw_hash)
+
+            with patch.dict(os.environ, self._base_env(data_dir)), \
+                 patch.object(auth_mod.hmac, "compare_digest", wraps=hmac.compare_digest) as cmp_spy:
+                resp_plain = self.client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "wrong_user", "password": "plain-secret-password"},
+                )
+            self.assertEqual(resp_plain.status_code, 401)
+            self.assertGreaterEqual(cmp_spy.call_count, 2)
+
+    def test_refresh_token_store_symlink_safe_atomic_save_and_cleanup(self):
+        from services.security.auth_store import RefreshTokenStore
+
+        with tempfile.TemporaryDirectory() as root:
+            link_dir = Path(root) / "readonly_release"
+            real_dir = Path(root) / "writable_data"
+            link_dir.mkdir()
+            real_dir.mkdir()
+            link_path = link_dir / "refresh_tokens.json"
+            real_target = real_dir / "refresh_tokens.json"
+
+            # Deterministic symlink-resolution path test (works even on Windows without symlink privileges)
+            store = RefreshTokenStore(path=str(link_path), max_devices=0)
+            with patch("services.security.auth_store.os.path.realpath", return_value=str(real_target)), \
+                 patch("services.security.auth_store.os.chmod", wraps=os.chmod) as chmod_spy:
+                tok1 = store.issue("u1", "d1", ttl_seconds=3600)
+            self.assertTrue(real_target.exists())
+            self.assertEqual(list(link_dir.iterdir()), [])
+            self.assertEqual(list(real_dir.glob(".refresh_tokens.*.tmp")), [])
+            self.assertEqual(chmod_spy.call_args.args[1], 0o600)
+            saved = json.loads(real_target.read_text(encoding="utf-8"))
+            self.assertEqual(len(saved["tokens"]), 1)
+
+            # Failure during os.replace must clean up temp file and preserve previous target content
+            before_bytes = real_target.read_bytes()
+            with patch("services.security.auth_store.os.path.realpath", return_value=str(real_target)), \
+                 patch("services.security.auth_store.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    store.issue("u1", "d2", ttl_seconds=3600)
+            self.assertEqual(real_target.read_bytes(), before_bytes)
+            self.assertEqual(list(real_dir.glob(".refresh_tokens.*.tmp")), [])
+
+            # Real OS symlink check when host permits symlinks
+            try:
+                link_path.symlink_to(real_target)
+            except OSError:
+                return
+            tok2 = store.issue("u1", "d2", ttl_seconds=3600)
+            self.assertTrue(link_path.is_symlink())
+            self.assertNotEqual(tok1, tok2)
+            self.assertEqual(len(json.loads(real_target.read_text(encoding="utf-8"))["tokens"]), 2)
+            self.assertEqual(list(link_dir.glob(".refresh_tokens.*.tmp")), [])
 
 
 if __name__ == "__main__":

@@ -8,9 +8,9 @@
 
 | 服务 | 发布目录 | 入口 |
 |---|---|---|
-| taki-ws | `/root/taki-releases/rewrite4-20261125/Taki_Shiina_Bot` | `ws_api.py` |
-| taki-http | `/root/taki-releases/rewrite4-20261125/Taki_Shiina_Bot` | `http_api.py` |
-| taki-auth | `/root/taki-releases/chat-retry-fix-20261118` | `python -m uvicorn Taki_Shiina_Bot.main:app` |
+| taki-ws | `/srv/taki-legacy/taki-releases/rewrite4-20261125/Taki_Shiina_Bot` | `ws_api.py` |
+| taki-http | `/srv/taki-legacy/taki-releases/rewrite4-20261125/Taki_Shiina_Bot` | `http_api.py` |
+| taki-auth | `/srv/taki-legacy/taki-releases/chat-retry-fix-20261118` | `python -m uvicorn Taki_Shiina_Bot.main:app` |
 
 - 发布目录的 `.venv` 是指向 `chat-retry-fix-20261118/.venv` 的软链，解释器/依赖沿用该版本。
 - 现网生效的 systemd drop-in（按文件名排序，后者覆盖前者）：
@@ -23,7 +23,7 @@
 
 ## 2. 部署方式（2026-11-25）
 
-1. 新建 `/root/taki-releases/rewrite4-20261125`：复制上一版
+1. 新建 `/srv/taki-legacy/taki-releases/rewrite4-20261125`：复制上一版
    `vision-budget-fix-20261118`，仅覆盖 4 个文件，不整目录覆盖；
 2. 覆盖文件与 md5：
    - `ws_api.py` → `8c9226d0d6d81fd8b65edc555ce2c03f`
@@ -44,10 +44,10 @@
 
 ## 4. 数据与备份
 
-- `BOT_DATA_DIR=/root/Taki-Shiina_Bot/Taki_Shiina_Bot`（`foundation.sqlite3`、`.env`、时间线等）
-- 2026-11-25 部署前备份：`/root/taki-upgrade-backups/20261125-pre-rewrite/`
+- `BOT_DATA_DIR=/srv/taki-legacy/Taki-Shiina_Bot/Taki_Shiina_Bot`（`foundation.sqlite3`、`.env`、时间线等）
+- 2026-11-25 部署前备份：`/var/backups/taki-upgrade/20261125-pre-rewrite/`
   （`foundation.sqlite3` + sha256 + 旧 drop-in 副本）
-- 2026-11-25 auth TTL 变更备份：`/root/taki-upgrade-backups/20261125-auth-ttl/`
+- 2026-11-25 auth TTL 变更备份：`/var/backups/taki-upgrade/20261125-auth-ttl/`
 
 ## 5. 回滚
 
@@ -64,7 +64,7 @@ sudo systemctl daemon-reload && sudo systemctl restart taki-auth
 
 ## 6. 备注
 
-- `/root/Taki-Shiina_Bot` 里的 git checkout 是历史数据目录副本（旧 HEAD），**不参与运行**，
+- `/srv/taki-legacy/Taki-Shiina_Bot` 里的 git checkout 是历史数据目录副本（旧 HEAD），**不参与运行**，
   不要用它的代码覆盖发布目录。
 - 更早的 release 目录（`0f8a000-r1`、`chat-retry-fix-20261118`、`vision-budget-fix-20261118` 等）
   保留用于对比与回滚，不要整目录覆盖。

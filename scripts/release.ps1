@@ -36,9 +36,9 @@
         TKS_RELEASE_DIR            产物输出目录（默认 ~/Desktop/Release）
         JAVA_HOME                  JDK 17 或 21（未设置时自动探测 Android Studio 自带 JBR）
         ANDROID_HOME / ANDROID_SDK_ROOT   Android SDK（未设置时默认 %LOCALAPPDATA%\Android\Sdk）
-        TKS_ANDROID_KEYSTORE       密钥库绝对路径（默认 $HOME\1.jks）
-        TKS_ANDROID_KEYSTORE_PASS  storePassword 与 keyPassword（默认 123456，回退时会告警）
-        TKS_ANDROID_KEY_ALIAS      密钥别名（默认 "1"）
+        TKS_ANDROID_KEYSTORE       密钥库绝对路径（未设置时可从本机 TKS_Bot_Android\keystore.properties 读取 storeFile）
+        TKS_ANDROID_KEYSTORE_PASS  密钥库口令（未设置时可从 keystore.properties 读取 storePassword）
+        TKS_ANDROID_KEY_ALIAS      密钥别名（未设置时可从 keystore.properties 读取 keyAlias）
 #>
 [CmdletBinding()]
 param(
@@ -259,27 +259,30 @@ Gradle 8.13 无法在 JDK 26 等过新版本上运行（会报 Unsupported class
     #     Keystore file '...\1.jks' not found for signing config 'release'.
     # 这与其「缺密钥就退化为未签名产物」的设计意图相反。正确做法是：文件不存在时
     # **把变量清空**，让构建真正走 unsigned 分支。
-    $keystore = if ($env:TKS_ANDROID_KEYSTORE) { $env:TKS_ANDROID_KEYSTORE }
-    else { Join-Path $env:USERPROFILE '1.jks' }
+    $ksPath = $env:TKS_ANDROID_KEYSTORE
+    $ksPass = $env:TKS_ANDROID_KEYSTORE_PASS
+    $ksAlias = $env:TKS_ANDROID_KEY_ALIAS
+    $ksPropsFile = Join-Path $AndroidDir 'keystore.properties'
+    if (Test-Path -LiteralPath $ksPropsFile -PathType Leaf) {
+        foreach ($line in (Get-Content -LiteralPath $ksPropsFile -Encoding UTF8)) {
+            if ($line -match '^\s*storeFile\s*=\s*(.+)$' -and -not $ksPath) { $ksPath = $Matches[1].Trim() }
+            elseif ($line -match '^\s*storePassword\s*=\s*(.+)$' -and -not $ksPass) { $ksPass = $Matches[1].Trim() }
+            elseif ($line -match '^\s*keyAlias\s*=\s*(.+)$' -and -not $ksAlias) { $ksAlias = $Matches[1].Trim() }
+        }
+    }
 
-    if (Test-Path -LiteralPath $keystore -PathType Leaf) {
-        $env:TKS_ANDROID_KEYSTORE = $keystore
-        if (-not $env:TKS_ANDROID_KEY_ALIAS) {
-            $env:TKS_ANDROID_KEY_ALIAS = '1'
-        }
-        if (-not $env:TKS_ANDROID_KEYSTORE_PASS) {
-            $env:TKS_ANDROID_KEYSTORE_PASS = '123456'
-            Write-Warn2 "TKS_ANDROID_KEYSTORE_PASS 未设置，回退到内置默认口令（与 release.sh 一致）"
-            Write-Warn2 "生产发布建议显式设置该环境变量，不要依赖默认值"
-        }
-        Write-Ok "签名密钥：$keystore（别名 $($env:TKS_ANDROID_KEY_ALIAS)）"
+    if ($ksPath -and $ksPass -and $ksAlias -and (Test-Path -LiteralPath $ksPath -PathType Leaf)) {
+        $env:TKS_ANDROID_KEYSTORE = $ksPath
+        $env:TKS_ANDROID_KEYSTORE_PASS = $ksPass
+        $env:TKS_ANDROID_KEY_ALIAS = $ksAlias
+        Write-Ok "签名密钥：$ksPath（别名 $ksAlias）"
     }
     else {
         # 清空而非留空值：Gradle 侧是 isNullOrBlank() 判定，空字符串同样会误判为"有配置"
         Remove-Item Env:\TKS_ANDROID_KEYSTORE -ErrorAction SilentlyContinue
         Remove-Item Env:\TKS_ANDROID_KEYSTORE_PASS -ErrorAction SilentlyContinue
         Remove-Item Env:\TKS_ANDROID_KEY_ALIAS -ErrorAction SilentlyContinue
-        Write-Warn2 "未找到签名密钥 $keystore —— 已清除签名相关环境变量，将产出未签名 APK"
+        Write-Warn2 "未提供完整签名凭据（环境变量或 keystore.properties）或密钥文件不存在 —— 已清除签名环境变量，将产出未签名 APK"
         Write-Warn2 "未签名 APK 无法覆盖安装已装的 release 版"
     }
 

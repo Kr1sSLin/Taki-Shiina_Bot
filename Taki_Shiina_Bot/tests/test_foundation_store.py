@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from core.secure_storage import DataDecryptError
+from core.secure_storage import DataCorruptionError, DataDecryptError
 from services.contracts import ChatCommand, Domain, FactRef
 from services.chat_store.domain_cipher import DomainCipher
 from services.chat_store.foundation_store import FoundationStore, PermissionDenied, StorageBusy, VersionConflict
@@ -167,6 +167,7 @@ class FoundationTests(unittest.TestCase):
 
     def test_meta_read_lock_stays_retryable_and_recovers_after_unlock(self):
         with closing(sqlite3.connect(self.path, isolation_level=None)) as blocker:
+            blocker.execute("PRAGMA locking_mode=EXCLUSIVE")
             try:
                 with self.assertRaises(StorageBusy):
                     with self.store._transaction(write=False) as reader:
@@ -176,6 +177,42 @@ class FoundationTests(unittest.TestCase):
                 blocker.rollback()
         with self.store._transaction(write=False) as reader:
             self.assertTrue(self.store._meta(reader)["permissions_ready"])
+
+    def test_wal_mode_enabled_and_online_backup_works(self):
+        with closing(sqlite3.connect(self.path)) as conn:
+            mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        self.assertEqual(str(mode).lower(), "wal")
+
+        self.add_fact()
+        # In WAL mode, a reader can still read while a writer holds BEGIN IMMEDIATE.
+        with closing(sqlite3.connect(self.path, isolation_level=None)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            try:
+                self.assertEqual(self.store.read_fact("owner", "fact-1")["revision"], 1)
+            finally:
+                writer.rollback()
+
+        backup_path = str(pathlib.Path(self.temp.name) / "wal-backup.db")
+        self.store.backup(backup_path)
+        restored = FoundationStore(backup_path, self.cipher)
+        self.assertEqual(restored.read_fact("owner", "fact-1")["revision"], 1)
+        with closing(sqlite3.connect(backup_path)) as conn:
+            self.assertEqual(str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower(), "wal")
+
+    def test_enable_wal_mode_classifies_busy_and_corruption(self):
+        busy_conn = Mock()
+        busy_conn.execute.side_effect = sqlite3.OperationalError("database is locked")
+        with patch.object(self.store, "_connect", return_value=busy_conn):
+            with self.assertRaises(StorageBusy):
+                self.store._enable_wal_mode()
+        busy_conn.close.assert_called_once_with()
+
+        corrupt_conn = Mock()
+        corrupt_conn.execute.side_effect = sqlite3.DatabaseError("file is not a database")
+        with patch.object(self.store, "_connect", return_value=corrupt_conn):
+            with self.assertRaises(DataCorruptionError):
+                self.store._enable_wal_mode()
+        corrupt_conn.close.assert_called_once_with()
 
     def test_backup_new_environment_stays_closed_when_newer_disable_is_missing(self):
         self.add_fact()
@@ -277,3 +314,44 @@ class BusyTimeoutConfigTests(unittest.TestCase):
         with patch.dict(os.environ, {"FOUNDATION_BUSY_TIMEOUT": "3"}):
             store = ReliableChatStore(self.path, self.cipher)
         self.assertEqual(store.busy_timeout, 3.0)
+
+
+class SchemaMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = str(pathlib.Path(self.temp.name) / "foundation.db")
+        self.cipher = DomainCipher(b"s" * 32)
+
+    def test_ordered_schema_migration_and_unsupported_version_rejection(self):
+        from core.secure_storage import DataCorruptionError
+        import services.chat_store.foundation_store as fs_mod
+
+        store = FoundationStore(self.path, self.cipher)
+        store.put_fact("owner", "fact-1", Domain.USER_FACT, {"text": "v1-data", "enabled": True}, expected_revision=0)
+
+        def migrate_v1_to_v2(conn, meta):
+            conn.execute("CREATE TABLE IF NOT EXISTS migration_probe (k TEXT PRIMARY KEY)")
+            conn.execute("INSERT OR REPLACE INTO migration_probe VALUES ('upgraded')")
+            meta["migrated_probe"] = True
+            return meta
+
+        with patch.object(fs_mod, "CURRENT_SCHEMA_VERSION", 2), \
+                patch.dict(fs_mod._SCHEMA_MIGRATIONS, {1: migrate_v1_to_v2}, clear=True):
+            upgraded = FoundationStore(self.path, self.cipher)
+            self.assertEqual(upgraded.read_fact("owner", "fact-1")["data"]["text"], "v1-data")
+            with closing(sqlite3.connect(self.path)) as conn:
+                row = conn.execute("SELECT k FROM migration_probe").fetchone()
+                self.assertEqual(row[0], "upgraded")
+
+        # Opening a v2 DB with a v1 binary (schema > CURRENT_SCHEMA_VERSION) must fail closed.
+        with self.assertRaises(DataCorruptionError):
+            FoundationStore(self.path, self.cipher)
+
+        # Boolean or zero schema values must also be rejected.
+        bad_path = str(pathlib.Path(self.temp.name) / "bad.db")
+        bad_store = FoundationStore(bad_path, self.cipher)
+        with bad_store._transaction() as conn:
+            bad_store._set_meta(conn, {"schema": True, "permissions_ready": True})
+        with self.assertRaises(DataCorruptionError):
+            FoundationStore(bad_path, self.cipher)

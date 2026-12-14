@@ -34,8 +34,8 @@ public static partial class SelfTestHost
 
         // FR-W-NET-4 超时分级（陷阱 7）
         r.Check(g, "陷阱 7 常规 REST 超时 30s", ProtocolConstants.RestTimeoutMs == 30_000);
-        r.Check(g, "陷阱 7 互动超时 90s 且 > 60s（nginx proxy_read_timeout）",
-            ProtocolConstants.InteractionTimeoutMs == 90_000 && ProtocolConstants.InteractionTimeoutMs > 60_000);
+        r.Check(g, "陷阱 7 互动与 REST 降级超时 130s 且 > 60s（覆盖服务端外层等待 125s）",
+            ProtocolConstants.InteractionTimeoutMs == 130_000 && ProtocolConstants.InteractionTimeoutMs > 60_000);
         r.Check(g, "流式超时 150s", ProtocolConstants.StreamingTimeoutMs == 150_000);
         r.Check(g, "连通性测试超时 10s", ProtocolConstants.ConnectivityTimeoutMs == 10_000);
         r.Check(g, "主动续签阈值 60s", ProtocolConstants.ProactiveRefreshThresholdMs == 60_000);

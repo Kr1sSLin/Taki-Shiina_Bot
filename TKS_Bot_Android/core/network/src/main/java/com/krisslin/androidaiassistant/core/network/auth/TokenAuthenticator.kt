@@ -31,19 +31,37 @@ class TokenAuthenticator @Inject constructor(
             return null
         }
 
+        val authRepository = authRepositoryProvider.get()
+        val requestToken = extractBearerToken(response.request)
+        val currentToken = authRepository.getAccessToken()
+        // 并发慢请求在本地 token 已更新后才返回旧 token 的 401：直接复用最新 token 重试，跳过二次刷新
+        if (!currentToken.isNullOrBlank() && currentToken != requestToken) {
+            return response.request.newBuilder()
+                .header("Authorization", "$BEARER_PREFIX$currentToken")
+                .build()
+        }
+
         // 同步刷新 token（OkHttp Authenticator 要求同步）
         val newAccessToken = runBlocking {
-            authRepositoryProvider.get().refreshToken()
+            authRepository.refreshToken()
         }
 
         return if (newAccessToken != null) {
             response.request.newBuilder()
-                .header("Authorization", "Bearer $newAccessToken")
+                .header("Authorization", "$BEARER_PREFIX$newAccessToken")
                 .build()
         } else {
             // 刷新失败，返回 null 让原始请求失败
             null
         }
+    }
+
+    private fun extractBearerToken(request: Request): String? {
+        val header = request.header("Authorization")?.trim() ?: return null
+        if (!header.startsWith(BEARER_PREFIX, ignoreCase = true)) {
+            return null
+        }
+        return header.substring(BEARER_PREFIX.length).trim().takeIf { it.isNotEmpty() }
     }
 
     private fun responseCount(response: Response): Int {
@@ -58,5 +76,6 @@ class TokenAuthenticator @Inject constructor(
 
     companion object {
         private const val MAX_RETRY_COUNT = 2
+        private const val BEARER_PREFIX = "Bearer "
     }
 }

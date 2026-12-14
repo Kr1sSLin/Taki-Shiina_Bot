@@ -10,17 +10,17 @@
 git config --local core.hooksPath .githooks
 ```
 
-手动检查 Git 暂存区：
+手动检查工作树或 Git 暂存区：
 
 ```sh
 python scripts/privacy_check.py --staged
+python scripts/privacy_check.py --index
 python scripts/privacy_check.py
+python scripts/privacy_check.py --worktree /path/to/export-dir
 ```
 
-无参数检查全部暂存区文件；`--staged` 检查本次变更。检查直接读取暂存区
-blob，不读取可能已被修改的工作副本；输出文件位置和规则名，不输出凭据。
-CI 执行同样检查及备份迁移回归测试。这些规则针对已知敏感文件路径、常见
-凭据格式和本机用户路径，不能保证发现所有秘密，也不替代完整历史扫描。
+`--staged` 检查本次暂存区变更（直接读取 Git index blob，不读取可能已被修改的工作副本）；`--index` 检查 Git 索引全量跟踪文件；无参数或 `--worktree [DIR]` 直接扫描磁盘工作树文件（同时支持无 `.git` 的导出目录扫描）；输出文件位置和规则名，不输出凭据。
+CI 执行同样检查及备份迁移回归测试。这些规则针对已知敏感文件路径（含 `.pyc`/`.pyo`）、常见凭据格式、默认签名口令特征以及 Windows/Linux 本机用户私有路径，不能保证发现所有秘密，也不替代完整历史扫描。
 
 后端迁移开启 `DATA_BACKUP_ON_MIGRATE=1` 时，先生成
 `原文件.bak.随机后缀.enc`，使用当前 `DATA_ENC_KEY` 加密并验证可解密恢复，

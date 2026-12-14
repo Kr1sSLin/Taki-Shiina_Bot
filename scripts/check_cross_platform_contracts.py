@@ -13,8 +13,8 @@ Validates consistency between the frozen golden truth
 8) OQ-3 platform-divergent reconnect/refresh send contract:
    - Android: `OutboundMessageQueue` stages sends and flushes with the same `requestId`;
    - Linux: `chat-service.ts` rejects disconnected sends with `NOT_CONNECTED`;
-   - Windows: `ChatService*.cs` (glob-compatible with partial splits) rejects via
-     `!_wss.IsConnected` and `NoticeNotConnected = "chat.notConnected"`.
+   - Windows: `ChatService*.cs` rejects via `!_wss.IsConnected` and `NoticeNotConnected = "chat.notConnected"`;
+9) HTTP long timeouts `130_000ms` for `/interaction/send` and `/chat` across docs/Android/Linux/Windows.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ GOLDEN_JSON_REL = "design/foundation-protocol-samples.json"
 GOLDEN_DOC_REL = "design/foundation-contracts.md"
 
 _ANDROID_WS = "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/ws/OkHttpBotWebSocketClient.kt"
+_ANDROID_TIMEOUT = "TKS_Bot_Android/core/network/src/main/java/com/krisslin/androidaiassistant/core/network/InteractionTimeoutInterceptor.kt"
 _ANDROID_CHAT = "TKS_Bot_Android/feature/chat/src/main/java/com/krisslin/androidaiassistant/feature/chat"
 _ANDROID_NOTIF = "TKS_Bot_Android/core/push/src/main/java/com/krisslin/androidaiassistant/core/push/AppNotifier.kt"
 _LINUX_LEVELS = "TKS_Bot_Linux/src/shared/levels.ts"
@@ -164,18 +165,8 @@ def _check_heartbeat(root: Path, spec: dict[str, Any]) -> dict[str, Any]:
     cs_text = _read_text(root, _WIN_CONSTS, errors)
     kt_ping_s = _regex_int(kt_text, r"\.pingInterval\(\s*([0-9_]+)\s*,\s*TimeUnit\.SECONDS\s*\)")
     platforms = {
-        "python": _expect_map(
-            errors, "python",
-            {"pongPingTimestampEcho": bool(cm_text and re.search(r'pong\["pingTimestamp"\]\s*=', cm_text) and re.search(r'"type"\s*:\s*"pong"', cm_text)),
-             "pingDispatch": bool(ws_text and re.search(r'if\s+msg_type\s*==\s*"ping"\s*:.*?send_pong\(', ws_text, re.S))},
-            {"pongPingTimestampEcho": True, "pingDispatch": True},
-        ),
-        "android": _expect_map(
-            errors, "android",
-            {"startHeartbeatDelayMs": _regex_int(kt_text, r"fun\s+startHeartbeat\b.*?delay\(\s*([0-9_]+[Ll]?)\s*\)"),
-             "okHttpPingIntervalMs": (kt_ping_s * 1000) if kt_ping_s is not None else None},
-            {"startHeartbeatDelayMs": expected, "okHttpPingIntervalMs": expected},
-        ),
+        "python": _expect_map(errors, "python", {"pongPingTimestampEcho": bool(cm_text and re.search(r'pong\["pingTimestamp"\]\s*=', cm_text) and re.search(r'"type"\s*:\s*"pong"', cm_text)), "pingDispatch": bool(ws_text and re.search(r'if\s+msg_type\s*==\s*"ping"\s*:.*?send_pong\(', ws_text, re.S))}, {"pongPingTimestampEcho": True, "pingDispatch": True}),
+        "android": _expect_map(errors, "android", {"startHeartbeatDelayMs": _regex_int(kt_text, r"fun\s+startHeartbeat\b.*?delay\(\s*([0-9_]+[Ll]?)\s*\)"), "okHttpPingIntervalMs": (kt_ping_s * 1000) if kt_ping_s is not None else None}, {"startHeartbeatDelayMs": expected, "okHttpPingIntervalMs": expected}),
         "linux": _expect_map(errors, "linux", {"HEARTBEAT_INTERVAL_MS": _ts_proto_int(proto, "HEARTBEAT_INTERVAL_MS")}, {"HEARTBEAT_INTERVAL_MS": expected}),
         "windows": _expect_map(errors, "windows", {"HeartbeatIntervalMs": _cs_const_int(cs_text, "HeartbeatIntervalMs")}, {"HeartbeatIntervalMs": expected}),
     }
@@ -225,38 +216,31 @@ def _check_image_budget(root: Path, spec: dict[str, Any]) -> dict[str, Any]:
     kt_text = _read_text(root, f"{_ANDROID_CHAT}/ChatImageAttachmentManager.kt", errors)
     kt_dl = re.search(r"if\s*\(\s*mime\s*!=([^)]+)\)", kt_text or "")
     kt_up = re.search(r"if\s*\(\s*mimeType\s*!=([^)]+)\)", kt_text or "")
-    android_data = _expect_map(
-        errors, "android",
-        {"MAX_IMAGE_BYTES": _regex_int(kt_text, r"\bconst\s+val\s+MAX_IMAGE_BYTES\s*=\s*([^\n]+)"),
-         "MAX_OUTGOING_IMAGE_BYTES": _regex_int(kt_text, r"\bconst\s+val\s+MAX_OUTGOING_IMAGE_BYTES\s*=\s*([^\n]+)"),
-         "historyImageCountMax": _regex_int(kt_text, r"imageCount\s*!in\s*1\.\.(\d+)"),
-         "selectedImagesTakeMax": _regex_int(kt_text, r"selectedImages\.take\(\s*(\d+)\s*\)"),
-         "downloadAllowedMimeTypes": sorted(set(_MIME_STR_RE.findall(kt_dl.group(1)))) if kt_dl else None,
-         "uploadAllowedMimeTypes": sorted(set(_MIME_STR_RE.findall(kt_up.group(1)))) if kt_up else None},
-        {"MAX_IMAGE_BYTES": exp_single, "MAX_OUTGOING_IMAGE_BYTES": exp_inline, "historyImageCountMax": exp_count,
-         "selectedImagesTakeMax": exp_count, "downloadAllowedMimeTypes": exp_mimes, "uploadAllowedMimeTypes": exp_mimes},
-    )
+    android_data = _expect_map(errors, "android", {
+        "MAX_IMAGE_BYTES": _regex_int(kt_text, r"\bconst\s+val\s+MAX_IMAGE_BYTES\s*=\s*([^\n]+)"),
+        "MAX_OUTGOING_IMAGE_BYTES": _regex_int(kt_text, r"\bconst\s+val\s+MAX_OUTGOING_IMAGE_BYTES\s*=\s*([^\n]+)"),
+        "historyImageCountMax": _regex_int(kt_text, r"imageCount\s*!in\s*1\.\.(\d+)"),
+        "selectedImagesTakeMax": _regex_int(kt_text, r"selectedImages\.take\(\s*(\d+)\s*\)"),
+        "downloadAllowedMimeTypes": sorted(set(_MIME_STR_RE.findall(kt_dl.group(1)))) if kt_dl else None,
+        "uploadAllowedMimeTypes": sorted(set(_MIME_STR_RE.findall(kt_up.group(1)))) if kt_up else None,
+    }, {"MAX_IMAGE_BYTES": exp_single, "MAX_OUTGOING_IMAGE_BYTES": exp_inline, "historyImageCountMax": exp_count, "selectedImagesTakeMax": exp_count, "downloadAllowedMimeTypes": exp_mimes, "uploadAllowedMimeTypes": exp_mimes})
 
     proto = _extract_ts_protocol(_read_text(root, _LINUX_LEVELS, errors))
     ts_mime_m = re.search(r"\bALLOWED_IMAGE_MIME\s*:\s*\[([^\]]+)\]", proto or "")
-    linux_data = _expect_map(
-        errors, "linux",
-        {"MAX_IMAGE_COUNT": _ts_proto_int(proto, "MAX_IMAGE_COUNT"), "MAX_IMAGE_BYTES": _ts_proto_int(proto, "MAX_IMAGE_BYTES"),
-         "MAX_INLINE_IMAGE_BYTES": _ts_proto_int(proto, "MAX_INLINE_IMAGE_BYTES"),
-         "ALLOWED_IMAGE_MIME": sorted(set(_QUOTED_STR_RE.findall(ts_mime_m.group(1)))) if ts_mime_m else None},
-        {"MAX_IMAGE_COUNT": exp_count, "MAX_IMAGE_BYTES": exp_single, "MAX_INLINE_IMAGE_BYTES": exp_inline, "ALLOWED_IMAGE_MIME": exp_mimes},
-    )
+    linux_data = _expect_map(errors, "linux", {
+        "MAX_IMAGE_COUNT": _ts_proto_int(proto, "MAX_IMAGE_COUNT"), "MAX_IMAGE_BYTES": _ts_proto_int(proto, "MAX_IMAGE_BYTES"),
+        "MAX_INLINE_IMAGE_BYTES": _ts_proto_int(proto, "MAX_INLINE_IMAGE_BYTES"),
+        "ALLOWED_IMAGE_MIME": sorted(set(_QUOTED_STR_RE.findall(ts_mime_m.group(1)))) if ts_mime_m else None,
+    }, {"MAX_IMAGE_COUNT": exp_count, "MAX_IMAGE_BYTES": exp_single, "MAX_INLINE_IMAGE_BYTES": exp_inline, "ALLOWED_IMAGE_MIME": exp_mimes})
 
     cs_text = _read_text(root, _WIN_CONSTS, errors)
     cs_mime_m = re.search(r"\bAllowedImageMime\s*=\s*(?:\[([^\]]+)\]|new(?:\s+string\[\])?\s*\{([^}]+)\})", cs_text or "")
     cs_mime_body = (cs_mime_m.group(1) or cs_mime_m.group(2)) if cs_mime_m else None
-    win_data = _expect_map(
-        errors, "windows",
-        {"MaxImageCount": _cs_const_int(cs_text, "MaxImageCount"), "MaxImageBytes": _cs_const_int(cs_text, "MaxImageBytes"),
-         "MaxInlineImageBytes": _cs_const_int(cs_text, "MaxInlineImageBytes"), "MaxTotalAttachmentBytes": _cs_const_int(cs_text, "MaxTotalAttachmentBytes"),
-         "AllowedImageMime": sorted(set(_QUOTED_STR_RE.findall(cs_mime_body))) if cs_mime_body is not None else None},
-        {"MaxImageCount": exp_count, "MaxImageBytes": exp_single, "MaxInlineImageBytes": exp_inline, "MaxTotalAttachmentBytes": exp_desktop, "AllowedImageMime": exp_mimes},
-    )
+    win_data = _expect_map(errors, "windows", {
+        "MaxImageCount": _cs_const_int(cs_text, "MaxImageCount"), "MaxImageBytes": _cs_const_int(cs_text, "MaxImageBytes"),
+        "MaxInlineImageBytes": _cs_const_int(cs_text, "MaxInlineImageBytes"), "MaxTotalAttachmentBytes": _cs_const_int(cs_text, "MaxTotalAttachmentBytes"),
+        "AllowedImageMime": sorted(set(_QUOTED_STR_RE.findall(cs_mime_body))) if cs_mime_body is not None else None,
+    }, {"MaxImageCount": exp_count, "MaxImageBytes": exp_single, "MaxInlineImageBytes": exp_inline, "MaxTotalAttachmentBytes": exp_desktop, "AllowedImageMime": exp_mimes})
     return _result("image_budget", budget, {"python": py_data, "android": android_data, "linux": linux_data, "windows": win_data}, errors)
 
 
@@ -274,12 +258,7 @@ def _check_cursor_reset_code(root: Path, spec: dict[str, Any]) -> dict[str, Any]
     platforms = {
         "python": _expect_map(errors, "python", {"history_media": _regex_int(py_text, r'except\s+HistoryCursorReset\s*:.*?response_body\(\s*(\d+)\s*,.*?"cursor_reset_required"')}, {"history_media": expected}),
         "android": _expect_map(errors, "android", {"ChatTimelineSynchronizer": _regex_int(kt_text, r"code\s*==\s*(\d+)\s*&&\s*resets\+\+\s*==\s*0")}, {"ChatTimelineSynchronizer": expected}),
-        "linux": _expect_map(
-            errors, "linux",
-            {"chatService": _regex_int(ts_text, r"error\.code\s*===\s*(\d+)\s*&&\s*resets\+\+\s*===\s*0"),
-             "mockServer": _regex_int(mock_text, r"""['"]cursor_reset_required['"]\s*\}\s*,\s*undefined\s*,\s*(\d+)""")},
-            {"chatService": expected, "mockServer": expected},
-        ),
+        "linux": _expect_map(errors, "linux", {"chatService": _regex_int(ts_text, r"error\.code\s*===\s*(\d+)\s*&&\s*resets\+\+\s*===\s*0"), "mockServer": _regex_int(mock_text, r"""['"]cursor_reset_required['"]\s*\}\s*,\s*undefined\s*,\s*(\d+)""")}, {"chatService": expected, "mockServer": expected}),
         "windows": _expect_map(errors, "windows", {"ProtocolConstants": cs_const_val, "SyncService": cs_sync_val}, {"ProtocolConstants": expected, "SyncService": expected}),
     }
     return _result("cursor_reset_code", expected, platforms, errors)
@@ -395,12 +374,9 @@ def _check_reconnect_send_policy(root: Path, spec: dict[str, Any]) -> dict[str, 
 
     kt_queue, kt_coord = _read_text(root, f"{_ANDROID_CHAT}/OutboundMessageQueue.kt", errors), _read_text(root, f"{_ANDROID_CHAT}/ChatSessionCoordinator.kt", errors)
     android_ok = bool(
-        kt_queue and kt_coord
-        and re.search(r"\bclass\s+OutboundMessageQueue\b", kt_queue)
-        and re.search(r"\bfun\s+enqueue\s*\(\s*requestId\s*:\s*String", kt_queue)
-        and re.search(r"\bsuspend\s+fun\s+flush\s*\(", kt_queue)
-        and re.search(r"\boutboundQueue\.enqueue\s*\(", kt_coord)
-        and re.search(r"\boutboundQueue\.flush\s*\(", kt_coord)
+        kt_queue and kt_coord and re.search(r"\bclass\s+OutboundMessageQueue\b", kt_queue)
+        and re.search(r"\bfun\s+enqueue\s*\(\s*requestId\s*:\s*String", kt_queue) and re.search(r"\bsuspend\s+fun\s+flush\s*\(", kt_queue)
+        and re.search(r"\boutboundQueue\.enqueue\s*\(", kt_coord) and re.search(r"\boutboundQueue\.flush\s*\(", kt_coord)
     )
     _expect_eq(errors, "android.OQ3.outboundQueueVerified", android_ok, True)
 
@@ -417,13 +393,45 @@ def _check_reconnect_send_policy(root: Path, spec: dict[str, Any]) -> dict[str, 
         errors.append("windows.OQ3: no ChatService*.cs files found")
     _expect_eq(errors, "windows.OQ3.hasNoticeNotConnectedConst", has_const, True)
     _expect_eq(errors, "windows.OQ3.hasIsConnectedGuard", has_guard, True)
-    platforms = {
-        "docs": {"file": GOLDEN_DOC_REL, "missingTokens": doc_missing},
-        "android": {"policy": policy.get("android"), "outboundQueueVerified": android_ok},
-        "linux": {"policy": policy.get("linux"), "rejectNotConnectedVerified": linux_ok},
-        "windows": {"policy": policy.get("windows"), "matchedFiles": win_rels, "hasNoticeNotConnectedConst": has_const, "hasIsConnectedGuard": has_guard},
-    }
+    platforms = {"docs": {"file": GOLDEN_DOC_REL, "missingTokens": doc_missing}, "android": {"policy": policy.get("android"), "outboundQueueVerified": android_ok}, "linux": {"policy": policy.get("linux"), "rejectNotConnectedVerified": linux_ok}, "windows": {"policy": policy.get("windows"), "matchedFiles": win_rels, "hasNoticeNotConnectedConst": has_const, "hasIsConnectedGuard": has_guard}}
     return _result("reconnect_send_policy", policy, platforms, errors)
+
+
+def _check_http_long_timeouts(root: Path, spec: dict[str, Any]) -> dict[str, Any]:
+    expected_ms, errors = 130_000, []
+    golden = _expect_map(errors, "golden", {"interactionTimeoutMs": int(spec["interactionTimeoutMs"]), "httpChatTimeoutMs": int(spec["httpChatTimeoutMs"])}, {"interactionTimeoutMs": expected_ms, "httpChatTimeoutMs": expected_ms})
+    doc_text = _read_text(root, GOLDEN_DOC_REL, errors)
+    doc_ok = bool(doc_text and "130_000 ms" in doc_text)
+    _expect_eq(errors, "docs.foundation-contracts.md.has130000ms", doc_ok, True)
+    kt_text = _read_text(root, _ANDROID_TIMEOUT, errors)
+    kt_if = re.search(r"if\s*\((.*?)\)\s*\{[^}]*\.withReadTimeout\(\s*([0-9_]+)\s*,\s*TimeUnit\.SECONDS\s*\)", kt_text or "", re.S)
+    kt_cond, kt_s = (kt_if.group(1), _eval_int_expr(kt_if.group(2))) if kt_if else ("", None)
+    android_data = _expect_map(errors, "android", {
+        "readTimeoutMs": (kt_s * 1000) if kt_s is not None else None,
+        "matchesPost": bool(re.search(r'request\.method\s*==\s*"POST"', kt_cond)),
+        "matchesInteractionSend": bool(re.search(r'endsWith\(\s*"/interaction/send"\s*\)', kt_cond)),
+        "matchesChat": bool(re.search(r'endsWith\(\s*"/chat"\s*\)', kt_cond)),
+    }, {"readTimeoutMs": expected_ms, "matchesPost": True, "matchesInteractionSend": True, "matchesChat": True})
+    proto = _extract_ts_protocol(_read_text(root, _LINUX_LEVELS, errors))
+    ts_gami = _read_text(root, "TKS_Bot_Linux/src/main/core/gamification/gamification-service.ts", errors)
+    ts_chat = _read_text(root, "TKS_Bot_Linux/src/main/core/chat/chat-service.ts", errors)
+    gami_body = m.group(0) if (m := re.search(r"\basync\s+interactionSend\b.*?\n  \}", ts_gami or "", re.S)) else ""
+    chat_body = m.group(0) if (m := re.search(r"\basync\s+sendViaRest\b.*?\n  \}", ts_chat or "", re.S)) else ""
+    linux_data = _expect_map(errors, "linux", {
+        "INTERACTION_TIMEOUT_MS": _ts_proto_int(proto, "INTERACTION_TIMEOUT_MS"),
+        "gamificationInteractionSend": bool(re.search(r"""['"]interaction/send['"]\s*,\s*\{(?:[^{}]|\{[^{}]*\})*\btimeoutMs\s*:\s*PROTOCOL\.INTERACTION_TIMEOUT_MS\b""", gami_body, re.S)),
+        "chatSendViaRest": bool(re.search(r"""rest\.request\s*(?:<[^>]*>)?\s*\(\s*['"]chat['"]\s*,\s*\{(?:[^{}]|\{[^{}]*\})*\btimeoutMs\s*:\s*PROTOCOL\.INTERACTION_TIMEOUT_MS\b""", chat_body, re.S)),
+    }, {"INTERACTION_TIMEOUT_MS": expected_ms, "gamificationInteractionSend": True, "chatSendViaRest": True})
+    cs_consts = _read_text(root, _WIN_CONSTS, errors)
+    cs_gami = _read_text(root, "TKS_Bot_Windows/TKSDesktop/Core/Services/GamificationService.cs", errors)
+    cs_adapter = _read_text(root, "TKS_Bot_Windows/TKSDesktop/Core/Network/TransportPortAdapters.cs", errors)
+    win_data = _expect_map(errors, "windows", {
+        "InteractionTimeoutMs": _cs_const_int(cs_consts, "InteractionTimeoutMs"),
+        "gamificationSendInteraction": bool(cs_gami and re.search(r"\b_port\.SendInteractionAsync\s*\([^;]*\bProtocolConstants\.InteractionTimeoutMs\b", cs_gami, re.S)),
+        "transportSendChat": bool(cs_adapter and re.search(r'\bSendChatAsync\b[^{]*\{[^}]*_rest\.PostAsync\s*(?:<[^>]*>)?\s*\(\s*"/chat"\s*,[^;]*\bProtocolConstants\.InteractionTimeoutMs\b', cs_adapter, re.S)),
+    }, {"InteractionTimeoutMs": expected_ms, "gamificationSendInteraction": True, "transportSendChat": True})
+    return _result("http_long_timeouts_ms", {"interactionTimeoutMs": expected_ms, "httpChatTimeoutMs": expected_ms},
+                   {"golden": golden, "docs": {"file": GOLDEN_DOC_REL, "has130000ms": doc_ok}, "android": android_data, "linux": linux_data, "windows": win_data}, errors)
 
 
 def _golden_failure(root: Path, expected: Any, errors: list[str]) -> dict[str, Any]:
@@ -444,14 +452,14 @@ def check_contracts(root: Path = DEFAULT_ROOT) -> dict[str, Any]:
     if spec is None:
         return _golden_failure(root, "valid crossPlatformConstants", golden_errors)
 
-    required = ("heartbeatIntervalMs", "streamingTimeoutMs", "imageBudget", "cursorResetCode", "historySeparator", "notificationIds", "recoveryActions", "clientMappedRecoveryActions", "reconnectSendPolicy")
+    required = ("heartbeatIntervalMs", "streamingTimeoutMs", "interactionTimeoutMs", "httpChatTimeoutMs", "imageBudget", "cursorResetCode", "historySeparator", "notificationIds", "recoveryActions", "clientMappedRecoveryActions", "reconnectSendPolicy")
     if missing := [k for k in required if k not in spec]:
         return _golden_failure(root, list(required), [f"missing golden keys: {missing}"])
 
     checks = [
         _check_heartbeat(root, spec), _check_streaming_timeout(root, spec), _check_image_budget(root, spec),
         _check_cursor_reset_code(root, spec), _check_history_separator(root, spec), _check_notification_ids(root, spec),
-        _check_recovery_actions(root, spec), _check_reconnect_send_policy(root, spec),
+        _check_recovery_actions(root, spec), _check_reconnect_send_policy(root, spec), _check_http_long_timeouts(root, spec),
     ]
     passed = sum(1 for item in checks if item["ok"])
     return {"ok": passed == len(checks), "root": str(root), "golden_source": GOLDEN_JSON_REL, "summary": {"total": len(checks), "passed": passed, "failed": len(checks) - passed}, "checks": checks}

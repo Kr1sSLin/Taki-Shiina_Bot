@@ -69,19 +69,41 @@ bash scripts/setup-backend.sh --non-interactive
 
 ## 公网接入
 
-成功的本机健康检查不代表已经提供公网 HTTPS。服务器已有 Nginx/Caddy 时，将所有普通 HTTP 路径和 `/ws/chat` 转发到统一端口；WebSocket 需要 Upgrade。以下内容放进**已有 HTTPS Nginx server 块**，端口与 `.env` 保持一致：
+成功的本机健康检查不代表已经提供公网 HTTPS。服务器已有 Nginx/Caddy 时，将所有普通 HTTP 路径和 `/ws/chat` 转发到统一端口；WebSocket 需要 Upgrade。先在 Nginx `http { ... }` 块（如 `/etc/nginx/conf.d/tks-ratelimit.conf`）声明登录限流区域：
 
 ```nginx
+limit_req_zone $binary_remote_addr zone=tks_login:10m rate=5r/m;
+```
+
+再将以下内容放进**已有 HTTPS Nginx server 块**，端口与 `.env` 保持一致：
+
+```nginx
+client_max_body_size 25m;
+
 # 运维接口不经公网代理，避免后端把代理请求误判为本机访问。
 location = /internal { return 403; }
 location ^~ /internal/ { return 403; }
 location = /api/v1/admin { return 403; }
 location ^~ /api/v1/admin/ { return 403; }
 
+# 登录入口按客户端 IP 限流，防暴力破解。
+location = /api/v1/auth/login {
+    limit_req zone=tks_login burst=10 nodelay;
+    proxy_pass http://127.0.0.1:8000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
 location / {
     proxy_pass http://127.0.0.1:8000;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Authorization $http_authorization;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
@@ -91,13 +113,15 @@ location / {
 }
 ```
 
-保留现有域名、证书、上传限制等配置，检查后重载：
+保留现有域名、证书等配置，检查后重载：
 
 ```bash
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-客户端 HTTP 地址指向 `https://你的域名`，WebSocket 指向 `wss://你的域名/ws/chat`。云安全组/防火墙按反代需要开放 HTTPS 端口，不需要开放后端 8000。脚本不申请证书、不更改防火墙或现有反代。
+客户端 HTTP 地址指向 `https://你的域名`，WebSocket 指向 `wss://你的域名/ws/chat`。运维核查提示：
+- **安全组与防火墙**：仅按反代需要开放 HTTPS（443）等必要端口，**严禁向公网暴露 `8000–8002`**（含统一入口 8000 及旧拆分服务端口 8001/8002）；脚本不申请证书、不更改防火墙或现有反代。
+- **SSH 加固**：在确认密钥登录可用后，检查 `/etc/ssh/sshd_config`（及 `/etc/ssh/sshd_config.d/*.conf`）已配置 `PasswordAuthentication no`（可通过 `sudo sshd -T | grep passwordauthentication` 复核），降低公网密码爆破风险。
 
 ## 常用命令
 

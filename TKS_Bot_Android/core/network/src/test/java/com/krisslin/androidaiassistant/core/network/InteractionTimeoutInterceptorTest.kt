@@ -43,13 +43,28 @@ class InteractionTimeoutInterceptorTest {
     }
 
     @Test
+    fun `http chat post aligns read timeout to 130 seconds`() {
+        val request = Request.Builder().url("https://example.test/api/v1/chat")
+            .post("{}".toRequestBody()).build()
+        val chain = RecordingChain(request)
+        InteractionTimeoutInterceptor().intercept(chain).close()
+        assertEquals(130_000, chain.effectiveReadTimeout)
+    }
+
+    @Test
     fun `other requests retain original timeout`() {
-        for ((path, method) in listOf("/api/v1/points/history" to "GET", "/api/v1/chat" to "POST", "/api/v1/interaction/send" to "GET")) {
+        for ((path, method) in listOf(
+            "/api/v1/points/history" to "GET",
+            "/api/v1/chat" to "GET",
+            "/api/v1/chat/history" to "GET",
+            "/api/v1/interaction/send" to "GET",
+            "/api/v1/auth/refresh" to "POST"
+        )) {
             val request = Request.Builder().url("https://example.test$path")
                 .method(method, if (method == "POST") "{}".toRequestBody() else null).build()
             val chain = RecordingChain(request)
             InteractionTimeoutInterceptor().intercept(chain).close()
-            assertEquals(path, 30_000, chain.effectiveReadTimeout)
+            assertEquals("$method $path", 30_000, chain.effectiveReadTimeout)
         }
     }
 }

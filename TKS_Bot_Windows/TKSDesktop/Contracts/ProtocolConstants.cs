@@ -46,11 +46,11 @@ public static class ProtocolConstants
     public const int RestTimeoutMs = 30_000;
 
     /// <summary>
-    /// 互动 POST /interaction/send 超时 90 秒。
-    /// ⚠️ **必须 &gt; 60 秒**：nginx `proxy_read_timeout` 为 60s，而服务端最长约 40s
-    /// （25s 合并等待 + 15s AI 兜底）。取小于 60s 会在服务端仍在工作时误判失败。
+    /// 互动 POST /interaction/send 与 REST 降级 POST /chat 超时 130 秒。
+    /// ⚠️ **必须 &gt; 60 秒且覆盖服务端外层等待 125 秒**：服务端单轮截止 120s、外层等待 125s，
+    /// 取 130s 防止服务端扣费落库前客户端提前超时报错。
     /// </summary>
-    public const int InteractionTimeoutMs = 90_000;
+    public const int InteractionTimeoutMs = 130_000;
 
     /// <summary>流式回复整轮超时 150 秒；**每收到一个 delta 重置计时**（PRD FR-W-CHAT-8）。</summary>
     public const int StreamingTimeoutMs = 150_000;

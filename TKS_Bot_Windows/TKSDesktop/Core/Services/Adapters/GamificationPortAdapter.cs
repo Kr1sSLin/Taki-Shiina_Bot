@@ -100,7 +100,7 @@ public sealed class GamificationPortAdapter : IGamificationPort
             Text = string.IsNullOrWhiteSpace(text) ? null : text,
         };
 
-        // ⚠️ 超时由调用方传 InteractionTimeoutMs（90s）—— 必须 > nginx 的 60s（陷阱 7）。
+        // ⚠️ 超时由调用方传 InteractionTimeoutMs（130s）—— 必须 > nginx 的 60s 且覆盖服务端外层等待 125s（陷阱 7）。
         return WrapAsync(_rest.PostAsync<InteractionSendDataDto>(
             "/interaction/send", body, timeoutMs, cancellationToken: cancellationToken));
     }

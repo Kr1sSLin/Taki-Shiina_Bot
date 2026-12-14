@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import hmac
+import ipaddress
 import random
 import time
 from typing import TYPE_CHECKING, Any
@@ -356,14 +358,33 @@ async def _scene_refresh_scheduler_impl(ctx: WsApiContext) -> None:
         await asyncio.sleep(30)
 
 
+_INTERNAL_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+_PROXY_HEADERS: frozenset[str] = frozenset({"x-forwarded-for", "x-real-ip", "forwarded"})
+
+
+def _is_loopback_host(host: str) -> bool:
+    candidate = host.strip().lower()
+    if candidate in _INTERNAL_LOOPBACK_HOSTS:
+        return True
+    try:
+        return bool(candidate) and ipaddress.ip_address(candidate).is_loopback
+    except ValueError:
+        return False
+
+
 async def _internal_scene_refresh_impl(
     ctx: WsApiContext, request: Request, x_internal_token: str | None, user_id: str | None
 ) -> dict[str, Any]:
-    client_host = (request.client.host if request.client else "") or ""
-    if client_host not in ("127.0.0.1", "::1", "localhost"):
+    if any(name.lower() in _PROXY_HEADERS for name in request.headers.keys()):
+        raise HTTPException(status_code=403, detail="内部接口禁止经反向代理转发访问")
+    client_host = (request.client.host if request.client is not None else "") or ""
+    if not _is_loopback_host(client_host):
         raise HTTPException(status_code=403, detail="仅允许本机调用")
-    allowed = {token for token in (ctx.BOT_WS_TOKEN, ctx.BOT_HTTP_TOKEN) if token}
-    if not allowed or (x_internal_token or "").strip() not in allowed:
+    supplied = (x_internal_token or "").strip()
+    allowed = [str(token) for token in (ctx.BOT_WS_TOKEN, ctx.BOT_HTTP_TOKEN) if token]
+    if not supplied or not allowed or not any(
+        hmac.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")) for token in allowed
+    ):
         raise HTTPException(status_code=401, detail="内部 token 无效")
     if user_id:
         scene = await ctx.prompt_service.refresh_scene(user_id)

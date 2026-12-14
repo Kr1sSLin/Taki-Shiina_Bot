@@ -24,6 +24,8 @@ from services.security.privacy import scrub_locations
 # SQL 超时默认 0.5s；生产可用 FOUNDATION_BUSY_TIMEOUT 调大以吸收 fsync 尖峰。
 DEFAULT_BUSY_TIMEOUT = 0.5
 BUSY_TIMEOUT_ENV = "FOUNDATION_BUSY_TIMEOUT"
+CURRENT_SCHEMA_VERSION = 1
+_SCHEMA_MIGRATIONS: dict[int, Callable[[sqlite3.Connection, dict[str, Any]], dict[str, Any]]] = {}
 
 
 def _busy_timeout_from_environment() -> float:
@@ -86,13 +88,30 @@ class FoundationStore:
         self.busy_timeout = busy_timeout
         self.clock = clock
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self._enable_wal_mode()
         with self._transaction() as conn:
             tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             if not tables:
                 for statement in _SCHEMA:
                     conn.execute(statement)
-                self._set_meta(conn, {"schema": 1, "permissions_ready": True})
-            self._meta(conn)  # Authenticate before accepting any writes on reopen.
+                self._set_meta(conn, {"schema": CURRENT_SCHEMA_VERSION, "permissions_ready": True})
+            meta = self._meta(conn)  # Authenticate before accepting any writes on reopen.
+            self._migrate_schema_if_needed(conn, meta)
+
+    def _enable_wal_mode(self) -> None:
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = self._connect()
+            conn.execute("PRAGMA journal_mode=WAL").fetchone()
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                raise StorageBusy("SQL lock wait exceeded") from exc
+            raise
+        except sqlite3.DatabaseError as exc:
+            raise DataCorruptionError("invalid foundation database") from exc
+        finally:
+            if conn is not None:
+                conn.close()
 
     def _connect(self):
         conn = sqlite3.connect(self.path, timeout=self.busy_timeout, isolation_level=None)
@@ -139,9 +158,31 @@ class FoundationStore:
         if row is None:
             raise DataCorruptionError("database encryption marker missing")
         value = self.cipher.decrypt(Domain.DERIVED, "system", "format", row["body"])
-        if value.get("schema") != 1:
+        if not isinstance(value, dict):
+            raise DataCorruptionError("unsupported SQL schema")
+        schema = value.get("schema")
+        if type(schema) is not int or schema < 1 or schema > CURRENT_SCHEMA_VERSION:
             raise DataCorruptionError("unsupported SQL schema")
         return value
+
+    def _migrate_schema_if_needed(self, conn: sqlite3.Connection, meta: dict[str, Any]) -> dict[str, Any]:
+        version = meta["schema"]
+        if version >= CURRENT_SCHEMA_VERSION:
+            return meta
+        current = dict(meta)
+        while version < CURRENT_SCHEMA_VERSION:
+            migrator = _SCHEMA_MIGRATIONS.get(version)
+            if migrator is None:
+                raise DataCorruptionError("unsupported SQL schema")
+            migrated = migrator(conn, dict(current))
+            if not isinstance(migrated, dict):
+                raise DataCorruptionError("unsupported SQL schema")
+            next_version = version + 1
+            current = dict(migrated)
+            current["schema"] = next_version
+            self._set_meta(conn, current)
+            version = next_version
+        return current
 
     def _set_meta(self, conn: sqlite3.Connection, data: dict[str, Any]):
         body = self.cipher.encrypt(Domain.DERIVED, "system", "format", data)

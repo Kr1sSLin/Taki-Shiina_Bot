@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import base64
 from collections import Counter
+import hmac
 import importlib
 import json
 import os
@@ -282,6 +284,143 @@ assert importlib.import_module("Taki_Shiina_Bot.entrypoints.main").app
         self.assertEqual(client.get("/api/v1/settings/proactive").status_code, 401)
         self.assertEqual(client.put("/api/v1/settings/proactive", json={"enabled": False}).status_code, 401)
 
+    def test_internal_scene_refresh_rejects_proxy_headers_and_non_loopback(self):
+        from unittest.mock import AsyncMock
+        from api.ws import chat_ws_router
+
+        valid_headers = {"X-Internal-Token": unified_api.ws_api.BOT_WS_TOKEN}
+        client = TestClient(unified_api.app)
+        for header, value in (
+            ("X-Forwarded-For", "198.51.100.7"),
+            ("X-Real-IP", "198.51.100.7"),
+            ("Forwarded", "for=198.51.100.7"),
+        ):
+            with self.subTest(header=header):
+                resp = client.post(
+                    "/internal/scene/refresh",
+                    headers={**valid_headers, header: value},
+                )
+                self.assertEqual(resp.status_code, 403)
+                self.assertEqual(resp.json()["detail"], "内部接口禁止经反向代理转发访问")
+
+        remote_client = TestClient(unified_api.app, client=("198.51.100.8", 43210))
+        denied = remote_client.post("/internal/scene/refresh", headers=valid_headers)
+        self.assertEqual(denied.status_code, 403)
+
+        loopback_client = TestClient(unified_api.app, client=("127.0.0.2", 43210))
+        with patch.object(unified_api.ws_api.prompt_service, "refresh_scene", AsyncMock(return_value="晴朗")), \
+             patch.object(chat_ws_router.hmac, "compare_digest", wraps=hmac.compare_digest) as cmp_spy:
+            ok_resp = loopback_client.post(
+                "/internal/scene/refresh",
+                params={"userId": "u1"},
+                headers=valid_headers,
+            )
+            bad_resp = loopback_client.post(
+                "/internal/scene/refresh",
+                params={"userId": "u1"},
+                headers={"X-Internal-Token": "wrong-token"},
+            )
+        self.assertEqual(ok_resp.status_code, 200, ok_resp.text)
+        self.assertEqual(ok_resp.json()["data"]["scene"], "晴朗")
+        self.assertEqual(bad_resp.status_code, 401)
+        self.assertGreaterEqual(cmp_spy.call_count, 2)
+
+
+class AlertSenderAsyncTestCase(unittest.TestCase):
+    def test_alert_sender_has_no_requests_dependency(self):
+        source = (Path(PACKAGE_ROOT) / "core" / "alert_sender.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        imported: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        self.assertNotIn("requests", imported)
+        self.assertIn("httpx", imported)
+
+    def test_send_alert_non_blocking_in_running_loop_and_sync_without_loop(self):
+        import httpx
+        from core import alert_sender
+
+        class _FakeResponse:
+            def __init__(self, status_code: int = 200, payload: dict | None = None):
+                self.status_code = status_code
+                self._payload = payload if payload is not None else {"code": 0}
+
+            def json(self) -> dict:
+                return self._payload
+
+        recorded_calls: list[tuple[float | None, str, dict]] = []
+        release_event: asyncio.Event | None = None
+        fail_next = False
+        next_response = _FakeResponse()
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, timeout=None, **kwargs):
+                self._timeout = timeout
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def post(self, url: str, json: dict | None = None, headers: dict | None = None):
+                recorded_calls.append((self._timeout, url, json or {}))
+                if release_event is not None:
+                    await release_event.wait()
+                if fail_next:
+                    raise httpx.ConnectError("synthetic network down")
+                return next_response
+
+        async def exercise_running_loop() -> None:
+            nonlocal release_event, fail_next
+            release_event = asyncio.Event()
+            ok = alert_sender.send_alert("loop-event", bypass_rate_limit=False)
+            self.assertTrue(ok)
+            self.assertEqual(len(alert_sender._pending_tasks), 1)
+            # Rate limit blocks immediate repeat
+            self.assertFalse(alert_sender.send_alert("rate-limited", bypass_rate_limit=False))
+            # Release blocked HTTP call and await background task completion
+            release_event.set()
+            await asyncio.gather(*list(alert_sender._pending_tasks))
+            await asyncio.sleep(0)
+            self.assertEqual(len(alert_sender._pending_tasks), 0)
+
+            # Background network errors are caught cleanly
+            fail_next = True
+            self.assertTrue(alert_sender.send_alert("net-fail", bypass_rate_limit=True))
+            results = await asyncio.gather(*list(alert_sender._pending_tasks))
+            self.assertEqual(results, [False])
+            await asyncio.sleep(0)
+            self.assertEqual(len(alert_sender._pending_tasks), 0)
+
+            # Direct async API
+            fail_next = False
+            self.assertTrue(await alert_sender.send_alert_async("direct-async", bypass_rate_limit=True))
+
+        with patch.object(alert_sender, "FEISHU_WEBHOOK_URL", "https://open.feishu.cn/open-apis/bot/v2/hook/test"), \
+             patch.object(alert_sender, "_dotenv_loaded", True), \
+             patch.object(alert_sender, "_last_send_time", None), \
+             patch.object(alert_sender.httpx, "AsyncClient", _FakeAsyncClient):
+            asyncio.run(exercise_running_loop())
+
+            # Synchronous call with no running event loop returns actual HTTP result
+            release_event = None
+            fail_next = False
+            next_response = _FakeResponse(status_code=200, payload={"code": 0})
+            self.assertTrue(alert_sender.send_alert("sync-ok", bypass_rate_limit=True))
+
+            next_response = _FakeResponse(status_code=500, payload={"code": 1})
+            self.assertFalse(alert_sender.send_alert("sync-500", bypass_rate_limit=True))
+
+            fail_next = True
+            self.assertFalse(alert_sender.send_alert("sync-err", bypass_rate_limit=True))
+
+        self.assertGreaterEqual(len(recorded_calls), 5)
+        self.assertTrue(all(timeout == 10.0 for timeout, _url, _body in recorded_calls))
+
 
 def _allocate_free_ports(count: int) -> list[int]:
     sockets: list[socket.socket] = []
@@ -355,7 +494,7 @@ class ThreeProcessTopologyConcurrencyTestCase(unittest.IsolatedAsyncioTestCase):
         refresh_backup = refresh_file.read_bytes() if had_refresh else None
 
         with FakeOpenAIServer(chat_reply="收到啦。") as fake_ai, \
-             tempfile.TemporaryDirectory(prefix="tks-three-proc-") as data_dir:
+             tempfile.TemporaryDirectory(prefix="tks-three-proc-", ignore_cleanup_errors=True) as data_dir:
             env = {
                 key: value
                 for key, value in os.environ.items()
@@ -670,11 +809,25 @@ class ThreeProcessTopologyConcurrencyTestCase(unittest.IsolatedAsyncioTestCase):
                     ]
                     self.assertEqual(fatal_ws_errors, [])
                     self.assertTrue((Path(data_dir) / "foundation.sqlite3").exists())
+                    self.assertTrue((Path(data_dir) / "refresh_tokens.json").exists())
+                    self.assertEqual(refresh_file.exists(), had_refresh)
+                    if had_refresh and refresh_backup is not None:
+                        self.assertEqual(refresh_file.read_bytes(), refresh_backup)
             finally:
                 for _name, proc, _err_path in procs:
                     _terminate_process(proc)
                 for handle in stderr_handles:
                     handle.close()
+                for suffix in ("foundation.sqlite3-shm", "foundation.sqlite3-wal"):
+                    sidecar = Path(data_dir) / suffix
+                    for _ in range(10):
+                        if not sidecar.exists():
+                            break
+                        try:
+                            sidecar.unlink(missing_ok=True)
+                            break
+                        except PermissionError:
+                            time.sleep(0.05)
                 if had_refresh and refresh_backup is not None:
                     refresh_file.write_bytes(refresh_backup)
                 else:

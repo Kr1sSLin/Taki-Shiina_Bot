@@ -40,7 +40,7 @@ function section(title) {
   console.log(`\n\x1b[1m${title}\x1b[0m`)
 }
 
-async function req(path, { method = 'GET', body, token, timeoutMs = 90000 } = {}) {
+async function req(path, { method = 'GET', body, token, timeoutMs = 130000 } = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
