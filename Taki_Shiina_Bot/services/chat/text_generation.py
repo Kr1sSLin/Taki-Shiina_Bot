@@ -13,13 +13,27 @@ import json
 import logging
 import os
 import time
-from typing import Any, Awaitable, Callable, Sequence
+from typing import Any, Awaitable, Callable, Literal, Sequence
 
 from core.app_constants import EMOTIONAL_TRIGGERS
 from services.application_service import ChatApplicationService
 from services.chat_store.async_storage import gamification_call, retry_store_call, store_call
 from services.contracts import Domain
 from services.persona.daily_policy import time_context
+from services.persona.mood_undercurrent import (
+    ConfirmedGift,
+    append_mood_if_within_budget,
+    build_mood_block,
+    evaluate_gift_resonance,
+    evaluate_mood,
+    format_gift_echoes,
+    has_completed_daily_today,
+    mood_enabled,
+    parse_confirmed_gifts,
+    resolve_turn_moment,
+    select_recent_gift_echoes,
+    should_inject_mood,
+)
 from services.chat.input_budget import (
     ModelBudgetExceeded, RECENT_EXCHANGE_TURNS, VISION_OUTPUT_BYTES,
     json_bytes, recent_exchanges_allowance, validate_output,
@@ -107,6 +121,17 @@ def _max_rewrites() -> int:
     return min(max(value, 0), max(budget - 1, 0), cap)
 
 
+def _chat_temperature(env_name: str = "CHAT_TEMPERATURE", default: float = 1.05) -> float:
+    raw = os.getenv(env_name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return max(0.0, min(2.0, value))
+
+
 def _decode_image_bytes(image: Any, allowed: set[str], max_bytes: int) -> tuple[str, bytes]:
     if not isinstance(image, dict) or image.get("mimeType") not in allowed:
         raise ValueError("unsupported image type")
@@ -149,6 +174,7 @@ class _TurnContext:
     char_time: dict[str, Any]
     context: dict[str, Any]
     recent_users: list[dict[str, Any]]
+    turn_clock_ts: float = 0.0
     images: list[dict[str, Any]] = field(default_factory=list)
     clean_image_desc: str = ""
     plain_question: bool = False
@@ -203,9 +229,10 @@ class TurnContextBuilder:
         history, tails = service.history_context(history, limit=20 if is_http else 10, after_separator=not is_http)
         raw_user_text = scrub_locations("\n".join(source["text"] for source in snapshot["sources"]))
         memories = await guard.storage(guard.store.prepare_memories, snapshot, raw_user_text)
+        clock_ts = guard.store.clock()
         char_time = {
-            **time_context(guard.store.clock()),
-            "user_local": datetime.fromtimestamp(guard.store.clock(), timezone(timedelta(hours=8))).isoformat(),
+            **time_context(clock_ts),
+            "user_local": datetime.fromtimestamp(clock_ts, timezone(timedelta(hours=8))).isoformat(),
         }
         context = self._build_context_dict(snapshot, memories, char_time)
         recent_users = [source for exchange in context.get("recent_exchanges", []) for source in exchange["user"]]
@@ -216,6 +243,7 @@ class TurnContextBuilder:
             history=history, tails=tails, is_http=is_http,
             raw_user_text=raw_user_text, text=raw_user_text,
             memories=memories, char_time=char_time, context=context, recent_users=recent_users,
+            turn_clock_ts=clock_ts,
         )
 
     @staticmethod
@@ -316,7 +344,14 @@ class PromptMessageAssembler:
             if turn.images else turn.raw_user_text
         )
         raw_messages.append({"role": "user", "content": scrub_locations(user_content)})
-        return _AssembledPrompt(public_messages(raw_messages, "chat"), json_bytes(history_messages), False)
+        messages = public_messages(raw_messages, "chat")
+        input_allowance = json_bytes(history_messages)
+        mood_block, _ = self._prepare_mood_payload(turn, snapshot, fact_summary=False)
+        if mood_block:
+            messages, _ = append_mood_if_within_budget(
+                messages, mood_block, mode="lightweight", input_allowance=input_allowance,
+            )
+        return _AssembledPrompt(messages, input_allowance, False)
 
     @staticmethod
     def _build_lightweight_tail_parts(turn: _TurnContext, snapshot: dict[str, Any]) -> list[str]:
@@ -338,11 +373,28 @@ class PromptMessageAssembler:
         return tail_parts
 
     def _assemble_controlled(self, turn: _TurnContext, snapshot: dict[str, Any]) -> _AssembledPrompt:
+        fact_summary = turn.plain_question and is_fact_summary(turn.context)
+        mood_block, gift_echoes = self._prepare_mood_payload(turn, snapshot, fact_summary=fact_summary)
+        echo_allowance = 0
+        if gift_echoes:
+            echo_entries = [
+                {
+                    "source_id": g.source_id or f"gift_prev:{g.request_id}",
+                    "turn_id": g.turn_id,
+                    "item_id": g.item_id,
+                    "item_name": g.item_name,
+                    "confirmed_at": g.confirmed_at.astimezone(timezone.utc).isoformat(),
+                    "expires_at": (g.confirmed_at.astimezone(timezone.utc) + timedelta(hours=24)).isoformat(),
+                    "kind": "recent_virtual_gift_echo",
+                }
+                for g in gift_echoes
+            ]
+            turn.context["recent_gift_echoes"] = echo_entries
+            echo_allowance = json_bytes({"recent_gift_echoes": echo_entries})
         system = (
             turn.system + _prompts.CONTROLLED_CONTEXT_PREFIX + json.dumps(turn.context, ensure_ascii=False)
             + _prompts.CONTROLLED_CURRENT_INPUT_RULE + _prompts.CONTROLLED_BOUNDARY_RULES
         )
-        fact_summary = turn.plain_question and is_fact_summary(turn.context)
         history_sources = (
             _prompts.CONTROLLED_HISTORY_SOURCES_WITH_RECENT if snapshot.get("recent_exchanges")
             else _prompts.CONTROLLED_HISTORY_SOURCES_ONLY_MEMORY
@@ -361,8 +413,60 @@ class PromptMessageAssembler:
                 turn.context.get("recent_exchanges"),
                 _prompts.CONTROLLED_CONTINUITY_INSTRUCTION + _prompts.CONTROLLED_RECENT_SOURCES_ALLOWANCE_SUFFIX,
             )
+            + echo_allowance
         )
+        if mood_block:
+            messages, _ = append_mood_if_within_budget(
+                messages, mood_block, mode="controlled", input_allowance=input_allowance,
+            )
         return _AssembledPrompt(messages, input_allowance, fact_summary)
+
+    @staticmethod
+    def _prepare_mood_payload(
+        turn: _TurnContext,
+        snapshot: dict[str, Any],
+        *,
+        fact_summary: bool,
+    ) -> tuple[str, tuple[ConfirmedGift, ...]]:
+        if not mood_enabled() or not isinstance(turn.owner, str) or not turn.owner.strip():
+            return "", ()
+        turn_moment = resolve_turn_moment(snapshot, turn.turn_clock_ts)
+        completed_daily = has_completed_daily_today(turn.context.get("character_daily", ()), turn_moment)
+        past_gifts = parse_confirmed_gifts(snapshot.get("recent_confirmed_gifts"))
+        reading = evaluate_mood(
+            turn.owner,
+            turn_moment,
+            completed_daily_today=completed_daily,
+            confirmed_gifts=past_gifts,
+            apply_gifts=bool(past_gifts),
+        )
+        is_gift = bool(turn.interactions)
+        echoes = () if is_gift else tuple(select_recent_gift_echoes(turn_moment, past_gifts))
+        if not should_inject_mood(
+            enabled=True,
+            state=reading.state,
+            card_flavor=reading.card.flavor,
+            has_gift_echoes=bool(echoes),
+            is_direct_answer=False,
+            is_fact_summary=fact_summary,
+            has_recent_recall=bool(turn.context.get("recent_recall")),
+            memory_clarification=bool(snapshot.get("memory_clarification")),
+            is_gift_turn=is_gift,
+        ):
+            return "", ()
+        resonance_hint = ""
+        if is_gift:
+            current_item = ((turn.interactions[-1].get("metadata") or {}).get("item") or {})
+            resonance_hint = evaluate_gift_resonance(str(current_item.get("id") or ""), reading.card.tag).prompt_hint
+        echo_text = format_gift_echoes(turn_moment, echoes) if echoes else ""
+        mood_block = build_mood_block(
+            reading.state,
+            card=reading.card,
+            is_gift_turn=is_gift,
+            resonance_hint=resonance_hint,
+            echo_text=echo_text,
+        )
+        return mood_block, echoes
 
     @staticmethod
     def _build_memory_anchor_rules(turn: _TurnContext, snapshot: dict[str, Any], fact_summary: bool) -> str:
@@ -475,7 +579,8 @@ class DraftGenerationRunner:
         else:
             response = await guard.invoke(lambda: checked_completion(
                 self._generator.client, model=os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro"),
-                messages=prompt.messages, input_allowance=prompt.input_allowance, temperature=0.75,
+                messages=prompt.messages, input_allowance=prompt.input_allowance,
+                temperature=_chat_temperature(),
             ))
         if response is not None:
             cleaned, timer_at, timer_text = self._generator.parse_timer(response.choices[0].message.content or "")
@@ -664,7 +769,8 @@ class TextGenerator:
                 response = await asyncio.wait_for(
                     invoke(lambda: checked_completion(
                         self.client, model=os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro"),
-                        messages=messages, input_allowance=input_allowance, temperature=0.8,
+                        messages=messages, input_allowance=input_allowance,
+                        temperature=_chat_temperature("INTERACTION_TEMPERATURE", 0.95),
                     )),
                     timeout=min(attempt_timeout, remaining),
                 )

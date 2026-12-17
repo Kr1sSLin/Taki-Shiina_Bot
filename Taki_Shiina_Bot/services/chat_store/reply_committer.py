@@ -73,6 +73,10 @@ class ReplyCommitter:
                 raise PermissionDenied("undelivered reply permission changed")
             if not self._store._context.recent_exchanges_valid(conn, row["owner"], body.get("recent_turn_ids", []), epoch):
                 raise PermissionDenied("undelivered reply lost a recent source")
+            if body.get("recent_gift_turn_ids") and not self._store._context.recent_exchanges_valid(
+                conn, row["owner"], body["recent_gift_turn_ids"], epoch
+            ):
+                raise PermissionDenied("undelivered reply lost a recent gift source")
         if self._store._lore_head(conn, row["owner"]) != body.get("lore_version"):
             raise PermissionDenied("official source version changed before delivery")
         self._store._validate_memories(conn, row["owner"], body.get("delivery_memory_refs", []), strict_revision=False)
@@ -246,6 +250,10 @@ class ReplyCommitter:
         if self._store._context.time_state() != snapshot.get("time_state"):
             raise VersionConflict("reply date changed before commit")
         self._store._context.assert_recent_exchanges(conn, row, body, snapshot, epoch)
+        if body.get("recent_gift_turn_ids") and not self._store._context.recent_exchanges_valid(
+            conn, row["owner"], body["recent_gift_turn_ids"], epoch
+        ):
+            raise VersionConflict("recent confirmed gift changed before commit")
         sources: list[dict[str, Any]] = []
         for identity in body["sources"]:
             source_row = conn.execute("SELECT * FROM requests WHERE id=? AND owner=?", (identity, row["owner"])).fetchone()

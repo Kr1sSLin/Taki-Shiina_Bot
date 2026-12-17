@@ -94,6 +94,10 @@ _REPLY_CHECK_IMAGE_RULE = (
     "\n图像描述只能作为本轮图中可见特征的依据。旧 bot 的文字不能证明旧图画面；"
     "单张图不能证明用户在收集、创作原因，或对前后图像作比较。把这些猜测写成吐槽或问句也按 evidence 拒绝。"
 )
+_REPLY_CHECK_GIFT_ECHO_RULE = (
+    "\nrecent_gift_echoes 是过去 24 小时内已确认的虚拟礼物记录，source_id 以 gift_prev: 开头，"
+    "仅支持对方曾送过该虚拟礼物这一事实；不支持现实饮用、抽烟、收货或共同活动。"
+)
 _REPLY_CHECK_REPAIR_TEMPLATE = (
     "\n上次审核结构无效（{repair_reason}）。对同一份完整回复从头复审，"
     "输出完整 JSON；claims 逐字引用回复并列出真实支持的 source_ids。"
@@ -293,6 +297,8 @@ class ReplyChecker:
             rules += _REPLY_CHECK_CONTINUOUS_INPUT_RULE
             if has_current_image:
                 rules += _REPLY_CHECK_IMAGE_RULE
+            if context.get("recent_gift_echoes"):
+                rules += _REPLY_CHECK_GIFT_ECHO_RULE
             if grounding_enabled:
                 rules += "\n" + GROUNDING_RULES
             if fact_summary:
@@ -304,11 +310,13 @@ class ReplyChecker:
             [{"role": "system", "content": rules}, {"role": "user", "content": json.dumps({"context": context, "result": result}, ensure_ascii=False)}],
             "reply_check",
         )
+        echoes = context.get("recent_gift_echoes")
         input_allowance = (
             (json_bytes(SUMMARY_CHECK_RULE) if fact_summary else 0)
             + (json_bytes(GROUNDING_RULES + "\n") if summary_sources and not previous_user_ids else 0)
             + recall_allowance(context, RECALL_CHECK_RULE)
             + recent_exchanges_allowance(context.get("recent_exchanges"), GROUNDING_RULES + "\n" if grounding_enabled else "")
+            + ((json_bytes(_REPLY_CHECK_GIFT_ECHO_RULE) + json_bytes({"recent_gift_echoes": echoes})) if echoes else 0)
         )
         return messages, input_allowance
 
@@ -402,7 +410,12 @@ class ReplyChecker:
         if dimension_rejection is not None:
             return dimension_rejection, []
         refs = {ref["fact_id"] for section in ("formal_memories", "official_lore", "character_daily") for ref in context[section]}
-        source_ids = refs | {source["source_id"] for source in context["current_input"]} | previous_user_ids
+        gift_echo_ids = {
+            echo["source_id"]
+            for echo in context.get("recent_gift_echoes", ())
+            if isinstance(echo, dict) and isinstance(echo.get("source_id"), str) and echo["source_id"]
+        }
+        source_ids = refs | {source["source_id"] for source in context["current_input"]} | previous_user_ids | gift_echo_ids
         claims = verdict.get("claims")
         supported = self._collect_supported_claim_ids(claims, text, source_ids)
         if grounding_enabled:

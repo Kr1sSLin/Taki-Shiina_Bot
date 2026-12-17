@@ -158,6 +158,58 @@ class TurnContext:
         recent.reverse()
         return recent, reason
 
+    def select_recent_confirmed_gifts(
+        self, conn: sqlite3.Connection, owner: str, epoch: int, *, exclude_turn_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Read-only lookup of completed, non-revoked virtual gift interactions within 24h."""
+        cutoff = self._store.clock() - _recent_exchange_max_age()
+        rows = conn.execute(
+            "SELECT id FROM chat_turns AS t WHERE owner=? AND status='completed' AND created>=? "
+            "AND NOT EXISTS (SELECT 1 FROM proactive_topics AS p WHERE p.id=t.id) "
+            "ORDER BY created DESC,rowid DESC LIMIT 64",
+            (owner, cutoff),
+        ).fetchall()
+        gifts: list[dict[str, Any]] = []
+        seen_request_ids: set[str] = set()
+        for row in rows:
+            turn_id = row["id"]
+            if exclude_turn_id and turn_id == exclude_turn_id:
+                continue
+            previous, sources, _ = self.previous_turn(conn, owner, turn_id, epoch)
+            if previous is None:
+                continue
+            for source_row in sources:
+                source = self._store.cipher.decrypt(Domain.SOURCE_MESSAGE, owner, source_row["id"], source_row["body"])
+                if source.get("intent") != "interaction":
+                    continue
+                received_at = source.get("received_at")
+                if not isinstance(received_at, (int, float)) or float(received_at) < cutoff:
+                    continue
+                req_id = str(source.get("request_id") or "").strip()
+                if not req_id or req_id in seen_request_ids:
+                    continue
+                item = (source.get("metadata") or {}).get("item") or {}
+                item_id = str(item.get("id") or "").strip()
+                item_name = str(item.get("name") or "").strip()
+                if not (item_id and item_name):
+                    continue
+                seen_request_ids.add(req_id)
+                ts = float(received_at)
+                gifts.append(
+                    {
+                        "request_id": req_id,
+                        "source_id": "gift_prev:" + str(source.get("client_message_id") or req_id),
+                        "turn_id": turn_id,
+                        "item_id": item_id,
+                        "item_name": item_name,
+                        "received_at": ts,
+                        "confirmed_at": datetime.fromtimestamp(ts, timezone.utc).isoformat(),
+                        "expires_at": datetime.fromtimestamp(ts + _recent_exchange_max_age(), timezone.utc).isoformat(),
+                    }
+                )
+        gifts.sort(key=lambda g: (g["received_at"], g["request_id"]))
+        return gifts
+
     def assert_snapshot(self, snapshot: dict[str, Any]) -> None:
         with self._store._transaction(write=False) as conn:
             self._store._require_ready(conn)
@@ -178,6 +230,10 @@ class TurnContext:
             if self.time_state() != snapshot.get("time_state"):
                 raise VersionConflict("generation date changed")
             self.assert_recent_exchanges(conn, row, body, snapshot, epoch)
+            if body.get("recent_gift_turn_ids") and not self.recent_exchanges_valid(
+                conn, row["owner"], body["recent_gift_turn_ids"], epoch
+            ):
+                raise VersionConflict("recent confirmed gift is no longer eligible")
             self._store._validate_memories(conn, row["owner"], body.get("memory_refs", []))
 
     def _mark_failed_extractions(self, conn: sqlite3.Connection, owner: str, body: dict[str, Any]) -> None:
@@ -225,6 +281,7 @@ class TurnContext:
             deadline = self._resolve_interaction_deadline(conn, row, body, sources)
             epoch = self.permission_epoch(conn, row["owner"])
             recent, reason = self.select_recent_exchanges(conn, row["owner"], epoch)
+            recent_gifts = self.select_recent_confirmed_gifts(conn, row["owner"], epoch, exclude_turn_id=row["id"])
             body.update(
                 permission_epoch=epoch,
                 lore_version=self._store._lore_head(conn, row["owner"]),
@@ -232,6 +289,10 @@ class TurnContext:
                 recent_turn_ids=[exchange["turn_id"] for exchange in recent],
                 memory_refs=[],
             )
+            if recent_gifts:
+                body["recent_gift_turn_ids"] = sorted({gift["turn_id"] for gift in recent_gifts})
+            else:
+                body.pop("recent_gift_turn_ids", None)
             body.setdefault("phases", []).append({"phase": "batched", "at": self._store.clock(), "generation": row["generation"]})
             self._store._save_turn(conn, row, body, status="running")
             snapshot: dict[str, Any] = {
@@ -244,6 +305,8 @@ class TurnContext:
             }
             if recent:
                 snapshot["recent_exchanges"] = recent
+            if recent_gifts:
+                snapshot["recent_confirmed_gifts"] = recent_gifts
         logging.getLogger(_STORE_LOGGER).info("recent_exchanges count=%s reason=%s", len(recent), reason)
         return snapshot
 
