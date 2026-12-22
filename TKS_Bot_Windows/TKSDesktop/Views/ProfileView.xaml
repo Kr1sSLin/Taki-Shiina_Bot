@@ -6,265 +6,973 @@
 
     <!--
         Profile page (FR-W-LV-1/2/3/4/5/5a/6/8, FR-W-PT-1/2/3/7, FR-W-MC-1..7, FR-W-PROG-4).
-
-        * Badge + title + continuous days + progress bar + days-to-next-level (FR-W-LV-1).
-        * `IsDefaultLevel` or an empty `LevelName` shows profile.level.justStarted (FR-W-LV-3).
-        * A reset streak shows profile.pointsUnaffected (FR-W-LV-8).
-        * Makeup candidates come ONLY from GetMakeupCandidatesAsync (FR-W-MC-2): the calendar
-          never invents dates locally.
-        * A makeup click asks for confirmation first (FR-W-MC-3) and the failure message is
-          derived from the server error code through ErrorCatalog (FR-W-MC-6).
-        * Three-state level feedback (FR-W-LV-4/5/5a): celebration only on UPGRADE;
-          RESTORE/RESET use the lightweight strip only and never animate.
+        Aligned with Liquid Glass prototype (#view-profile).
+        Compatible with anonymous DataContext used by WpfConstructionTests preview rendering.
     -->
 
+    <UserControl.Resources>
+        <Style x:Key="ProfileGlassPillSurface" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ProfileSegTabButton" TargetType="Button">
+            <Setter Property="FontFamily" Value="{DynamicResource Tks.FontFamily}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextSecondary}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="13,5" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="9"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ProfilePillActionButton" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="15"
+                                local:VisualPreferences.IsPill="True"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.76" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="MakeupCandidateChipButton" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.LevelPillText}" />
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.LevelPillBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.LevelPillBorder}" />
+            <Setter Property="BorderThickness" Value="1.25" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="16"
+                                local:VisualPreferences.IsPill="True"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.72" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HeroPandaProgressBar" TargetType="ProgressBar">
+            <Setter Property="Height" Value="9" />
+            <Setter Property="Minimum" Value="0" />
+            <Setter Property="Maximum" Value="100" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid x:Name="TemplateRoot" Height="9" SnapsToDevicePixels="True">
+                            <Border x:Name="PART_Track"
+                                    Height="9"
+                                    CornerRadius="5"
+                                    Background="#388A78B4" />
+                            <Border x:Name="PART_Indicator"
+                                    Height="9"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="5"
+                                    Background="{DynamicResource Tks.Brush.HeroProgressFill}" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
     <ScrollViewer x:Name="ProfileScroll" Style="{StaticResource Tks.ScrollViewer}">
-        <StackPanel Margin="28,28,28,20">
-            <Button x:Name="ProfileBack" Style="{StaticResource Tks.Button.Ghost}" HorizontalAlignment="Left" Content="‹" FontSize="22" Visibility="Collapsed" Click="ProfileBack_Click" AutomationProperties.Name="{local:I18n nav.profile}" />
-            <StackPanel x:Name="OverviewContent">
-            <TextBlock Style="{StaticResource Tks.Text.Title}" FontSize="24" Text="{local:I18n nav.profile}" Margin="0,0,0,22" />
-            <Border Style="{StaticResource Tks.Style.GlassPanel}" CornerRadius="24" Margin="0,0,0,20">
-              <Grid>
-                <Rectangle Style="{StaticResource Tks.BackdropBlur}" RadiusX="24" RadiusY="24" />
-                <Border Background="{DynamicResource Tks.Brush.GlassSurface}" CornerRadius="24" IsHitTestVisible="False" />
-                <StackPanel Margin="20">
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{local:I18n profile.growthLevel}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Title}" Foreground="{DynamicResource Tks.Brush.Accent}" FontSize="28" Margin="0,10,0,8" Text="{Binding LevelName}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding ContinuousDaysText}" />
-                    <ProgressBar Style="{StaticResource Tks.ProgressBar.Level}" Margin="0,10,0,8" Value="{Binding ProgressPercent, Mode=OneWay}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding ProgressToNextText}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Foreground="{DynamicResource Tks.Brush.Danger}" Text="{Binding PointsUnaffectedText}" Visibility="{Binding PointsUnaffectedText, Converter={StaticResource Tks.NullToVisibility}}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Foreground="{DynamicResource Tks.Brush.Danger}" Text="{Binding BreakDeadlineText}" Visibility="{Binding BreakDeadlineText, Converter={StaticResource Tks.NullToVisibility}}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Foreground="{DynamicResource Tks.Brush.Danger}" Text="{Binding OfflineNoticeText}" Visibility="{Binding OfflineNoticeText, Converter={StaticResource Tks.NullToVisibility}}" />
+        <StackPanel Margin="20,16,20,20">
+
+            <!-- ============ Subpage Header (.subpage-header) ============ -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ProfileBack"
+                            Style="{StaticResource Tks.Button.Ghost}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            Margin="0,0,8,0"
+                            VerticalAlignment="Center"
+                            Content="&#x2039;"
+                            FontSize="22"
+                            Visibility="Collapsed"
+                            Click="ProfileBack_Click"
+                            AutomationProperties.Name="{local:I18n nav.profile}" />
+                    <TextBlock Style="{StaticResource Tks.Text.Title}"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Text="{local:I18n nav.profile}" />
                 </StackPanel>
-              </Grid>
-            </Border>
-            <Grid Margin="0,0,0,20"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Style="{StaticResource Tks.Card}" Padding="16" CornerRadius="20" BorderThickness="0">
-                    <StackPanel><TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding PointsLabel}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Title}" FontSize="28" Margin="0,6,0,0" Text="{Binding Balance}" /></StackPanel>
-                </Border>
-                <Border Grid.Column="2" Style="{StaticResource Tks.Card}" Padding="16" CornerRadius="20" BorderThickness="0">
-                    <StackPanel><TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{local:I18n profile.makeupAvailable}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Title}" FontSize="28" Margin="0,6,0,0" Text="{Binding MakeupBalanceText}" /></StackPanel>
+
+                <Border Grid.Column="1"
+                        Style="{StaticResource ProfileGlassPillSurface}"
+                        CornerRadius="13"
+                        Padding="4"
+                        VerticalAlignment="Center">
+                    <WrapPanel Orientation="Horizontal">
+                        <Button Content="{local:I18n profile.tab.overview}"
+                                Click="ProfileBack_Click">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource ProfileSegTabButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Visibility, ElementName=OverviewContent}" Value="Visible">
+                                            <Setter Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Visibility, ElementName=LevelsContent}" Value="Visible">
+                                            <Setter Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <Button Margin="4,0,0,0"
+                                Content="{local:I18n profile.makeupCalendar}"
+                                Click="MakeupGuide_Click">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource ProfileSegTabButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Visibility, ElementName=MakeupContent}" Value="Visible">
+                                            <Setter Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Visibility, ElementName=MakeupHistoryContent}" Value="Visible">
+                                            <Setter Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <Button Margin="4,0,0,0"
+                                Content="{Binding LedgerTitleText, FallbackValue={local:I18n profile.pointsHistory}}"
+                                Click="LedgerGuide_Click">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource ProfileSegTabButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Visibility, ElementName=LedgerContent}" Value="Visible">
+                                            <Setter Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <Button Style="{StaticResource ProfileSegTabButton}"
+                                Margin="4,0,0,0"
+                                Content="{Binding RefreshText, FallbackValue={local:I18n common.refresh}}"
+                                Command="{Binding RefreshCommand}" />
+                    </WrapPanel>
                 </Border>
             </Grid>
-            <Border Style="{StaticResource Tks.Card}" CornerRadius="20" BorderThickness="0" Padding="20" MinHeight="196">
-                <StackPanel><Button Style="{StaticResource Tks.Button.Ghost}" HorizontalAlignment="Left" Padding="0" Content="{local:I18n profile.milestones}" Click="Levels_Click" />
-                    <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <ItemsControl ItemsSource="{Binding LevelConfigs}"><ItemsControl.ItemTemplate><DataTemplate>
-                            <DockPanel Margin="0,8,0,0"><TextBlock DockPanel.Dock="Right" Style="{StaticResource Tks.Text.Caption}" Text="{Binding ThresholdText}" />
-                                <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding DisplayName}" /></DockPanel>
-                        </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-                    </ScrollViewer>
-                </StackPanel>
-            </Border>
-            <WrapPanel Margin="0,18,0,0">
-                <Button Style="{StaticResource Tks.Button.Base}" Background="{DynamicResource Tks.Brush.AccentSoft}" BorderThickness="0" Foreground="{DynamicResource Tks.Brush.Accent}" Content="{Binding LedgerTitleText}" Click="LedgerGuide_Click" Margin="0,0,12,0" />
-                <Button Style="{StaticResource Tks.Button.Base}" Background="{DynamicResource Tks.Brush.AccentSoft}" BorderThickness="0" Foreground="{DynamicResource Tks.Brush.Accent}" Content="{Binding MakeupUseText}" Click="MakeupGuide_Click" />
-                <Button Style="{StaticResource Tks.Button.Ghost}" Content="{Binding RefreshText}" Command="{Binding RefreshCommand}" />
-            </WrapPanel>
 
-            <!-- ============ Level feedback (three states) ============ -->
-            <Border Style="{StaticResource Tks.Card}"
-                    Margin="0,10,0,0"
-                    Background="{DynamicResource Tks.Brush.AccentSoft}"
-                    Visibility="{Binding IsCelebrationVisible, Converter={StaticResource Tks.BoolToVisibility}}">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.Title}" Text="{Binding CelebrationTitle}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Body}" Margin="0,4,0,0" Text="{Binding CelebrationBody}" />
-                    <Button Style="{StaticResource Tks.Button.Base}"
-                            HorizontalAlignment="Right"
-                            Margin="0,8,0,0"
-                            Content="{Binding CloseText}"
-                            Command="{Binding DismissCelebrationCommand}" />
-                </StackPanel>
-            </Border>
+            <!-- ============ Hero Panda Card (.hero-panda-card) ============ -->
+            <Border Style="{StaticResource Tks.Style.GlassPanel}"
+                    CornerRadius="20"
+                    Padding="0"
+                    Margin="0,0,0,14">
+                <Grid>
+                    <Rectangle Style="{StaticResource Tks.BackdropBlur}" RadiusX="20" RadiusY="20" />
+                    <Border Background="{DynamicResource Tks.Brush.CardGlass}"
+                            CornerRadius="20"
+                            IsHitTestVisible="False">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                    </Border>
+                    <Border Height="1.5"
+                            VerticalAlignment="Top"
+                            Margin="20,0,20,0"
+                            CornerRadius="1"
+                            Background="{DynamicResource Tks.Brush.GlassTopLip}"
+                            IsHitTestVisible="False" />
 
-            <Border Style="{StaticResource Tks.Card}"
-                    Margin="0,10,0,0"
-                    Visibility="{Binding IsFeedbackVisible, Converter={StaticResource Tks.BoolToVisibility}}">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding FeedbackText}" />
-                    <Button Style="{StaticResource Tks.Button.Base}"
-                            HorizontalAlignment="Right"
-                            Margin="0,6,0,0"
-                            Content="{Binding MakeupTitleText}" Click="MakeupGuide_Click"
-                            Visibility="{Binding IsMakeupGuideVisible, Converter={StaticResource Tks.BoolToVisibility}}" />
-                    <Button Style="{StaticResource Tks.Button.Ghost}"
-                            HorizontalAlignment="Right"
-                            Margin="0,4,0,0"
-                            Content="{Binding CloseText}"
-                            Command="{Binding DismissFeedbackCommand}" />
-                </StackPanel>
-            </Border>
-
-            </StackPanel>
-            <StackPanel x:Name="LedgerContent" Visibility="Collapsed">
-            <!-- ============ Points ledger (FR-W-PT-2/3/7) ============ -->
-            <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding StreakWarningText}" TextWrapping="Wrap" />
-            <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding LoadStatusText}" TextWrapping="Wrap" />
-            <TextBlock x:Name="LedgerHeading" Style="{StaticResource Tks.Text.Title}" FontSize="24" Margin="0,8,0,12" Text="{Binding LedgerTitleText}" />
-            <StackPanel Orientation="Horizontal" Margin="0,6">
-                <ComboBox Style="{StaticResource Tks.ComboBox}" Width="200" ItemsSource="{Binding ReasonCodes}" SelectedValue="{Binding SelectedReasonCode}"
-                          SelectedValuePath="Code"
-                          AutomationProperties.Name="{Binding LedgerReasonColumnText}">
-                    <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}" /></DataTemplate></ComboBox.ItemTemplate>
-                </ComboBox>
-                <Button Style="{StaticResource Tks.Button.Ghost}" Content="{Binding ApplyFilterText}" Command="{Binding FilterLedgerCommand}" />
-            </StackPanel>
-
-            <Border Style="{StaticResource Tks.Card}">
-                <StackPanel>
-                    <Grid>
+                    <Grid Margin="22,20">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="140" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="90" />
-                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="18" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding LedgerTimeColumnText}" />
-                        <TextBlock Grid.Column="1" Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding LedgerReasonColumnText}" />
-                        <TextBlock Grid.Column="2" Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding LedgerChangeColumnText}" />
-                        <TextBlock Grid.Column="3" Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding LedgerBalanceColumnText}" />
-                    </Grid>
 
-                    <ItemsControl ItemsSource="{Binding Ledger}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="0,3">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="140" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="90" />
-                                        <ColumnDefinition Width="110" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Style="{StaticResource Tks.Text.Caption}" Text="{Binding TimeText}" />
-                                    <TextBlock Grid.Column="1" Style="{StaticResource Tks.Text.Body}" Text="{Binding ReasonText}" />
-                                    <!-- Signed amount, coloured by direction. -->
-                                    <TextBlock Grid.Column="2" Text="{Binding ChangeText}">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Body}">
-                                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Loss}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsGain}" Value="True">
-                                                        <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Gain}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <TextBlock Grid.Column="3" Style="{StaticResource Tks.Text.Body}" Text="{Binding BalanceAfterText}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                        <!-- Left column: level eyebrow, title + amber code pill, days, gradient progress bar, hints -->
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       Text="{local:I18n profile.growthLevel}" />
 
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                               Margin="0,6,0,0"
-                               Text="{Binding EmptyTextPlaceholder}"
-                               Visibility="{Binding IsLedgerEmpty, Converter={StaticResource Tks.BoolToVisibility}}" />
-
-                    <Button Style="{StaticResource Tks.Button.Ghost}"
-                            HorizontalAlignment="Left"
-                            Margin="0,6,0,0"
-                            Content="{Binding LoadMoreText}"
-                            Command="{Binding LoadMoreLedgerCommand}"
-                            Visibility="{Binding HasMoreLedger, Converter={StaticResource Tks.BoolToVisibility}}" />
-                </StackPanel>
-            </Border>
-
-            </StackPanel>
-            <StackPanel x:Name="MakeupContent" Visibility="Collapsed">
-            <!-- ============ Makeup card calendar (FR-W-MC-1..7) ============ -->
-            <TextBlock x:Name="MakeupHeading" Style="{StaticResource Tks.Text.Title}" FontSize="24" Margin="0,8,0,12" Text="{Binding MakeupTitleText}" />
-
-            <Border Style="{StaticResource Tks.Card}">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding MakeupRuleText}" />
-                    <Viewbox Stretch="Uniform" StretchDirection="UpOnly" MaxWidth="320" HorizontalAlignment="Left" Margin="0,8"><Calendar x:Name="MakeupCalendar" HorizontalAlignment="Left" SelectionMode="SingleDate"
-                              SelectedDatesChanged="CalendarDate_Selected" IsEnabled="{Binding IsInteractionEnabled}" /></Viewbox>
-                    <StackPanel Orientation="Horizontal" Margin="0,6" IsEnabled="{Binding IsInteractionEnabled}">
-                        <TextBox Width="140" Style="{StaticResource Tks.TextBox.Base}" Text="{Binding ManualMakeupDate, UpdateSourceTrigger=PropertyChanged}"
-                                 AutomationProperties.Name="{Binding DateLabel}" ToolTip="yyyy-MM-dd" />
-                        <Button Style="{StaticResource Tks.Button.Base}" Content="{Binding MakeupUseText}" Command="{Binding UseManualMakeupCommand}" />
-                    </StackPanel>
-
-                    <ItemsControl ItemsSource="{Binding MakeupCandidates}" Margin="0,6,0,0" IsEnabled="{Binding IsInteractionEnabled}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel Orientation="Horizontal" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <!-- Click asks for confirmation before the server is called (FR-W-MC-3). -->
-                                <Button Style="{StaticResource Tks.Button.Base}"
-                                        Margin="0,0,6,6"
-                                        Content="{Binding}"
-                                        Click="MakeupDate_Click" />
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                               Text="{Binding MakeupEmptyText}"
-                               Visibility="{Binding IsMakeupEmpty, Converter={StaticResource Tks.BoolToVisibility}}" />
-
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                               Margin="0,6,0,0"
-                               Foreground="{DynamicResource Tks.Brush.Danger}"
-                               Text="{Binding MakeupStatusText}"
-                               Visibility="{Binding MakeupStatusText, Converter={StaticResource Tks.NullToVisibility}}" />
-                </StackPanel>
-            </Border>
-
-            <Button Style="{StaticResource Tks.Button.Ghost}" HorizontalAlignment="Left" Margin="0,12,0,0" Content="{Binding MakeupHistoryTitle}" Click="MakeupHistory_Click" />
-            </StackPanel>
-            <StackPanel x:Name="MakeupHistoryContent" Visibility="Collapsed">
-            <!-- ============ Level config (FR-W-LV-2) ============ -->
-            <TextBlock Style="{StaticResource Tks.Text.SectionHeader}" Margin="0,16,0,0" Text="{Binding MakeupHistoryTitle}" />
-            <Border Style="{StaticResource Tks.Card}">
-                <StackPanel>
-                    <ItemsControl ItemsSource="{Binding MakeupHistory}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <WrapPanel Margin="0,4">
-                                    <TextBlock Width="90" Text="{Binding GrantedMonth}" Style="{StaticResource Tks.Text.Body}" />
-                                    <TextBlock Width="80" Text="{Binding StatusText}" Style="{StaticResource Tks.Text.Body}" />
-                                    <TextBlock Width="110" Text="{Binding UsedForDate}" Style="{StaticResource Tks.Text.Body}" />
-                                    <TextBlock Text="{Binding TimeText}" Style="{StaticResource Tks.Text.Caption}" />
-                                </WrapPanel>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <Button Style="{StaticResource Tks.Button.Ghost}" Content="{Binding LoadMoreText}" Command="{Binding LoadMoreMakeupHistoryCommand}"
-                            Visibility="{Binding HasMoreMakeupHistory, Converter={StaticResource Tks.BoolToVisibility}}" />
-                </StackPanel>
-            </Border>
-            </StackPanel>
-            <StackPanel x:Name="LevelsContent" Visibility="Collapsed">
-            <TextBlock Style="{StaticResource Tks.Text.SectionHeader}" Margin="0,16,0,0" Text="{Binding LevelConfigTitleText}" />
-
-            <Border Style="{StaticResource Tks.Card}">
-                <ItemsControl ItemsSource="{Binding LevelConfigs}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Orientation="Horizontal" Margin="0,3">
-                                <TextBlock Style="{StaticResource Tks.Text.Body}" Width="34" Text="{Binding Emoji}" />
-                                <TextBlock Style="{StaticResource Tks.Text.Body}" Width="160" Text="{Binding DisplayName}" />
-                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                           Width="120"
-                                           Text="{Binding ThresholdText}" />
-                                <Border Style="{StaticResource Tks.Badge}">
-                                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding LevelCode}" />
+                            <WrapPanel Orientation="Horizontal" Margin="0,6,0,4">
+                                <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                           FontSize="26"
+                                           FontWeight="Bold"
+                                           Foreground="{DynamicResource Tks.Brush.Accent}"
+                                           VerticalAlignment="Center"
+                                           Text="{Binding LevelName}" />
+                                <Border Background="{DynamicResource Tks.Brush.LevelPillBg}"
+                                        BorderBrush="{DynamicResource Tks.Brush.LevelPillBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        local:VisualPreferences.IsPill="True"
+                                        Padding="9,2"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Visibility" Value="{Binding LevelCode, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding LevelCode}" Value="NONE">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource Tks.Brush.LevelPillText}"
+                                               Text="{Binding LevelCode}" />
                                 </Border>
-                            </StackPanel>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                            </WrapPanel>
+
+                            <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Tks.Brush.TextSecondary}"
+                                       Text="{Binding ContinuousDaysText}" />
+
+                            <ProgressBar Style="{StaticResource HeroPandaProgressBar}"
+                                         Margin="0,12,0,7"
+                                         Value="{Binding ProgressPercent, Mode=OneWay, FallbackValue=0}" />
+
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       FontSize="12"
+                                       Text="{Binding ProgressToNextText}" />
+
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       Margin="0,3,0,0"
+                                       Foreground="{DynamicResource Tks.Brush.Danger}"
+                                       Text="{Binding PointsUnaffectedText}"
+                                       Visibility="{Binding PointsUnaffectedText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       Margin="0,2,0,0"
+                                       Foreground="{DynamicResource Tks.Brush.Danger}"
+                                       Text="{Binding BreakDeadlineText}"
+                                       Visibility="{Binding BreakDeadlineText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       Margin="0,2,0,0"
+                                       Foreground="{DynamicResource Tks.Brush.Danger}"
+                                       Text="{Binding OfflineNoticeText}"
+                                       Visibility="{Binding OfflineNoticeText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+                        </StackPanel>
+
+                        <!-- Right column: two side-by-side .stat-mini-card frosted pills -->
+                        <StackPanel Grid.Column="2"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <Border Style="{StaticResource ProfileGlassPillSurface}"
+                                    CornerRadius="14"
+                                    MinWidth="116"
+                                    Padding="15,13">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                               FontSize="24"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource Tks.Brush.Accent}"
+                                               HorizontalAlignment="Center"
+                                               Text="{Binding Balance}" />
+                                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                               FontSize="11.5"
+                                               Margin="0,4,0,0"
+                                               HorizontalAlignment="Center"
+                                               TextAlignment="Center"
+                                               Text="{Binding PointsLabel}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource ProfileGlassPillSurface}"
+                                    CornerRadius="14"
+                                    MinWidth="116"
+                                    Padding="15,13"
+                                    Margin="12,0,0,0">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                               FontSize="24"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource Tks.Brush.Accent}"
+                                               HorizontalAlignment="Center"
+                                               Text="{Binding MakeupBalanceText}" />
+                                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                               FontSize="11.5"
+                                               Margin="0,4,0,0"
+                                               HorizontalAlignment="Center"
+                                               TextAlignment="Center"
+                                               Text="{local:I18n profile.makeupAvailable}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
             </Border>
+
+            <!-- ============ Tab A: Overview & Milestones Grid (OverviewContent) ============ -->
+            <StackPanel x:Name="OverviewContent">
+                <Border Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="18,16">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button Grid.Column="0"
+                                    Style="{StaticResource Tks.Button.Ghost}"
+                                    HorizontalAlignment="Left"
+                                    Padding="4,2"
+                                    MinHeight="26"
+                                    FontSize="15"
+                                    FontWeight="Bold"
+                                    Content="{local:I18n profile.milestones}"
+                                    Click="Levels_Click" />
+
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource ProfilePillActionButton}"
+                                    Content="{Binding MakeupUseText, FallbackValue={local:I18n makeup.use}}"
+                                    Click="MakeupGuide_Click" />
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding LevelConfigs}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource ProfileGlassPillSurface}"
+                                            Width="168"
+                                            CornerRadius="13"
+                                            Margin="0,0,10,10"
+                                            Padding="12,10">
+                                        <StackPanel>
+                                            <Border Height="4"
+                                                    Width="40"
+                                                    CornerRadius="2"
+                                                    HorizontalAlignment="Left"
+                                                    Margin="0,0,0,8"
+                                                    Background="{Binding LevelCode, Converter={StaticResource Tks.LevelAccent}}" />
+
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           FontSize="18"
+                                                           VerticalAlignment="Center"
+                                                           Text="{Binding Emoji}" />
+                                                <Border Grid.Column="1"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Center"
+                                                        CornerRadius="9"
+                                                        local:VisualPreferences.IsPill="True"
+                                                        Padding="7,1.5"
+                                                        Background="#298C7DB4"
+                                                        BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                                        BorderThickness="1">
+                                                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                               FontSize="10"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource Tks.Brush.TextSecondary}"
+                                                               Text="{Binding LevelCode}" />
+                                                </Border>
+                                            </Grid>
+
+                                            <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                                       FontSize="13.5"
+                                                       FontWeight="Bold"
+                                                       Margin="0,7,0,2"
+                                                       Text="{Binding DisplayName}" />
+
+                                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                       FontSize="11.5">
+                                                <TextBlock.Text>
+                                                    <Binding Path="ThresholdText"
+                                                             StringFormat="{local:I18n profile.thresholdDays}" />
+                                                </TextBlock.Text>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontSize="11.5"
+                                   Margin="2,2,0,0"
+                                   Text="{local:I18n profile.pointsUnaffected}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- ============ Level feedback (three states) ============ -->
+                <Border Style="{StaticResource Tks.Card}"
+                        CornerRadius="18"
+                        Padding="18,14"
+                        Margin="0,12,0,0"
+                        Background="{DynamicResource Tks.Brush.AccentSoft}"
+                        Visibility="{Binding IsCelebrationVisible, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Title}" Text="{Binding CelebrationTitle}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Body}" Margin="0,4,0,0" Text="{Binding CelebrationBody}" />
+                        <Button Style="{StaticResource ProfilePillActionButton}"
+                                HorizontalAlignment="Right"
+                                Margin="0,10,0,0"
+                                Content="{Binding CloseText}"
+                                Command="{Binding DismissCelebrationCommand}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Tks.Card}"
+                        CornerRadius="18"
+                        Padding="18,14"
+                        Margin="0,12,0,0"
+                        Visibility="{Binding IsFeedbackVisible, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding FeedbackText}" />
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    Margin="0,10,0,0">
+                            <Button Style="{StaticResource ProfilePillActionButton}"
+                                    Margin="0,0,8,0"
+                                    Content="{Binding MakeupTitleText}"
+                                    Click="MakeupGuide_Click"
+                                    Visibility="{Binding IsMakeupGuideVisible, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}" />
+                            <Button Style="{StaticResource Tks.Button.Ghost}"
+                                    Content="{Binding CloseText}"
+                                    Command="{Binding DismissFeedbackCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
             </StackPanel>
+
+            <!-- ============ Tab C: Points Ledger (LedgerContent) ============ -->
+            <StackPanel x:Name="LedgerContent" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource Tks.Text.Body}"
+                           Margin="0,0,0,6"
+                           Foreground="{DynamicResource Tks.Brush.Danger}"
+                           Text="{Binding StreakWarningText}"
+                           TextWrapping="Wrap"
+                           Visibility="{Binding StreakWarningText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                           Margin="0,0,0,6"
+                           Text="{Binding LoadStatusText}"
+                           TextWrapping="Wrap"
+                           Visibility="{Binding LoadStatusText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+
+                <Border Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock x:Name="LedgerHeading"
+                                       Grid.Column="0"
+                                       Style="{StaticResource Tks.Text.Title}"
+                                       FontSize="16"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center"
+                                       Text="{Binding LedgerTitleText}" />
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox Style="{StaticResource Tks.ComboBox}"
+                                          Width="190"
+                                          MinHeight="34"
+                                          ItemsSource="{Binding ReasonCodes}"
+                                          SelectedValue="{Binding SelectedReasonCode}"
+                                          SelectedValuePath="Code"
+                                          AutomationProperties.Name="{Binding LedgerReasonColumnText}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Label}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <Button Style="{StaticResource ProfilePillActionButton}"
+                                        Margin="8,0,0,0"
+                                        Content="{Binding ApplyFilterText}"
+                                        Command="{Binding FilterLedgerCommand}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                BorderThickness="0,0,0,1"
+                                Padding="10,0,10,8"
+                                Margin="0,0,0,4">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="148" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="112" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Style="{StaticResource Tks.Text.SectionHeader}" Margin="0" Text="{Binding LedgerTimeColumnText}" />
+                                <TextBlock Grid.Column="1" Style="{StaticResource Tks.Text.SectionHeader}" Margin="0" Text="{Binding LedgerReasonColumnText}" />
+                                <TextBlock Grid.Column="2" Style="{StaticResource Tks.Text.SectionHeader}" Margin="0" Text="{Binding LedgerChangeColumnText}" />
+                                <TextBlock Grid.Column="3" Style="{StaticResource Tks.Text.SectionHeader}" Margin="0" Text="{Binding LedgerBalanceColumnText}" />
+                            </Grid>
+                        </Border>
+
+                        <ItemsControl ItemsSource="{Binding Ledger}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="10,9">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="148" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="112" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"
+                                                       Style="{StaticResource Tks.Text.Caption}"
+                                                       FontSize="12"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding TimeText}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Style="{StaticResource Tks.Text.Body}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,8,0"
+                                                       Text="{Binding ReasonText}" />
+                                            <TextBlock Grid.Column="2"
+                                                       VerticalAlignment="Center"
+                                                       FontWeight="Bold"
+                                                       Text="{Binding ChangeText}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Body}">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Loss}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsGain}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Gain}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Grid.Column="3"
+                                                       Style="{StaticResource Tks.Text.Body}"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding BalanceAfterText}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,16,0,8"
+                                   Text="{Binding EmptyTextPlaceholder}"
+                                   Visibility="{Binding IsLedgerEmpty, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}" />
+
+                        <Button Style="{StaticResource ProfilePillActionButton}"
+                                HorizontalAlignment="Left"
+                                Margin="0,12,0,0"
+                                Content="{Binding LoadMoreText}"
+                                Command="{Binding LoadMoreLedgerCommand}"
+                                Visibility="{Binding HasMoreLedger, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ============ Tab B: Makeup Calendar (MakeupContent) ============ -->
+            <StackPanel x:Name="MakeupContent" Visibility="Collapsed">
+                <Border Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="MakeupHeading"
+                                       Grid.Column="0"
+                                       Style="{StaticResource Tks.Text.Title}"
+                                       FontSize="16"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center"
+                                       Text="{Binding MakeupTitleText}" />
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource ProfilePillActionButton}"
+                                    Content="{Binding MakeupHistoryTitle}"
+                                    Click="MakeupHistory_Click" />
+                        </Grid>
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontSize="12"
+                                   Margin="0,0,0,12"
+                                   Text="{Binding MakeupRuleText}" />
+
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Top">
+                            <Border Style="{StaticResource ProfileGlassPillSurface}"
+                                    CornerRadius="14"
+                                    Padding="10"
+                                    Margin="0,0,18,12">
+                                <Viewbox Stretch="Uniform"
+                                         StretchDirection="UpOnly"
+                                         MaxWidth="320"
+                                         HorizontalAlignment="Left">
+                                    <Calendar x:Name="MakeupCalendar"
+                                              HorizontalAlignment="Left"
+                                              SelectionMode="SingleDate"
+                                              SelectedDatesChanged="CalendarDate_Selected"
+                                              IsEnabled="{Binding IsInteractionEnabled}" />
+                                </Viewbox>
+                            </Border>
+
+                            <StackPanel MinWidth="240" VerticalAlignment="Top">
+                                <StackPanel Orientation="Horizontal"
+                                            Margin="0,0,0,12"
+                                            IsEnabled="{Binding IsInteractionEnabled}">
+                                    <TextBox Width="148"
+                                             Height="34"
+                                             Style="{StaticResource Tks.TextBox.Base}"
+                                             Text="{Binding ManualMakeupDate, UpdateSourceTrigger=PropertyChanged}"
+                                             AutomationProperties.Name="{Binding DateLabel}"
+                                             ToolTip="yyyy-MM-dd" />
+                                    <Button Style="{StaticResource Tks.Button.Primary}"
+                                            Margin="8,0,0,0"
+                                            MinHeight="34"
+                                            Padding="14,0"
+                                            Content="{Binding MakeupUseText}"
+                                            Command="{Binding UseManualMakeupCommand}" />
+                                </StackPanel>
+
+                                <ItemsControl ItemsSource="{Binding MakeupCandidates}"
+                                              IsEnabled="{Binding IsInteractionEnabled}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <!-- Content MUST remain the raw date string for MakeupDate_Click in code-behind (FR-W-MC-3). -->
+                                            <Button Style="{StaticResource MakeupCandidateChipButton}"
+                                                    Margin="0,0,8,8"
+                                                    Content="{Binding}"
+                                                    Click="MakeupDate_Click" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           Margin="0,4,0,0"
+                                           Text="{Binding MakeupEmptyText}"
+                                           Visibility="{Binding IsMakeupEmpty, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}" />
+
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           Margin="0,8,0,0"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Tks.Brush.Danger}"
+                                           Text="{Binding MakeupStatusText}"
+                                           Visibility="{Binding MakeupStatusText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+                            </StackPanel>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ============ Makeup History (MakeupHistoryContent) ============ -->
+            <StackPanel x:Name="MakeupHistoryContent" Visibility="Collapsed">
+                <Border Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Style="{StaticResource Tks.Text.Title}"
+                                       FontSize="16"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center"
+                                       Text="{Binding MakeupHistoryTitle}" />
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource ProfilePillActionButton}"
+                                    Content="{local:I18n profile.makeupCalendar}"
+                                    Click="MakeupGuide_Click" />
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding MakeupHistory}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource ProfileGlassPillSurface}"
+                                            CornerRadius="12"
+                                            Padding="14,10"
+                                            Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="100" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"
+                                                       Style="{StaticResource Tks.Text.Body}"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding GrantedMonth}" />
+                                            <Border Grid.Column="1"
+                                                    Background="{DynamicResource Tks.Brush.AccentSoft}"
+                                                    BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10"
+                                                    local:VisualPreferences.IsPill="True"
+                                                    Padding="9,2"
+                                                    Margin="0,0,12,0"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource Tks.Brush.Accent}"
+                                                           Text="{Binding StatusText}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="2"
+                                                       Style="{StaticResource Tks.Text.Body}"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding UsedForDate}" />
+                                            <TextBlock Grid.Column="3"
+                                                       Style="{StaticResource Tks.Text.Caption}"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding TimeText}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Button Style="{StaticResource ProfilePillActionButton}"
+                                HorizontalAlignment="Left"
+                                Margin="0,8,0,0"
+                                Content="{Binding LoadMoreText}"
+                                Command="{Binding LoadMoreMakeupHistoryCommand}"
+                                Visibility="{Binding HasMoreMakeupHistory, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ============ Level Config Detail List (LevelsContent) ============ -->
+            <StackPanel x:Name="LevelsContent" Visibility="Collapsed">
+                <Border Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,12"
+                                   Text="{Binding LevelConfigTitleText}" />
+
+                        <ItemsControl ItemsSource="{Binding LevelConfigs}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource ProfileGlassPillSurface}"
+                                            CornerRadius="12"
+                                            Padding="14,10"
+                                            Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="36" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0"
+                                                    Width="4"
+                                                    Height="20"
+                                                    CornerRadius="2"
+                                                    Margin="0,0,12,0"
+                                                    VerticalAlignment="Center"
+                                                    Background="{Binding LevelCode, Converter={StaticResource Tks.LevelAccent}}" />
+                                            <TextBlock Grid.Column="1"
+                                                       FontSize="18"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding Emoji}" />
+                                            <TextBlock Grid.Column="2"
+                                                       Style="{StaticResource Tks.Text.Body}"
+                                                       FontWeight="Bold"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding DisplayName}" />
+                                            <TextBlock Grid.Column="3"
+                                                       Style="{StaticResource Tks.Text.Caption}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="12,0">
+                                                <TextBlock.Text>
+                                                    <Binding Path="ThresholdText"
+                                                             StringFormat="{local:I18n profile.thresholdDays}" />
+                                                </TextBlock.Text>
+                                            </TextBlock>
+                                            <Border Grid.Column="4"
+                                                    CornerRadius="10"
+                                                    local:VisualPreferences.IsPill="True"
+                                                    Padding="9,2"
+                                                    VerticalAlignment="Center"
+                                                    Background="{DynamicResource Tks.Brush.LevelPillBg}"
+                                                    BorderBrush="{DynamicResource Tks.Brush.LevelPillBorder}"
+                                                    BorderThickness="1">
+                                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource Tks.Brush.LevelPillText}"
+                                                           Text="{Binding LevelCode}" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
         </StackPanel>
     </ScrollViewer>
 </UserControl>

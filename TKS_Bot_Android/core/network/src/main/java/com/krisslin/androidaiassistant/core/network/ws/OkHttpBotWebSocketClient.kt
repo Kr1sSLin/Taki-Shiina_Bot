@@ -1,6 +1,7 @@
 package com.krisslin.androidaiassistant.core.network.ws
 
 import com.krisslin.androidaiassistant.core.network.BuildConfig
+import com.krisslin.androidaiassistant.core.network.ServerEndpointStore
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,8 @@ import javax.inject.Singleton
 
 @Singleton
 class OkHttpBotWebSocketClient @Inject constructor(
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val serverEndpointStore: ServerEndpointStore? = null
 ) : BotWebSocketClient {
 
     private val wsClient = okHttpClient.newBuilder().pingInterval(25, TimeUnit.SECONDS).build()
@@ -73,8 +75,9 @@ class OkHttpBotWebSocketClient @Inject constructor(
         pendingPings.clear()
         heartbeatJob?.cancel()
         wsRef.getAndSet(null)?.close(1000, "reconnect")
+        val wsBaseUrl = serverEndpointStore?.current()?.wsBaseUrl ?: BuildConfig.WS_BASE_URL
         val request = Request.Builder()
-            .url("${BuildConfig.WS_BASE_URL}/ws/chat")
+            .url("$wsBaseUrl/ws/chat")
             .header("Authorization", "Bearer $token")
             .build()
         val webSocket = wsClient.newWebSocket(request, listener(currentGeneration))

@@ -31,8 +31,23 @@ function Base({ size = 20, children, ...rest }: IconProps & { children: React.Re
 
 export const IconSend = (p: IconProps): JSX.Element => (
   <Base {...p}>
-    <path d="M4.5 12 20 4.5 12.5 20l-2.2-6.1z" />
-    <path d="M10.3 13.9 20 4.5" />
+    <polygon points="19.2 4.8 13.7 20.8 10.2 13.8 3.2 10.3 19.2 4.8" />
+    <line x1="19.2" y1="4.8" x2="10.2" y2="13.8" />
+  </Base>
+)
+
+export const IconRecall = (p: IconProps): JSX.Element => (
+  <Base {...p}>
+    <path d="M9 6 5 10l4 4" />
+    <path d="M5 10h8.5a5 5 0 0 1 0 10H10" />
+  </Base>
+)
+
+export const IconWidget = (p: IconProps): JSX.Element => (
+  <Base {...p}>
+    <rect x="3" y="4" width="18" height="14" rx="3" />
+    <rect x="12" y="11" width="6" height="4" rx="1.5" />
+    <path d="M7 21h10" />
   </Base>
 )
 

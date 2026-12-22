@@ -16,7 +16,7 @@ public partial class SettingsView : UserControl
 {
     private bool _compactOverview;
 
-    /// <summary>构造。</summary>
+    /// <summary>Constructs the settings view.</summary>
     public SettingsView()
     {
         InitializeComponent();
@@ -53,7 +53,13 @@ public partial class SettingsView : UserControl
 
     private void Sections_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { ContextMenu: { } menu }) menu.IsOpen = true;
+        if (sender is Button { ContextMenu: { } menu } button)
+        {
+            menu.PlacementTarget = button;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.DataContext = button.DataContext;
+            menu.IsOpen = true;
+        }
     }
 
     private void Notifications_Click(object sender, RoutedEventArgs e)
@@ -67,10 +73,13 @@ public partial class SettingsView : UserControl
         if (narrow == _compactOverview) return;
         _compactOverview = narrow;
         OverviewGrid.RowDefinitions.Clear();
-        foreach (var height in narrow ? new[] { 115d, 16d, 115d, 16d, 160d, 16d, 160d } : new[] { 115d, 16d, 160d })
-            OverviewGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(height) });
+        var lengths = narrow
+            ? new[] { GridLength.Auto, new GridLength(14), GridLength.Auto, new GridLength(14), GridLength.Auto, new GridLength(14), GridLength.Auto }
+            : new[] { GridLength.Auto, new GridLength(14), GridLength.Auto };
+        foreach (var length in lengths)
+            OverviewGrid.RowDefinitions.Add(new RowDefinition { Height = length });
         OverviewGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
-        OverviewGrid.ColumnDefinitions[1].Width = new GridLength(narrow ? 0 : 16);
+        OverviewGrid.ColumnDefinitions[1].Width = new GridLength(narrow ? 0 : 14);
         OverviewGrid.ColumnDefinitions[2].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         Grid.SetRow(NotificationCard, narrow ? 2 : 0);
         Grid.SetColumn(NotificationCard, narrow ? 0 : 2);

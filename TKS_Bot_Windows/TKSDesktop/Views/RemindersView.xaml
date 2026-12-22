@@ -6,47 +6,169 @@
 
     <!--
         Scheduled reminders page (FR-W-REM-6).
-
-        * Lists every pending reminder and lets the user cancel one by hand: the
-          client never fires or cancels a reminder on the user's behalf.
-        * Reminders are persisted in the `reminders` table, so this list survives a
-          restart (FR-W-REM-4).
+        Aligned with Liquid Glass prototype (.reminder-card).
     -->
 
-    <Grid Margin="{DynamicResource Tks.Space.Lg}">
+    <UserControl.Resources>
+        <Style x:Key="ReminderGlassPillSurface" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ReminderPillButton" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
+            <Setter Property="Padding" Value="13,5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="15"
+                                local:VisualPreferences.IsPill="True"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.76" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ReminderDangerGlassButton" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Danger}" />
+            <Setter Property="Background" Value="#29D64252" />
+            <Setter Property="BorderBrush" Value="#6BD64252" />
+            <Setter Property="Padding" Value="13,6" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="10"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#42D64252" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.76" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="20,16,20,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Margin="0,0,0,16">
+        <!-- ============ Subpage Header (.subpage-header) ============ -->
+        <Grid Grid.Row="0" Margin="0,0,0,14">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <TextBlock Grid.Column="0" Style="{StaticResource Tks.Text.Title}" Text="{Binding TitleText}" />
+            <TextBlock Grid.Column="0"
+                       Style="{StaticResource Tks.Text.Title}"
+                       FontSize="20"
+                       FontWeight="Bold"
+                       VerticalAlignment="Center"
+                       Text="{Binding TitleText}" />
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button Style="{StaticResource Tks.Button.Ghost}"
-                        Content="{Binding RefreshText}"
-                        Click="Refresh_Click" />
-                <Button Style="{StaticResource Tks.Button.Ghost}"
-                        Content="{Binding CloseText}"
-                        Click="Close_Click" />
-            </StackPanel>
+            <Border Grid.Column="1"
+                    Style="{StaticResource ReminderGlassPillSurface}"
+                    CornerRadius="13"
+                    Padding="4"
+                    VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                    <Button Style="{StaticResource ReminderPillButton}"
+                            Content="{Binding RefreshText}"
+                            Click="Refresh_Click" />
+                    <Button Style="{StaticResource ReminderPillButton}"
+                            Margin="6,0,0,0"
+                            Content="{Binding CloseText}"
+                            Click="Close_Click" />
+                </StackPanel>
+            </Border>
         </Grid>
 
-        <TextBlock Grid.Row="1" Style="{StaticResource Tks.Text.Caption}"
-                   Margin="0,0,0,8"
-                   Text="{Binding StatusText}" />
+        <TextBlock Grid.Row="1"
+                   Style="{StaticResource Tks.Text.Caption}"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource Tks.Brush.Accent}"
+                   Margin="2,0,0,10"
+                   Text="{Binding StatusText}"
+                   Visibility="{Binding StatusText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
 
         <Grid Grid.Row="2">
-            <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Text="{Binding EmptyText}"
-                       Visibility="{Binding IsEmpty, Converter={StaticResource Tks.BoolToVisibility}}" />
+            <Border Style="{StaticResource Tks.Card}"
+                    CornerRadius="18"
+                    Padding="24"
+                    VerticalAlignment="Top"
+                    Visibility="{Binding IsEmpty, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}">
+                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Text="{Binding EmptyText}" />
+            </Border>
 
             <ItemsControl ItemsSource="{Binding Reminders}">
                 <ItemsControl.Template>
@@ -58,7 +180,11 @@
                 </ItemsControl.Template>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Style="{StaticResource Tks.Card}" Margin="0,0,0,8">
+                        <!-- .reminder-card: rounded 16 frosted glass row card -->
+                        <Border Style="{StaticResource Tks.Card}"
+                                CornerRadius="16"
+                                Padding="14,12"
+                                Margin="0,0,0,10">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -66,15 +192,44 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding TargetTime}" />
-                                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding FireAtText}" />
-                                </StackPanel>
+                                <!-- Left frosted time block -->
+                                <Border Grid.Column="0"
+                                        CornerRadius="11"
+                                        Padding="12,6"
+                                        Margin="0,0,14,0"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource Tks.Brush.AccentSoft}"
+                                        BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                        BorderThickness="1">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                                   FontSize="15"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource Tks.Brush.Accent}"
+                                                   HorizontalAlignment="Center"
+                                                   Text="{Binding TargetTime}" />
+                                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                   FontSize="11"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,1,0,0"
+                                                   Text="{Binding FireAtText}" />
+                                    </StackPanel>
+                                </Border>
 
-                                <TextBlock Grid.Column="1" Style="{StaticResource Tks.Text.Body}"
-                                           Text="{Binding Text}" TextWrapping="Wrap" />
+                                <!-- Middle reminder body text -->
+                                <TextBlock Grid.Column="1"
+                                           Style="{StaticResource Tks.Text.Body}"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,12,0"
+                                           Text="{Binding Text}"
+                                           TextWrapping="Wrap" />
 
-                                <Button Grid.Column="2" Style="{StaticResource Tks.Button.Danger}"
+                                <!-- Right crimson-outlined glass cancel button -->
+                                <Button Grid.Column="2"
+                                        Style="{StaticResource ReminderDangerGlassButton}"
+                                        VerticalAlignment="Center"
                                         Content="{Binding DataContext.CancelText, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                         Command="{Binding DataContext.CancelCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                         CommandParameter="{Binding}" />

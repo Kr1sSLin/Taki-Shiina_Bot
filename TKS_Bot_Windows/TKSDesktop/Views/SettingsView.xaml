@@ -6,298 +6,1033 @@
 
     <!--
         Settings page (FR-W-SET-1..12 / FR-W-NOTI-7 / FR-W-SEC-5).
-
-        Sections, in the order the PRD lists them:
-          * Appearance (theme, three states incl. follow-system).
-          * Server (REST/WS base URL, derive-from-REST, connectivity test).
-          * Behaviour (city, autostart, close behaviour, global hotkey, send key).
-          * Notifications (five categories + do-not-disturb, cross-midnight).
-          * Data & storage (credential status, attachment size/cleanup, export,
-            open logs/data dirs, clear local conversation).
-          * About (version, build date, distribution kind, backend, device id,
-            update check that is purely local and never opens a socket).
-          * Logout (with "also clear local data").
+        Aligned with Liquid Glass prototype (#view-settings):
+          * Auto-sized overview rows (zero clipping across 520..1400 widths and 1x..2x DPI scales).
+          * Fluent 42x22 rounded toggle switch CheckBox style (#FF9B72E8 -> #FF7C5CB0).
+          * Frosted segmented capsules & glass sub-panels.
     -->
 
     <UserControl.Resources>
-        <Style x:Key="ThemeChoice" TargetType="RadioButton">
-            <Setter Property="Height" Value="36" /><Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextSecondary}" /><Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-                <Border x:Name="Choice" CornerRadius="18" BorderThickness="1" BorderBrush="Transparent" Background="{DynamicResource Tks.Brush.SurfaceAlt}">
-                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Choice" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" /><Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" /></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" /></Trigger></ControlTemplate.Triggers>
-            </ControlTemplate></Setter.Value></Setter>
+        <LinearGradientBrush x:Key="FluentSwitchOnBrush" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Offset="0" Color="#FF9B72E8" />
+            <GradientStop Offset="1" Color="#FF7C5CB0" />
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="PrimaryGlassButtonBrush" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Offset="0" Color="#FF9B72E8" />
+            <GradientStop Offset="1" Color="#FF7550B0" />
+        </LinearGradientBrush>
+
+        <Style x:Key="SettingsGlassPillSurface" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
+
+        <!-- Fluent Toggle Switch CheckBox (42x22 rounded capsule track + 16x16 white circular thumb) -->
+        <Style x:Key="FluentSwitchCheckBox" TargetType="CheckBox">
+            <Setter Property="FontFamily" Value="{DynamicResource Tks.FontFamily}" />
+            <Setter Property="FontSize" Value="{DynamicResource Tks.Font.Body}" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0,6" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ContentPresenter Grid.Column="0"
+                                              VerticalAlignment="Center"
+                                              Margin="0,0,12,0"
+                                              RecognizesAccessKey="True" />
+
+                            <Border x:Name="SwitchTrack"
+                                    Grid.Column="1"
+                                    Width="42"
+                                    Height="22"
+                                    CornerRadius="11"
+                                    Background="#578C82A8"
+                                    BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                    BorderThickness="1"
+                                    VerticalAlignment="Center"
+                                    SnapsToDevicePixels="True">
+                                <Ellipse x:Name="SwitchThumb"
+                                         Width="16"
+                                         Height="16"
+                                         Fill="#FFFFFFFF"
+                                         HorizontalAlignment="Left"
+                                         VerticalAlignment="Center"
+                                         Margin="2,0,0,0" />
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{StaticResource FluentSwitchOnBrush}" />
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="Transparent" />
+                                <Setter TargetName="SwitchThumb" Property="Margin" Value="22,0,0,0" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SwitchTrack" Property="Opacity" Value="0.9" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="SwitchTrack" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="SwitchTrack" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Segmented capsule RadioButton (ThemeChoice / CloseBehavior / SendKey) -->
+        <Style x:Key="ThemeChoice" TargetType="RadioButton">
+            <Setter Property="FontFamily" Value="{DynamicResource Tks.FontFamily}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="12,5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextSecondary}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Choice"
+                                CornerRadius="9"
+                                BorderThickness="1"
+                                BorderBrush="Transparent"
+                                Background="Transparent"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Choice" Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Choice" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Choice" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="SettingsLink" TargetType="Button" BasedOn="{StaticResource Tks.Button.Ghost}">
-            <Setter Property="Padding" Value="0,8" /><Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="Link" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Stretch" /></Border><ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Link" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" /></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Link" Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="Margin" Value="0,3,0,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Link"
+                                Background="{DynamicResource Tks.Brush.GlassPill}"
+                                BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                BorderThickness="1"
+                                CornerRadius="11"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                                <Setter TargetName="Link" Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" />
+                                <Setter TargetName="Link" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Link" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Link" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Link" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Link" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SettingsPillButton" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="10"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.76" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SettingsPrimaryGlassButton" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="{StaticResource PrimaryGlassButtonBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Padding" Value="18,7" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="10"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.9" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SettingsDangerGlassButton" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Danger}" />
+            <Setter Property="Background" Value="#29D64252" />
+            <Setter Property="BorderBrush" Value="#6BD64252" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="10"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#42D64252" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.76" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </UserControl.Resources>
+
     <DockPanel>
-      <DockPanel DockPanel.Dock="Bottom" Margin="28,4,28,20">
-        <TextBlock Style="{StaticResource Tks.Text.Caption}" Foreground="{DynamicResource Tks.Brush.Danger}" Text="{Binding ConnectionSaveErrorText}" VerticalAlignment="Center" />
-        <Button DockPanel.Dock="Right" Style="{StaticResource Tks.Button.Base}" HorizontalAlignment="Right" Background="{DynamicResource Tks.Brush.AccentSoft}" Foreground="{DynamicResource Tks.Brush.Accent}" BorderThickness="0" Content="{local:I18n common.done}" Command="{Binding SaveCommand}" />
-      </DockPanel>
-    <ScrollViewer x:Name="SettingsScroll" Style="{StaticResource Tks.ScrollViewer}">
-        <StackPanel Margin="28,28,28,20">
+        <!-- ============ Bottom Save / Done Bar ============ -->
+        <Border DockPanel.Dock="Bottom"
+                Style="{StaticResource SettingsGlassPillSurface}"
+                CornerRadius="14"
+                Padding="14,8"
+                Margin="20,4,20,16">
+            <DockPanel>
+                <Button DockPanel.Dock="Right"
+                        Style="{StaticResource SettingsPrimaryGlassButton}"
+                        HorizontalAlignment="Right"
+                        Content="{local:I18n common.done}"
+                        Command="{Binding SaveCommand}" />
+                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                           Foreground="{DynamicResource Tks.Brush.Danger}"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           Margin="0,0,12,0"
+                           Text="{Binding ConnectionSaveErrorText}"
+                           TextWrapping="Wrap" />
+            </DockPanel>
+        </Border>
 
-            <Grid Margin="0,0,0,16">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                <Button x:Name="SettingsBack" Grid.Column="0" Style="{StaticResource Tks.Button.Ghost}" Content="‹" FontSize="22" Click="SettingsBack_Click" Visibility="Collapsed" AutomationProperties.Name="{local:I18n settings.title}" />
-                <TextBlock x:Name="PageTitle" Grid.Column="1" Style="{StaticResource Tks.Text.Title}" FontSize="24" Text="{Binding TitleText}" />
-                <Button Grid.Column="2" Style="{StaticResource Tks.Button.Ghost}" Content="⋯" Click="Sections_Click" ToolTip="{Binding TitleText}" AutomationProperties.Name="{Binding TitleText}">
-                    <Button.ContextMenu><ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-                        <MenuItem Header="{Binding ServerLabel}" Tag="server" Click="SectionMenu_Click" />
-                        <MenuItem Header="{Binding TitleText}" Tag="behaviour" Click="SectionMenu_Click" />
-                        <MenuItem Header="{Binding NotificationsLabel}" Tag="notifications" Click="SectionMenu_Click" />
-                        <MenuItem Header="{Binding DataLabel}" Tag="data" Click="SectionMenu_Click" />
-                        <MenuItem Header="{Binding AboutLabel}" Tag="about" Click="SectionMenu_Click" />
-                    </ContextMenu></Button.ContextMenu>
-                </Button>
-            </Grid>
+        <ScrollViewer x:Name="SettingsScroll" Style="{StaticResource Tks.ScrollViewer}">
+            <StackPanel Margin="20,16,20,14">
 
-            <Grid x:Name="OverviewGrid" Margin="0,38,0,24" SizeChanged="OverviewGrid_SizeChanged">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                <Grid.RowDefinitions><RowDefinition Height="115" /><RowDefinition Height="16" /><RowDefinition Height="160" /></Grid.RowDefinitions>
-                <Border x:Name="AppearanceCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource Tks.Card}" CornerRadius="24" BorderThickness="0" Padding="20">
-                    <StackPanel><TextBlock Text="{local:I18n settings.appearance}" Style="{StaticResource Tks.Text.Title}" />
-                        <Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="8" /><ColumnDefinition /><ColumnDefinition Width="8" /><ColumnDefinition /></Grid.ColumnDefinitions>
-                            <RadioButton Grid.Column="0" Style="{StaticResource ThemeChoice}" GroupName="TksTheme" Content="{Binding ThemeSystemText}" IsChecked="{Binding IsThemeSystem, Mode=OneWay}" Command="{Binding SetThemeCommand}" CommandParameter="system" />
-                            <RadioButton Grid.Column="2" Style="{StaticResource ThemeChoice}" GroupName="TksTheme" Content="☼" FontSize="21" AutomationProperties.Name="{Binding ThemeLightText}" IsChecked="{Binding IsThemeLight, Mode=OneWay}" Command="{Binding SetThemeCommand}" CommandParameter="light" />
-                            <RadioButton Grid.Column="4" Style="{StaticResource ThemeChoice}" GroupName="TksTheme" Content="☾" FontSize="21" AutomationProperties.Name="{Binding ThemeDarkText}" IsChecked="{Binding IsThemeDark, Mode=OneWay}" Command="{Binding SetThemeCommand}" CommandParameter="dark" />
+                <!-- ============ Subpage Header (.subpage-header) ============ -->
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="SettingsBack"
+                            Grid.Column="0"
+                            Style="{StaticResource Tks.Button.Ghost}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            Margin="0,0,8,0"
+                            VerticalAlignment="Center"
+                            Content="&#x2039;"
+                            FontSize="22"
+                            Click="SettingsBack_Click"
+                            Visibility="Collapsed"
+                            AutomationProperties.Name="{local:I18n settings.title}" />
+                    <TextBlock x:Name="PageTitle"
+                               Grid.Column="1"
+                               Style="{StaticResource Tks.Text.Title}"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Text="{Binding TitleText}" />
+                    <Button Grid.Column="2"
+                            Style="{StaticResource SettingsPillButton}"
+                            Padding="12,4"
+                            MinHeight="30"
+                            Content="&#x22EF;"
+                            Click="Sections_Click"
+                            ToolTip="{Binding TitleText}"
+                            AutomationProperties.Name="{Binding TitleText}">
+                        <Button.ContextMenu>
+                            <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                <MenuItem Header="{Binding ServerLabel}" Tag="server" Click="SectionMenu_Click" />
+                                <MenuItem Header="{Binding TitleText}" Tag="behaviour" Click="SectionMenu_Click" />
+                                <MenuItem Header="{Binding NotificationsLabel}" Tag="notifications" Click="SectionMenu_Click" />
+                                <MenuItem Header="{Binding DataLabel}" Tag="data" Click="SectionMenu_Click" />
+                                <MenuItem Header="{Binding AboutLabel}" Tag="about" Click="SectionMenu_Click" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                </Grid>
+
+                <!-- ============ Overview Grid (Auto row heights: zero clipping under any scale/width) ============ -->
+                <Grid x:Name="OverviewGrid"
+                      Margin="0,4,0,12"
+                      SizeChanged="OverviewGrid_SizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="14" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Border x:Name="AppearanceCard"
+                            Grid.Row="0"
+                            Grid.Column="0"
+                            Style="{StaticResource Tks.Card}"
+                            CornerRadius="20"
+                            MinHeight="108"
+                            Padding="18,16">
+                        <StackPanel>
+                            <TextBlock Text="{local:I18n settings.appearance}"
+                                       Style="{StaticResource Tks.Text.Title}"
+                                       FontSize="15"
+                                       FontWeight="Bold" />
+                            <Border Style="{StaticResource SettingsGlassPillSurface}"
+                                    CornerRadius="13"
+                                    Padding="4"
+                                    Margin="0,12,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <RadioButton Grid.Column="0"
+                                                 Style="{StaticResource ThemeChoice}"
+                                                 Padding="6,5"
+                                                 GroupName="TksTheme"
+                                                 Content="{Binding ThemeSystemText}"
+                                                 IsChecked="{Binding IsThemeSystem, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="system" />
+                                    <RadioButton Grid.Column="2"
+                                                 Style="{StaticResource ThemeChoice}"
+                                                 Padding="6,3"
+                                                 GroupName="TksTheme"
+                                                 Content="&#x263C;"
+                                                 FontSize="18"
+                                                 AutomationProperties.Name="{Binding ThemeLightText}"
+                                                 ToolTip="{Binding ThemeLightText}"
+                                                 IsChecked="{Binding IsThemeLight, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="light" />
+                                    <RadioButton Grid.Column="4"
+                                                 Style="{StaticResource ThemeChoice}"
+                                                 Padding="6,3"
+                                                 GroupName="TksTheme"
+                                                 Content="&#x263E;"
+                                                 FontSize="18"
+                                                 AutomationProperties.Name="{Binding ThemeDarkText}"
+                                                 ToolTip="{Binding ThemeDarkText}"
+                                                 IsChecked="{Binding IsThemeDark, Mode=OneWay}"
+                                                 Command="{Binding SetThemeCommand}"
+                                                 CommandParameter="dark" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="NotificationCard"
+                            Grid.Row="0"
+                            Grid.Column="2"
+                            Style="{StaticResource Tks.Card}"
+                            CornerRadius="20"
+                            MinHeight="108"
+                            Padding="18,16">
+                        <StackPanel>
+                            <TextBlock Text="{local:I18n settings.notifyAndDnd}"
+                                       Style="{StaticResource Tks.Text.Title}"
+                                       FontSize="15"
+                                       FontWeight="Bold" />
+                            <Button Style="{StaticResource SettingsLink}"
+                                    Margin="0,12,0,0"
+                                    Click="NotificationSettings_Click">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right"
+                                               VerticalAlignment="Center"
+                                               FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Caption}">
+                                                <Setter Property="Text" Value="{local:I18n settings.state.off}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding NotifyChat}" Value="True">
+                                                        <Setter Property="Text" Value="{local:I18n settings.state.on}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                               VerticalAlignment="Center"
+                                               Text="{local:I18n settings.messageNotify}" />
+                                </DockPanel>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="GeneralCard"
+                            Grid.Row="2"
+                            Grid.Column="0"
+                            Style="{StaticResource Tks.Card}"
+                            CornerRadius="20"
+                            MinHeight="136"
+                            Padding="18,16">
+                        <StackPanel>
+                            <TextBlock Text="{local:I18n settings.general}"
+                                       Style="{StaticResource Tks.Text.Title}"
+                                       FontSize="15"
+                                       FontWeight="Bold" />
+                            <Button Style="{StaticResource SettingsLink}"
+                                    Click="Server_Click"
+                                    Margin="0,10,0,0">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Style="{StaticResource Tks.Text.Caption}"
+                                               VerticalAlignment="Center"
+                                               Text="{Binding City, StringFormat={}{0} &#x203A;}" />
+                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                               VerticalAlignment="Center"
+                                               Text="{local:I18n settings.city}" />
+                                </DockPanel>
+                            </Button>
+                            <Button Style="{StaticResource SettingsLink}"
+                                    Margin="0,6,0,0"
+                                    Click="Notifications_Click">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Style="{StaticResource Tks.Text.Caption}"
+                                               VerticalAlignment="Center"
+                                               Text="{local:I18n settings.viewNotifications}" />
+                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                               VerticalAlignment="Center"
+                                               Text="{local:I18n nav.notifications}" />
+                                </DockPanel>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="DesktopCard"
+                            Grid.Row="2"
+                            Grid.Column="2"
+                            Style="{StaticResource Tks.Card}"
+                            CornerRadius="20"
+                            MinHeight="136"
+                            Padding="18,16">
+                        <StackPanel>
+                            <TextBlock Text="{local:I18n settings.desktopPrefs}"
+                                       Style="{StaticResource Tks.Text.Title}"
+                                       FontSize="15"
+                                       FontWeight="Bold" />
+                            <Button Style="{StaticResource SettingsLink}"
+                                    Click="Behaviour_Click"
+                                    Margin="0,10,0,0">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right"
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Caption}">
+                                                <Setter Property="Text" Value="{local:I18n settings.closeBehavior.quit}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsCloseToTray}" Value="True">
+                                                        <Setter Property="Text" Value="{local:I18n settings.closeBehavior.tray}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                               VerticalAlignment="Center"
+                                               Text="{local:I18n settings.closeAfter}" />
+                                </DockPanel>
+                            </Button>
+                            <Button Style="{StaticResource SettingsLink}"
+                                    Margin="0,6,0,0"
+                                    Click="Behaviour_Click">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right"
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Caption}">
+                                                <Setter Property="Text" Value="{local:I18n settings.sendKey.ctrlenter}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSendKeyEnter}" Value="True">
+                                                        <Setter Property="Text" Value="{local:I18n settings.sendKey.enter}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                               VerticalAlignment="Center"
+                                               Text="{local:I18n settings.sendMode}" />
+                                </DockPanel>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ============ Server ============ -->
+                <Border x:Name="ServerPanel"
+                        Visibility="Collapsed"
+                        Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                   FontSize="15"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,8"
+                                   Text="{Binding ServerLabel}" />
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontWeight="SemiBold"
+                                   Margin="0,6,0,5"
+                                   Text="{Binding ApiBaseUrlLabel}" />
+                        <TextBox Style="{StaticResource Tks.TextBox.Base}"
+                                 Height="36"
+                                 BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                 Text="{Binding ApiBaseUrl, UpdateSourceTrigger=PropertyChanged}" />
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontWeight="SemiBold"
+                                   Margin="0,12,0,5"
+                                   Text="{Binding WsBaseUrlLabel}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0"
+                                     Style="{StaticResource Tks.TextBox.Base}"
+                                     Height="36"
+                                     BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                     Text="{Binding WsBaseUrl, UpdateSourceTrigger=PropertyChanged}" />
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource SettingsPillButton}"
+                                    Margin="8,0,0,0"
+                                    Content="{Binding DeriveWsText}"
+                                    Command="{Binding DeriveWsBaseUrlCommand}" />
                         </Grid>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Style="{StaticResource SettingsPrimaryGlassButton}"
+                                    Content="{Binding TestConnectionText}"
+                                    Command="{Binding TestConnectionCommand}" />
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Text="{Binding TestConnectionResultText}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border Height="1"
+                                Background="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                Margin="0,14,0,10" />
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,5"
+                                   Text="{Binding CityLabel}" />
+                        <TextBox Style="{StaticResource Tks.TextBox.Base}"
+                                 Height="36"
+                                 BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                 Text="{Binding City, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,4,0,0"
+                                   Text="{Binding CityHint}"
+                                   TextWrapping="Wrap" />
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,8,0,0"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Tks.Brush.Danger}"
+                                   Text="{Binding ConnectionSaveErrorText}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding ConnectionSaveErrorText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
                     </StackPanel>
                 </Border>
-                <Border x:Name="NotificationCard" Grid.Row="0" Grid.Column="2" Style="{StaticResource Tks.Card}" CornerRadius="24" BorderThickness="0" Padding="20">
-                    <StackPanel><TextBlock Text="{local:I18n settings.notifyAndDnd}" Style="{StaticResource Tks.Text.Title}" />
-                        <Button Style="{StaticResource SettingsLink}" Margin="0,8,0,0" Click="NotificationSettings_Click"><DockPanel>
-                            <TextBlock DockPanel.Dock="Right"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Caption}"><Setter Property="Text" Value="{local:I18n settings.state.off}" /><Style.Triggers><DataTrigger Binding="{Binding NotifyChat}" Value="True"><Setter Property="Text" Value="{local:I18n settings.state.on}" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
-                            <TextBlock Text="{local:I18n settings.messageNotify}" /></DockPanel></Button>
-                    </StackPanel>
-                </Border>
-                <Border x:Name="GeneralCard" Grid.Row="2" Grid.Column="0" Style="{StaticResource Tks.Card}" CornerRadius="24" BorderThickness="0" Padding="20">
-                    <StackPanel><TextBlock Text="{local:I18n settings.general}" Style="{StaticResource Tks.Text.Title}" />
-                        <Button Style="{StaticResource SettingsLink}" Click="Server_Click" Margin="0,5,0,0"><DockPanel><TextBlock DockPanel.Dock="Right" Style="{StaticResource Tks.Text.Caption}" Text="{Binding City, StringFormat={}{0} ›}" /><TextBlock Text="{local:I18n settings.city}" /></DockPanel></Button>
-                        <Button Style="{StaticResource SettingsLink}" Click="Notifications_Click"><DockPanel><TextBlock DockPanel.Dock="Right" Style="{StaticResource Tks.Text.Caption}" Text="{local:I18n settings.viewNotifications}" /><TextBlock Text="{local:I18n nav.notifications}" /></DockPanel></Button>
-                    </StackPanel>
-                </Border>
-                <Border x:Name="DesktopCard" Grid.Row="2" Grid.Column="2" Style="{StaticResource Tks.Card}" CornerRadius="24" BorderThickness="0" Padding="20">
-                    <StackPanel><TextBlock Text="{local:I18n settings.desktopPrefs}" Style="{StaticResource Tks.Text.Title}" />
-                        <Button Style="{StaticResource SettingsLink}" Click="Behaviour_Click" Margin="0,5,0,0"><DockPanel>
-                            <TextBlock DockPanel.Dock="Right"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Caption}"><Setter Property="Text" Value="{local:I18n settings.closeBehavior.quit}" /><Style.Triggers><DataTrigger Binding="{Binding IsCloseToTray}" Value="True"><Setter Property="Text" Value="{local:I18n settings.closeBehavior.tray}" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
-                            <TextBlock Text="{local:I18n settings.closeAfter}" /></DockPanel></Button>
-                        <Button Style="{StaticResource SettingsLink}" Click="Behaviour_Click"><DockPanel>
-                            <TextBlock DockPanel.Dock="Right"><TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Caption}"><Setter Property="Text" Value="{local:I18n settings.sendKey.ctrlenter}" /><Style.Triggers><DataTrigger Binding="{Binding IsSendKeyEnter}" Value="True"><Setter Property="Text" Value="{local:I18n settings.sendKey.enter}" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
-                            <TextBlock Text="{local:I18n settings.sendMode}" /></DockPanel></Button>
-                    </StackPanel>
-                </Border>
-            </Grid>
 
-            <!-- ============ Server ============ -->
-            <Border x:Name="ServerPanel" Visibility="Collapsed" Style="{StaticResource Tks.Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding ServerLabel}" />
+                <!-- ============ Behaviour ============ -->
+                <Border x:Name="BehaviourPanel"
+                        Visibility="Collapsed"
+                        Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                   FontSize="15"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,8"
+                                   Text="{Binding TitleText}" />
 
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,4" Text="{Binding ApiBaseUrlLabel}" />
-                    <TextBox Style="{StaticResource Tks.TextBox.Base}"
-                             Text="{Binding ApiBaseUrl, UpdateSourceTrigger=PropertyChanged}" />
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding AutostartLabel}"
+                                  IsChecked="{Binding Autostart}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,0,0,6"
+                                   Text="{Binding AutostartCurrentText}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding AutostartCurrentText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
 
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,4" Text="{Binding WsBaseUrlLabel}" />
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <TextBox Grid.Column="0" Style="{StaticResource Tks.TextBox.Base}" Text="{Binding WsBaseUrl, UpdateSourceTrigger=PropertyChanged}" />
-                        <Button Grid.Column="1" Style="{StaticResource Tks.Button.Ghost}" Margin="8,0,0,0" Content="{Binding DeriveWsText}" Command="{Binding DeriveWsBaseUrlCommand}" />
-                    </Grid>
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontWeight="SemiBold"
+                                   Margin="0,10,0,6"
+                                   Text="{Binding CloseBehaviorLabel}" />
+                        <Border Style="{StaticResource SettingsGlassPillSurface}"
+                                CornerRadius="13"
+                                Padding="4"
+                                HorizontalAlignment="Left">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Style="{StaticResource ThemeChoice}"
+                                             GroupName="TksClose"
+                                             Content="{Binding CloseBehaviorTrayText}"
+                                             IsChecked="{Binding IsCloseToTray, Mode=OneWay}"
+                                             Command="{Binding SetCloseBehaviorCommand}"
+                                             CommandParameter="tray" />
+                                <RadioButton Style="{StaticResource ThemeChoice}"
+                                             GroupName="TksClose"
+                                             Margin="4,0,0,0"
+                                             Content="{Binding CloseBehaviorQuitText}"
+                                             IsChecked="{Binding IsCloseToQuit, Mode=OneWay}"
+                                             Command="{Binding SetCloseBehaviorCommand}"
+                                             CommandParameter="quit" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,4,0,0"
+                                   Foreground="{DynamicResource Tks.Brush.Danger}"
+                                   Text="{Binding TrayUnavailableText}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding TrayUnavailableText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
 
-                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <Button Style="{StaticResource Tks.Button.Ghost}"
-                                Content="{Binding TestConnectionText}" Command="{Binding TestConnectionCommand}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="12,0,0,0"
-                                   VerticalAlignment="Center"
-                                   Text="{Binding TestConnectionResultText}" TextWrapping="Wrap" />
-                    </StackPanel>
+                        <Border Height="1"
+                                Background="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                Margin="0,12,0,8" />
 
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,4" Text="{Binding CityLabel}" />
-                    <TextBox Style="{StaticResource Tks.TextBox.Base}"
-                             Text="{Binding City, UpdateSourceTrigger=PropertyChanged}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding CityHint}" TextWrapping="Wrap" />
-
-                    <!-- Plaintext warning: shown only when the user typed a non-loopback http/ws URL (FR-W-SEC-4). -->
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,0"
-                               Foreground="{DynamicResource Tks.Brush.Danger}"
-                               Text="{Binding ConnectionSaveErrorText}" TextWrapping="Wrap"
-                               Visibility="{Binding ConnectionSaveErrorText, Converter={StaticResource Tks.NullToVisibility}}" />
-                </StackPanel>
-            </Border>
-
-            <!-- ============ Behaviour ============ -->
-            <Border x:Name="BehaviourPanel" Visibility="Collapsed" Style="{StaticResource Tks.Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding TitleText}" />
-
-
-                    <CheckBox Style="{StaticResource Tks.CheckBox}" Margin="0,12,0,0"
-                              Content="{Binding AutostartLabel}" IsChecked="{Binding Autostart}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
-                               Text="{Binding AutostartCurrentText}" TextWrapping="Wrap" />
-
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,12,0,4" Text="{Binding CloseBehaviorLabel}" />
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton Style="{StaticResource Tks.RadioButton}" GroupName="TksClose"
-                                     Content="{Binding CloseBehaviorTrayText}" IsChecked="{Binding IsCloseToTray, Mode=OneWay}"
-                                     Command="{Binding SetCloseBehaviorCommand}" CommandParameter="tray" />
-                        <RadioButton Style="{StaticResource Tks.RadioButton}" GroupName="TksClose" Margin="16,0,0,0"
-                                     Content="{Binding CloseBehaviorQuitText}" IsChecked="{Binding IsCloseToQuit, Mode=OneWay}"
-                                     Command="{Binding SetCloseBehaviorCommand}" CommandParameter="quit" />
-                    </StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
-                               Foreground="{DynamicResource Tks.Brush.Danger}"
-                               Text="{Binding TrayUnavailableText}" TextWrapping="Wrap"
-                               Visibility="{Binding TrayUnavailableText, Converter={StaticResource Tks.NullToVisibility}}" />
-
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,12,0,4" Text="{Binding HotkeyLabel}" />
-                    <StackPanel Orientation="Horizontal">
-                        <CheckBox Style="{StaticResource Tks.CheckBox}"
-                                  Content="{Binding HotkeyEnabledLabel}" IsChecked="{Binding GlobalShortcutEnabled}" />
-                        <TextBox Style="{StaticResource Tks.TextBox.Base}" MinWidth="200" Margin="16,0,0,0"
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,4"
+                                   Text="{Binding HotkeyLabel}" />
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding HotkeyEnabledLabel}"
+                                  IsChecked="{Binding GlobalShortcutEnabled}" />
+                        <TextBox Style="{StaticResource Tks.TextBox.Base}"
+                                 Height="36"
+                                 MinWidth="220"
+                                 HorizontalAlignment="Left"
+                                 Margin="0,4,0,0"
+                                 BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
                                  Text="{Binding GlobalShortcut, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,4,0,0"
+                                   Foreground="{DynamicResource Tks.Brush.Danger}"
+                                   Text="{Binding HotkeyStatusText}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding IsHotkeyStatusVisible, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}" />
+
+                        <Border Height="1"
+                                Background="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                Margin="0,12,0,8" />
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,6"
+                                   Text="{Binding SendKeyLabel}" />
+                        <Border Style="{StaticResource SettingsGlassPillSurface}"
+                                CornerRadius="13"
+                                Padding="4"
+                                HorizontalAlignment="Left">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Style="{StaticResource ThemeChoice}"
+                                             GroupName="TksSend"
+                                             Content="{Binding SendKeyEnterText}"
+                                             IsChecked="{Binding IsSendKeyEnter, Mode=OneWay}"
+                                             Command="{Binding SetSendKeyCommand}"
+                                             CommandParameter="enter" />
+                                <RadioButton Style="{StaticResource ThemeChoice}"
+                                             GroupName="TksSend"
+                                             Margin="4,0,0,0"
+                                             Content="{Binding SendKeyCtrlEnterText}"
+                                             IsChecked="{Binding IsSendKeyCtrlEnter, Mode=OneWay}"
+                                             Command="{Binding SetSendKeyCommand}"
+                                             CommandParameter="ctrl+enter" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
-                    <!-- Registration failure is surfaced verbatim; the app never silently
-                         falls back to the default combination (EDGE-W-8). -->
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
-                               Foreground="{DynamicResource Tks.Brush.Danger}"
-                               Text="{Binding HotkeyStatusText}" TextWrapping="Wrap"
-                               Visibility="{Binding IsHotkeyStatusVisible, Converter={StaticResource Tks.BoolToVisibility}}" />
+                </Border>
 
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,12,0,4" Text="{Binding SendKeyLabel}" />
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton Style="{StaticResource Tks.RadioButton}" GroupName="TksSend"
-                                     Content="{Binding SendKeyEnterText}" IsChecked="{Binding IsSendKeyEnter, Mode=OneWay}"
-                                     Command="{Binding SetSendKeyCommand}" CommandParameter="enter" />
-                        <RadioButton Style="{StaticResource Tks.RadioButton}" GroupName="TksSend" Margin="16,0,0,0"
-                                     Content="{Binding SendKeyCtrlEnterText}" IsChecked="{Binding IsSendKeyCtrlEnter, Mode=OneWay}"
-                                     Command="{Binding SetSendKeyCommand}" CommandParameter="ctrl+enter" />
+                <!-- ============ Notifications ============ -->
+                <Border x:Name="NotificationsPanel"
+                        Visibility="Collapsed"
+                        Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                   FontSize="15"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,8"
+                                   Text="{Binding NotificationsLabel}" />
+
+                        <Border Style="{StaticResource SettingsGlassPillSurface}"
+                                CornerRadius="12"
+                                Padding="12,10"
+                                Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           Text="{Binding ProactiveStatusText}"
+                                           TextWrapping="Wrap" />
+                                <Button Style="{StaticResource SettingsPillButton}"
+                                        HorizontalAlignment="Left"
+                                        Margin="0,8,0,0"
+                                        Content="{Binding ProactiveActionText}"
+                                        Command="{Binding ToggleProactiveCommand}"
+                                        IsEnabled="{Binding ProactiveAvailable}" />
+                            </StackPanel>
+                        </Border>
+
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding NotifyChatText}"
+                                  IsChecked="{Binding NotifyChat}" />
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding NotifyGreetingText}"
+                                  IsChecked="{Binding NotifyGreeting}" />
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding NotifyReminderText}"
+                                  IsChecked="{Binding NotifyReminder}" />
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding NotifyErrorText}"
+                                  IsChecked="{Binding NotifyError}" />
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding NotifyProgressText}"
+                                  IsChecked="{Binding NotifyProgress}" />
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,6,0,0"
+                                   Text="{Binding NotificationCapability}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding NotificationCapability, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+
+                        <Border Height="1"
+                                Background="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                Margin="0,12,0,8" />
+
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding DndEnabledText}"
+                                  IsChecked="{Binding DndEnabled}" />
+
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Text="{Binding DndStartText}" />
+                            <TextBox Style="{StaticResource Tks.TextBox.Base}"
+                                     Width="84"
+                                     Height="34"
+                                     Margin="8,0,0,0"
+                                     BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                     Text="{Binding DndStart, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Margin="16,0,0,0"
+                                       Text="{Binding DndEndText}" />
+                            <TextBox Style="{StaticResource Tks.TextBox.Base}"
+                                     Width="84"
+                                     Height="34"
+                                     Margin="8,0,0,0"
+                                     BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                     Text="{Binding DndEnd, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,6,0,0"
+                                   Text="{Binding DndHintText}"
+                                   TextWrapping="Wrap" />
                     </StackPanel>
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <!-- ============ Notifications ============ -->
-            <Border x:Name="NotificationsPanel" Visibility="Collapsed" Style="{StaticResource Tks.Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding NotificationsLabel}" />
+                <!-- ============ Data & storage ============ -->
+                <Border x:Name="DataPanel"
+                        Visibility="Collapsed"
+                        Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                   FontSize="15"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,10"
+                                   Text="{Binding DataLabel}" />
 
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,0"
-                               Text="{Binding ProactiveStatusText}" TextWrapping="Wrap" />
-                    <Button Style="{StaticResource Tks.Button.Ghost}" Margin="0,4,0,8"
-                            Content="{Binding ProactiveActionText}" Command="{Binding ToggleProactiveCommand}"
-                            IsEnabled="{Binding ProactiveAvailable}" />
+                        <Border Style="{StaticResource SettingsGlassPillSurface}"
+                                CornerRadius="12"
+                                Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           FontWeight="SemiBold"
+                                           Text="{Binding StorageCredentialsLabel}" />
+                                <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                           Margin="0,2,0,0"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Tks.Brush.Accent}"
+                                           Text="{Binding StorageStatusTextValue}" />
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           Margin="0,2,0,0"
+                                           Text="{Binding StorageStatusText}"
+                                           TextWrapping="Wrap"
+                                           Visibility="{Binding StorageStatusText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           Margin="0,4,0,0"
+                                           Text="{Binding CredentialFilePath}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           Margin="0,4,0,0"
+                                           Text="{Binding AttachmentsSizeText}" />
+                            </StackPanel>
+                        </Border>
 
-                    <CheckBox Style="{StaticResource Tks.CheckBox}" Margin="0,8,0,0"
-                              Content="{Binding NotifyChatText}" IsChecked="{Binding NotifyChat}" />
-                    <CheckBox Style="{StaticResource Tks.CheckBox}"
-                              Content="{Binding NotifyGreetingText}" IsChecked="{Binding NotifyGreeting}" />
-                    <CheckBox Style="{StaticResource Tks.CheckBox}"
-                              Content="{Binding NotifyReminderText}" IsChecked="{Binding NotifyReminder}" />
-                    <CheckBox Style="{StaticResource Tks.CheckBox}"
-                              Content="{Binding NotifyErrorText}" IsChecked="{Binding NotifyError}" />
-                    <CheckBox Style="{StaticResource Tks.CheckBox}"
-                              Content="{Binding NotifyProgressText}" IsChecked="{Binding NotifyProgress}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       VerticalAlignment="Center"
+                                       Text="{Binding CleanupText}" />
+                            <TextBox Style="{StaticResource Tks.TextBox.Base}"
+                                     Width="68"
+                                     Height="34"
+                                     Margin="8,0,0,0"
+                                     BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                     Text="{Binding CleanupOlderThanDays, UpdateSourceTrigger=PropertyChanged}" />
+                            <Button Style="{StaticResource SettingsPillButton}"
+                                    Margin="8,0,0,0"
+                                    Content="{Binding RefreshText}"
+                                    Command="{Binding CleanupAttachmentsCommand}" />
+                        </StackPanel>
 
-                    <!-- Capability is reported honestly: a portable build without the
-                         Start-menu shortcut degrades to tray balloons (EDGE-W-10). -->
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,0"
-                               Text="{Binding NotificationCapability}" TextWrapping="Wrap" />
+                        <WrapPanel Margin="0,14,0,0">
+                            <Button Style="{StaticResource SettingsPillButton}"
+                                    Margin="0,0,8,8"
+                                    Content="{Binding ExportJsonText}"
+                                    Command="{Binding ExportJsonCommand}" />
+                            <Button Style="{StaticResource SettingsPillButton}"
+                                    Margin="0,0,8,8"
+                                    Content="{Binding ExportTextText}"
+                                    Command="{Binding ExportTextCommand}" />
+                            <Button Style="{StaticResource SettingsPillButton}"
+                                    Margin="0,0,8,8"
+                                    Content="{Binding OpenLogsText}"
+                                    Command="{Binding OpenLogsDirectoryCommand}" />
+                            <Button Style="{StaticResource SettingsPillButton}"
+                                    Margin="0,0,8,8"
+                                    Content="{Binding OpenDataDirText}"
+                                    Command="{Binding OpenDataDirectoryCommand}" />
+                        </WrapPanel>
 
-                    <CheckBox Style="{StaticResource Tks.CheckBox}" Margin="0,12,0,0"
-                              Content="{Binding DndEnabledText}" IsChecked="{Binding DndEnabled}" />
-
-                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" VerticalAlignment="Center"
-                                   Text="{Binding DndStartText}" />
-                        <TextBox Style="{StaticResource Tks.TextBox.Base}" Width="80" Margin="8,0,0,0"
-                                 Text="{Binding DndStart, UpdateSourceTrigger=PropertyChanged}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" VerticalAlignment="Center" Margin="16,0,0,0"
-                                   Text="{Binding DndEndText}" />
-                        <TextBox Style="{StaticResource Tks.TextBox.Base}" Width="80" Margin="8,0,0,0"
-                                 Text="{Binding DndEnd, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button Style="{StaticResource SettingsDangerGlassButton}"
+                                Margin="0,6,0,0"
+                                HorizontalAlignment="Left"
+                                Content="{Binding ClearLocalText}"
+                                Command="{Binding ClearLocalCommand}" />
                     </StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
-                               Text="{Binding DndHintText}" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <!-- ============ Data & storage ============ -->
-            <Border x:Name="DataPanel" Visibility="Collapsed" Style="{StaticResource Tks.Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding DataLabel}" />
+                <!-- ============ About ============ -->
+                <Border x:Name="AboutPanel"
+                        Visibility="Collapsed"
+                        Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Tks.Text.Title}"
+                                   FontSize="15"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,10"
+                                   Text="{Binding AboutLabel}" />
 
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,0" Text="{Binding StorageCredentialsLabel}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding StorageStatusTextValue}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding StorageStatusText}" TextWrapping="Wrap" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                               Text="{Binding CredentialFilePath}" TextWrapping="Wrap" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                               Text="{Binding AttachmentsSizeText}" />
+                        <Border Style="{StaticResource SettingsGlassPillSurface}"
+                                CornerRadius="12"
+                                Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Tks.Text.Body}" FontWeight="SemiBold" Text="{Binding VersionText}" />
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,3,0,0" Text="{Binding BuildDateText}" />
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,2,0,0" Text="{Binding DistributionText}" />
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,2,0,0" Text="{Binding BackendText}" TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,2,0,0" Text="{Binding DeviceIdText}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
 
-                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" VerticalAlignment="Center"
-                                   Text="{Binding CleanupText}" />
-                        <TextBox Style="{StaticResource Tks.TextBox.Base}" Width="60" Margin="8,0,0,0"
-                                 Text="{Binding CleanupOlderThanDays, UpdateSourceTrigger=PropertyChanged}" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="8,0,0,0"
-                                Content="{Binding RefreshText}" Command="{Binding CleanupAttachmentsCommand}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Style="{StaticResource SettingsPillButton}"
+                                    Content="{Binding CheckUpdateText}"
+                                    Command="{Binding CheckUpdateCommand}" />
+                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                       Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Text="{Binding UpdateStatusText}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
                     </StackPanel>
+                </Border>
 
-                    <WrapPanel Margin="0,12,0,0">
-                        <Button Style="{StaticResource Tks.Button.Ghost}"
-                                Content="{Binding ExportJsonText}" Command="{Binding ExportJsonCommand}" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="8,0,0,0"
-                                Content="{Binding ExportTextText}" Command="{Binding ExportTextCommand}" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="8,0,0,0"
-                                Content="{Binding OpenLogsText}" Command="{Binding OpenLogsDirectoryCommand}" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="8,0,0,0"
-                                Content="{Binding OpenDataDirText}" Command="{Binding OpenDataDirectoryCommand}" />
-                    </WrapPanel>
-
-                    <Button Style="{StaticResource Tks.Button.Danger}" Margin="0,12,0,0"
-                            HorizontalAlignment="Left"
-                            Content="{Binding ClearLocalText}" Command="{Binding ClearLocalCommand}" />
-                </StackPanel>
-            </Border>
-
-            <!-- ============ About ============ -->
-            <Border x:Name="AboutPanel" Visibility="Collapsed" Style="{StaticResource Tks.Card}" Margin="0,0,0,16">
-                <StackPanel>
-                    <TextBlock Style="{StaticResource Tks.Text.SectionHeader}" Text="{Binding AboutLabel}" />
-
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,0" Text="{Binding VersionText}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding BuildDateText}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding DistributionText}" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding BackendText}" TextWrapping="Wrap" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding DeviceIdText}" TextWrapping="Wrap" />
-
-                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <Button Style="{StaticResource Tks.Button.Ghost}"
-                                Content="{Binding CheckUpdateText}" Command="{Binding CheckUpdateCommand}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="12,0,0,0"
-                                   VerticalAlignment="Center"
-                                   Text="{Binding UpdateStatusText}" TextWrapping="Wrap" />
+                <!-- ============ Logout ============ -->
+                <Border x:Name="LogoutPanel"
+                        Visibility="Collapsed"
+                        Style="{StaticResource Tks.Card}"
+                        CornerRadius="20"
+                        Padding="20,18">
+                    <StackPanel>
+                        <CheckBox Style="{StaticResource FluentSwitchCheckBox}"
+                                  Content="{Binding LogoutClearDataText}"
+                                  IsChecked="{Binding LogoutClearLocalData}" />
+                        <Button Style="{StaticResource SettingsDangerGlassButton}"
+                                Margin="0,10,0,0"
+                                HorizontalAlignment="Left"
+                                Content="{Binding LogoutText}"
+                                Command="{Binding LogoutCommand}" />
                     </StackPanel>
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <!-- ============ Logout ============ -->
-            <Border x:Name="LogoutPanel" Visibility="Collapsed" Style="{StaticResource Tks.Card}">
-                <StackPanel>
-                    <CheckBox Style="{StaticResource Tks.CheckBox}"
-                              Content="{Binding LogoutClearDataText}" IsChecked="{Binding LogoutClearLocalData}" />
-                    <Button Style="{StaticResource Tks.Button.Danger}" Margin="0,8,0,0"
-                            HorizontalAlignment="Left"
-                            Content="{Binding LogoutText}" Command="{Binding LogoutCommand}" />
-                </StackPanel>
-            </Border>
-
-        </StackPanel>
-    </ScrollViewer>
+            </StackPanel>
+        </ScrollViewer>
     </DockPanel>
 </UserControl>

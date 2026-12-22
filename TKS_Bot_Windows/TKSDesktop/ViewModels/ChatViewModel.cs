@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using TKSDesktop.App;
 using TKSDesktop.Contracts;
 using TKSDesktop.Core.Platform;
@@ -35,11 +36,16 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
 
     private readonly Dictionary<string, MessageItemViewModel> _byId = new(StringComparer.Ordinal);
     private readonly List<string> _unreadIncoming = [];
+    private readonly HashSet<string> _seenWidgetBotMessageIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _seenWidgetBotTurnIds = new(StringComparer.Ordinal);
 
     private bool _disposed;
     private int _loadedCount;
 
     public bool IsFollowingLatest { get; set; } = true;
+
+    /// <summary>主窗口聊天区当前是否处于前台可见且激活态（由 <c>MainWindow</c> 实时同步）。</summary>
+    public bool IsChatForegroundActive { get; set; }
 
     /// <summary>构造。</summary>
     public ChatViewModel(
@@ -78,8 +84,10 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
         _chat.ConnectionChanged += OnConnectionChanged;
         _chat.TypingChanged += OnTypingChanged;
         _chat.MessageChanged += OnMessageChanged;
+        _chat.MessageChanged += OnWidgetMessageChanged;
         _chat.MessageRemoved += OnMessageRemoved;
         _chat.ConversationCleared += OnConversationCleared;
+        _chat.ConversationCleared += OnWidgetConversationCleared;
         _chat.NoticeRaised += OnNoticeRaised;
         _chat.ScrollToMessageRequested += OnScrollToMessageRequested;
         _gamification.ProgressChanged += OnProgressChanged;
@@ -103,6 +111,9 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
 
     /// <summary>请求复制指定文本到剪贴板（由 View 层执行，避免 ViewModel 引用 WPF）。</summary>
     public event EventHandler<string>? CopyTextRequested;
+
+    /// <summary>收到立希新回复完成（供独立桌面悬浮挂件弹出预览与脉冲高亮）。</summary>
+    public event EventHandler<ChatMessageView>? BotReplyCompleted;
 
     /* ---- 消息列表 ---- */
 
@@ -192,6 +203,14 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _unreadNotificationCount;
 
+    /// <summary>桌面悬浮挂件回复态标记（不改变主聊天区 PRD-03 隐藏阶段策略）。</summary>
+    [ObservableProperty]
+    private bool _isWidgetReplying;
+
+    /// <summary>桌面悬浮挂件未读新回复计数。</summary>
+    [ObservableProperty]
+    private int _unreadWidgetReplyCount;
+
     /// <summary>Emoji 面板是否展开（**展开时占位推起内容**，非浮层 —— FR-W-UI-5）。</summary>
     [ObservableProperty]
     private bool _isEmojiPanelOpen;
@@ -266,6 +285,15 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
     /// <summary>重发按钮文案。</summary>
     public string RetryText => I18n.T("common.retry");
 
+    /// <summary>气泡菜单：复制文案。</summary>
+    public string CopyText => I18n.T("common.copy");
+
+    /// <summary>气泡菜单：撤回预留文案。</summary>
+    public string RecallText => I18n.T("chat.menu.recall");
+
+    /// <summary>气泡菜单：删除文案。</summary>
+    public string DeleteText => I18n.T("common.delete");
+
     /// <summary>缩略图单张移除按钮的自动化名称。</summary>
     public string RemoveDraftText => I18n.T("common.delete");
 
@@ -336,12 +364,18 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
         IsDisconnected = snapshot.Status is ConnectionStatus.Disconnected
             or ConnectionStatus.Unauthenticated;
         IsDegraded = snapshot.Degraded || snapshot.Status == ConnectionStatus.Degraded;
+        if (IsDisconnected || IsDegraded)
+        {
+            IsWidgetReplying = false;
+        }
+
         OnPropertyChanged(nameof(SyncActionText));
     }
 
     private void ApplyTyping(ChatTypingState state)
     {
         ArgumentNullException.ThrowIfNull(state);
+        IsWidgetReplying = state.Typing;
         // PRD-03: transport keeps stages for diagnostics; chat shows no phases.
         IsTypingVisible = false;
         TypingText = string.Empty;
@@ -386,6 +420,119 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
         IsNoticeVisible = false;
     }
 
+    /// <summary>撤回消息预留位：仅对用户本人消息展示顶部即将上线提示。</summary>
+    [RelayCommand]
+    private void RecallMessage(MessageItemViewModel? item)
+    {
+        if (item is null || !item.IsUser)
+        {
+            return;
+        }
+
+        ShowNotice(I18n.T("chat.recall.reservedHint"));
+    }
+
+    /// <summary>桌面悬浮挂件已读确认：清零未读回复角标。</summary>
+    public void AcknowledgeWidgetReplies()
+    {
+        UnreadWidgetReplyCount = 0;
+    }
+
+    private void OnWidgetMessageChanged(object? sender, ChatMessageView view)
+    {
+        if (view is null || view.IsHistorySeparator || string.Equals(view.Role, "user", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _dispatcher.Invoke(() =>
+        {
+            if (string.Equals(view.Status, ProtocolConstants.StatusStreaming, StringComparison.Ordinal))
+            {
+                IsWidgetReplying = true;
+                return;
+            }
+
+            IsWidgetReplying = false;
+            if (string.IsNullOrWhiteSpace(view.Content) || !TryMarkWidgetBotReplySeen(view.MessageId))
+            {
+                return;
+            }
+
+            if (IsChatForegroundActive)
+            {
+                return;
+            }
+
+            UnreadWidgetReplyCount++;
+            BotReplyCompleted?.Invoke(this, view);
+        });
+    }
+
+    private void RecordSeenWidgetBotMessage(ChatMessageView view)
+    {
+        if (view is null
+            || view.IsHistorySeparator
+            || string.Equals(view.Role, "user", StringComparison.Ordinal)
+            || string.Equals(view.Status, ProtocolConstants.StatusStreaming, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _ = TryMarkWidgetBotReplySeen(view.MessageId);
+    }
+
+    private bool TryMarkWidgetBotReplySeen(string messageId)
+    {
+        if (string.IsNullOrWhiteSpace(messageId))
+        {
+            return false;
+        }
+
+        var isNewMessage = _seenWidgetBotMessageIds.Add(messageId);
+        var turnKey = ResolveWidgetTurnKey(messageId);
+        var isNewTurn = !string.IsNullOrEmpty(turnKey) && _seenWidgetBotTurnIds.Add(turnKey);
+        return isNewMessage && isNewTurn;
+    }
+
+    /// <summary>
+    /// 归并同一回合按 <c>\n</c> 拆分的多条 Bot 气泡主键（如 <c>req_0</c>、<c>req_1</c> → <c>req</c>）。
+    /// </summary>
+    private static string ResolveWidgetTurnKey(string messageId)
+    {
+        if (string.IsNullOrWhiteSpace(messageId))
+        {
+            return string.Empty;
+        }
+
+        var separatorIndex = messageId.LastIndexOf('_');
+        if (separatorIndex <= 0 || separatorIndex == messageId.Length - 1)
+        {
+            return messageId;
+        }
+
+        for (var i = separatorIndex + 1; i < messageId.Length; i++)
+        {
+            if (messageId[i] is < '0' or > '9')
+            {
+                return messageId;
+            }
+        }
+
+        return messageId[..separatorIndex];
+    }
+
+    private void OnWidgetConversationCleared(object? sender, EventArgs e)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            _seenWidgetBotMessageIds.Clear();
+            _seenWidgetBotTurnIds.Clear();
+            IsWidgetReplying = false;
+            UnreadWidgetReplyCount = 0;
+        });
+    }
+
     /// <summary>同步时刻 → 本地 `MM-DD HH:mm`（离线缓存提示用）。</summary>
     private static string FormatSyncTime(long unixMilliseconds)
         => MessageItemViewModel
@@ -405,10 +552,12 @@ public sealed partial class ChatViewModel : ObservableObject, IDisposable
         _chat.ConnectionChanged -= OnConnectionChanged;
         _chat.TypingChanged -= OnTypingChanged;
         _chat.MessageChanged -= OnMessageChanged;
+        _chat.MessageChanged -= OnWidgetMessageChanged;
         _sync.ChatSynchronized -= OnChatSynchronized;
         _sync.SyncFailed -= OnSyncFailed;
         _chat.MessageRemoved -= OnMessageRemoved;
         _chat.ConversationCleared -= OnConversationCleared;
+        _chat.ConversationCleared -= OnWidgetConversationCleared;
         _chat.NoticeRaised -= OnNoticeRaised;
         _chat.ScrollToMessageRequested -= OnScrollToMessageRequested;
         _gamification.ProgressChanged -= OnProgressChanged;

@@ -122,6 +122,7 @@ public sealed partial class ChatViewModel
             var index = 0;
             foreach (var view in page)
             {
+                RecordSeenWidgetBotMessage(view);
                 if (_byId.ContainsKey(view.MessageId))
                 {
                     continue;
@@ -201,6 +202,7 @@ public sealed partial class ChatViewModel
 
             foreach (var view in page)
             {
+                RecordSeenWidgetBotMessage(view);
                 AppendOrUpdate(view);
             }
 
@@ -235,6 +237,7 @@ public sealed partial class ChatViewModel
         {
             if (item.IsHistorySeparator)
             {
+                item.ShowBotAvatar = false;
                 previous = null;
                 continue;
             }
@@ -250,6 +253,7 @@ public sealed partial class ChatViewModel
                 item.ShowTimestamp = !(sameDay && deltaSeconds <= 60d);
             }
 
+            item.ShowBotAvatar = item.IsBot && (previous is null || !previous.IsBot || item.ShowTimestamp);
             previous = item;
         }
     }
@@ -350,6 +354,7 @@ public sealed partial class ChatViewModel
             {
                 foreach (var view in page)
                 {
+                    RecordSeenWidgetBotMessage(view);
                     AppendOrUpdate(view);
                 }
 

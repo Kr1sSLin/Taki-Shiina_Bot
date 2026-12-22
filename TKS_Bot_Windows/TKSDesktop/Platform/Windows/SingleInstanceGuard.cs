@@ -284,8 +284,18 @@ public sealed class SingleInstanceGuard : IDisposable
             var showCommand = NativeMethods.IsIconic(windowHandle) ? NativeMethods.SwRestore : NativeMethods.SwShow;
             _ = NativeMethods.ShowWindow(windowHandle, showCommand);
 
+            // 无论前台锁是否放行焦点，先经 TOPMOST -> NOTOPMOST 把本窗 Z 序抬到所有普通窗口最前。
+            var wasTopmost = (NativeMethods.GetWindowLong(windowHandle, NativeMethods.GwlExStyle) & NativeMethods.WsExTopmost) != 0;
+            const uint swpFlags = NativeMethods.SwpNoMove | NativeMethods.SwpNoSize | NativeMethods.SwpShowWindow;
+            _ = NativeMethods.SetWindowPos(windowHandle, NativeMethods.HwndTopmost, 0, 0, 0, 0, swpFlags);
+            if (!wasTopmost)
+            {
+                _ = NativeMethods.SetWindowPos(windowHandle, NativeMethods.HwndNoTopmost, 0, 0, 0, 0, swpFlags);
+            }
+            _ = NativeMethods.BringWindowToTop(windowHandle);
+
             // ② 直接尝试（当前进程是前台进程时即可成功）。
-            if (NativeMethods.SetForegroundWindow(windowHandle))
+            if (NativeMethods.SetForegroundWindow(windowHandle) && NativeMethods.GetForegroundWindow() == windowHandle)
             {
                 return true;
             }
@@ -297,27 +307,44 @@ public sealed class SingleInstanceGuard : IDisposable
                 : NativeMethods.GetWindowThreadProcessId(foreground, IntPtr.Zero);
             var currentThread = NativeMethods.GetCurrentThreadId();
 
-            if (foregroundThread == 0 || foregroundThread == currentThread)
+            if (foregroundThread != 0 && foregroundThread != currentThread)
             {
-                // 无前台窗口或已是本线程：再试一次还原 + 聚焦。
-                _ = NativeMethods.ShowWindow(windowHandle, showCommand);
-                return NativeMethods.SetForegroundWindow(windowHandle);
-            }
-
-            var attached = NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
-            try
-            {
-                _ = NativeMethods.ShowWindow(windowHandle, showCommand);
-                return NativeMethods.SetForegroundWindow(windowHandle);
-            }
-            finally
-            {
-                // ⚠️ 必须成对解除，否则本线程输入队列会被永久附加到别的线程。
-                if (attached)
+                var attached = NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+                try
                 {
-                    _ = NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+                    _ = NativeMethods.ShowWindow(windowHandle, showCommand);
+                    _ = NativeMethods.BringWindowToTop(windowHandle);
+                    _ = NativeMethods.SetForegroundWindow(windowHandle);
+                }
+                finally
+                {
+                    // ⚠️ 必须成对解除，否则本线程输入队列会被永久附加到别的线程。
+                    if (attached)
+                    {
+                        _ = NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+                    }
+                }
+
+                if (NativeMethods.GetForegroundWindow() == windowHandle)
+                {
+                    return true;
                 }
             }
+
+            // ④ Win11 前台锁兜底：仅在用户未按住 Alt 时发送空 Alt 脉冲解除 ForegroundLockTimeout。
+            if ((NativeMethods.GetAsyncKeyState(NativeMethods.VkMenu) & 0x8000) == 0)
+            {
+                NativeMethods.keybd_event(NativeMethods.VkMenu, 0, NativeMethods.KeyeventfExtendedKey, UIntPtr.Zero);
+                NativeMethods.keybd_event(
+                    NativeMethods.VkMenu,
+                    0,
+                    NativeMethods.KeyeventfExtendedKey | NativeMethods.KeyeventfKeyUp,
+                    UIntPtr.Zero);
+            }
+
+            _ = NativeMethods.BringWindowToTop(windowHandle);
+            var focused = NativeMethods.SetForegroundWindow(windowHandle);
+            return focused || NativeMethods.GetForegroundWindow() == windowHandle;
         }
         catch (Exception)
         {

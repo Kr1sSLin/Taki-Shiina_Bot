@@ -49,7 +49,7 @@ export interface AppState {
   setCelebration: (event: CelebrationEvent | null) => void
   setReminders: (reminders: ReminderRecord[]) => void
   setDraftImages: (images: ChatAttachment[]) => void
-  setUnread: (count: number) => void
+  setUnread: (count: number, syncBadge?: boolean) => void
   setRestFallback: (enabled: boolean, degraded: boolean) => void
   setSyncStatus: (status: SyncStatusEvent) => void
   setFocused: (focused: boolean) => void
@@ -61,6 +61,14 @@ function computeTheme(settings: AppSettings | null, systemDark: boolean): 'light
   if (pref === 'light') return 'light'
   if (pref === 'dark') return 'dark'
   return systemDark ? 'dark' : 'light'
+}
+
+function isWidgetWindow(): boolean {
+  return typeof window !== 'undefined' && window.location.hash.startsWith('#/window/widget')
+}
+
+function normalizeUnreadCount(count: number): number {
+  return typeof count === 'number' && Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
 }
 
 export const useAppStore = create<AppState>()((set, get) => ({
@@ -83,15 +91,17 @@ export const useAppStore = create<AppState>()((set, get) => ({
   focused: true,
 
   async bootstrap() {
-    const [settings, about, platform, shortcut, connection, reminders, draftImages] = await Promise.all([
+    const [settings, about, platform, shortcut, connection, reminders, draftImages, rawUnread] = await Promise.all([
       window.tks.settings.get(),
       window.tks.settings.about(),
       window.tks.desktop.getPlatform(),
       window.tks.settings.shortcutStatus(),
       window.tks.connection.getState(),
       window.tks.reminders.list(),
-      window.tks.images.listDraft()
+      window.tks.images.listDraft(),
+      window.tks.history.unreadCount().catch(() => 0)
     ])
+    const unreadNotifications = normalizeUnreadCount(rawUnread)
     set({
       settings,
       about,
@@ -100,10 +110,14 @@ export const useAppStore = create<AppState>()((set, get) => ({
       connection,
       reminders,
       draftImages,
+      unreadNotifications,
       ready: true,
       theme: computeTheme(settings, get().systemDark)
     })
     get().applyTheme()
+    if (!isWidgetWindow()) {
+      void window.tks.desktop.setBadge(unreadNotifications)
+    }
   },
 
   setSettings(settings) {
@@ -156,10 +170,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
     set({ draftImages })
   },
 
-  setUnread(unreadNotifications) {
-    set({ unreadNotifications })
-    // FR-DSK-1 / FR-CONN-9：托盘角标同步
-    void window.tks.desktop.setBadge(unreadNotifications)
+  setUnread(unreadNotifications, syncBadge = true) {
+    const next = normalizeUnreadCount(unreadNotifications)
+    set({ unreadNotifications: next })
+    // FR-DSK-1 / FR-CONN-9：托盘角标由主窗口同步，独立挂件窗口只更新本地镜像避免重复写托盘
+    if (syncBadge && !isWidgetWindow()) {
+      void window.tks.desktop.setBadge(next)
+    }
   },
 
   setRestFallback(restFallbackEnabled, degraded) {

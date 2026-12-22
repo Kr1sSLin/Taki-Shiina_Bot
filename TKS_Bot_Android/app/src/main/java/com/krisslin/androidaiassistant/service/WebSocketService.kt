@@ -11,6 +11,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.google.gson.Gson
 import com.krisslin.androidaiassistant.core.database.repository.UserProgressRepository
+import com.krisslin.androidaiassistant.core.network.ServerEndpointStore
 import com.krisslin.androidaiassistant.core.network.auth.AuthRepository
 import com.krisslin.androidaiassistant.core.network.auth.TokenState
 import com.krisslin.androidaiassistant.core.network.ws.BotWebSocketClient
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -52,6 +54,9 @@ class WebSocketService : Service() {
     @Inject
     lateinit var gson: Gson
 
+    @Inject
+    lateinit var serverEndpointStore: ServerEndpointStore
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val messageParser by lazy { IncomingMessageParser(gson) }
     private val binder = LocalBinder()
@@ -62,6 +67,7 @@ class WebSocketService : Service() {
         startForeground(NOTIFICATION_ID, createNotification())
         appNotifier.ensureChannels()
         observeAuthState()
+        observeServerEndpoint()
         observeMessages()
     }
 
@@ -96,6 +102,17 @@ class WebSocketService : Service() {
                     is TokenState.Authenticated -> webSocketClient.connect(state.accessToken)
                     // 未登录/登出：断开并停止一切重连
                     is TokenState.Unauthenticated -> webSocketClient.disconnect()
+                }
+            }
+        }
+    }
+
+    private fun observeServerEndpoint() {
+        serviceScope.launch {
+            serverEndpointStore.endpointFlow.drop(1).collect {
+                val authState = authRepository.tokenState.value
+                if (authState is TokenState.Authenticated) {
+                    webSocketClient.connectForced(authState.accessToken)
                 }
             }
         }

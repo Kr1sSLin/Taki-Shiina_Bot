@@ -2,7 +2,6 @@
  * 聊天页顶栏（FR-UI-1 / FR-UI-2 / FR-CONN-5 / FR-CHAT-12）。
  *
  * - 联系人卡片 + 手绘涂鸦背景（FR-UI-2，`DoodleBackground` 的 8 种图形）
- * - 连接状态药丸：连接中 / 已连接 / 已断开 / 正在重连 / 正在续签登录 / 连接失败（FR-CONN-5）
  * - 「重新连接」常驻（需求方确认）：已连接时也可强制重连，走 FR-CONN-6 全量历史同步；
  *   连接处于过渡态时禁用，避免连点反复拆建连接
  * - 清空会话：与设置页共用 `chat.clearConversation` 同一实现，避免清空后被历史立即拉回
@@ -12,6 +11,7 @@
 
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import avatar from '../../assets/taki-avatar.jpg'
 import { useAppStore } from '../../store/app-store'
 import { useChatStore } from '../../store/chat-store'
 import { describeError, useTranslation } from '../../i18n'
@@ -67,6 +67,15 @@ export function ChatTopBar({ onOpenSearch }: ChatTopBarProps): JSX.Element {
   return (
     <header className="chat-topbar">
       <div className="chat-topbar-inner glass">
+        <button
+          type="button"
+          className="chat-topbar-identity"
+          onClick={() => void navigate('/profile')}
+          title={t('nav.profile')}
+        >
+          <img className="chat-topbar-avatar" src={avatar} alt={t('chat.avatar')} draggable={false} />
+          <span className="chat-topbar-title">{t('chat.title')}</span>
+        </button>
         <span className="chat-level-name">{level?.levelName || t('profile.level.none')}</span>
         {level ? <span className="chat-level-summary">{t('chat.levelSummary', {
           days: level.continuousDays,
@@ -83,9 +92,7 @@ export function ChatTopBar({ onOpenSearch }: ChatTopBarProps): JSX.Element {
         </div>
       </div>
 
-      {connection.degraded ? (
-        <span className="muted">{t('conn.degraded.hint')}</span>
-      ) : status === 'reconnecting' && connection.attempt > 0 ? (
+      {status === 'reconnecting' && connection.attempt > 0 ? (
         <span className="muted">{t('conn.reconnecting.attempt', { n: connection.attempt })}</span>
       ) : null}
 

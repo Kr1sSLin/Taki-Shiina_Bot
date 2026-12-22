@@ -139,6 +139,82 @@
         <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Danger}" />
     </Style>
 
+    <!-- Pure-icon crimson circular retry button placed outside failed user bubbles. -->
+    <Style x:Key="Tks.Button.RetryIcon" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="BorderBrush" Value="#DCFFFFFF" />
+        <Setter Property="BorderThickness" Value="1.25" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Offset="0" Color="#FFF23850" />
+                    <GradientStop Offset="1" Color="#FFC81D35" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect BlurRadius="12"
+                                  Direction="270"
+                                  Opacity="0.42"
+                                  ShadowDepth="3"
+                                  Color="#DA223C" />
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="14"
+                            SnapsToDevicePixels="True"
+                            RenderTransformOrigin="0.5,0.5">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.94" />
+                            <Setter TargetName="Root" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="1.05" ScaleY="1.05" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.82" />
+                            <Setter TargetName="Root" Property="RenderTransform">
+                                <Setter.Value>
+                                    <ScaleTransform ScaleX="0.96" ScaleY="0.96" />
+                                </Setter.Value>
+                            </Setter>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                            <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Path=(views:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter Property="Effect" Value="{x:Null}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Toolbar icon button (icon text is supplied by the owner view, never hardcoded here). -->
     <Style x:Key="Tks.Button.Toolbar" TargetType="Button" BasedOn="{StaticResource Tks.Button.Ghost}">
         <Setter Property="Width" Value="34" />
@@ -146,19 +222,76 @@
         <Setter Property="Padding" Value="0" />
     </Style>
 
-    <Style x:Key="Tks.Style.ReferenceComposer" TargetType="Border" BasedOn="{StaticResource Tks.Style.GlassCapsule}">
-        <Setter Property="CornerRadius" Value="39" />
-        <Setter Property="Background" Value="{DynamicResource Tks.Brush.ComposerSurface}" />
+    <!-- Frosted capsule pill button (.load-more-pill and compact glass pills). -->
+    <Style x:Key="Tks.Button.Pill" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Padding" Value="14,5" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextSecondary}" />
+        <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="13"
+                            views:VisualPreferences.IsPill="True"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          RecognizesAccessKey="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.78" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                            <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
         <Style.Triggers>
             <DataTrigger Binding="{Binding Path=(views:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
-                <Setter Property="Background">
-                    <Setter.Value>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.5">
-                            <GradientStop Offset="0" Color="#FF303037" />
-                            <GradientStop Offset="1" Color="#FF101016" />
-                        </LinearGradientBrush>
-                    </Setter.Value>
-                </Setter>
+                <Setter Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="Tks.Style.ReferenceComposer" TargetType="Border" BasedOn="{StaticResource Tks.Style.GlassCapsule}">
+        <Setter Property="CornerRadius" Value="28" />
+        <Setter Property="Background" Value="{DynamicResource Tks.Brush.ComposerSurface}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.ComposerRim}" />
+        <Setter Property="BorderThickness" Value="1.5" />
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect BlurRadius="22"
+                                  Direction="270"
+                                  Opacity="0.20"
+                                  ShadowDepth="5"
+                                  Color="#2A154C" />
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Path=(views:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Tks.Brush.OpaqueFallback}" />
+                <Setter Property="Effect" Value="{x:Null}" />
             </DataTrigger>
         </Style.Triggers>
     </Style>
@@ -372,18 +505,37 @@
     <!-- ===================== Surfaces ===================== -->
 
     <Style x:Key="Tks.Card" TargetType="Border">
-        <Setter Property="Background" Value="{DynamicResource Tks.Brush.Surface}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{DynamicResource Tks.Radius.Large}" />
+        <Setter Property="Background" Value="{DynamicResource Tks.Brush.CardGlass}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassBorder}" />
+        <Setter Property="BorderThickness" Value="1.25" />
+        <Setter Property="CornerRadius" Value="20" />
         <Setter Property="Padding" Value="{DynamicResource Tks.Space.Md}" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect BlurRadius="18"
+                                  Direction="270"
+                                  Opacity="0.14"
+                                  ShadowDepth="4"
+                                  Color="#180E32" />
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Path=(views:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Tks.Brush.OpaqueFallback}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                <Setter Property="Effect" Value="{x:Null}" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="Tks.Badge" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
-        <Setter Property="CornerRadius" Value="{DynamicResource Tks.Radius.Capsule}" />
-        <Setter Property="Padding" Value="8,2" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="11" />
+        <Setter Property="views:VisualPreferences.IsPill" Value="True" />
+        <Setter Property="Padding" Value="9,3" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
@@ -493,13 +645,227 @@
         </Setter>
     </Style>
 
-    <!-- ===================== Scroll viewer ===================== -->
+    <!-- ===================== Thin 6px Glass ScrollBar & ScrollViewer ===================== -->
+
+    <Style x:Key="Tks.ScrollBar.PageButton" TargetType="{x:Type RepeatButton}">
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type RepeatButton}">
+                    <Border Background="Transparent" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="Tks.ScrollBar.Thumb" TargetType="{x:Type Thumb}">
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Border x:Name="ThumbVisual"
+                            CornerRadius="3"
+                            Background="{DynamicResource Tks.Brush.ScrollThumb}"
+                            SnapsToDevicePixels="True" />
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ThumbVisual" Property="Background" Value="{DynamicResource Tks.Brush.ScrollThumbHover}" />
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="ThumbVisual" Property="Background" Value="{DynamicResource Tks.Brush.ScrollThumbHover}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="{x:Type ScrollBar}">
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Width" Value="6" />
+        <Setter Property="MinWidth" Value="6" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ScrollBar}">
+                    <Grid Background="Transparent" SnapsToDevicePixels="True">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True" Focusable="False">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Style="{StaticResource Tks.ScrollBar.PageButton}"
+                                              Command="ScrollBar.PageUpCommand" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Style="{StaticResource Tks.ScrollBar.Thumb}" />
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Style="{StaticResource Tks.ScrollBar.PageButton}"
+                                              Command="ScrollBar.PageDownCommand" />
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Orientation" Value="Horizontal">
+                <Setter Property="Width" Value="Auto" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Height" Value="6" />
+                <Setter Property="MinHeight" Value="6" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type ScrollBar}">
+                            <Grid Background="Transparent" SnapsToDevicePixels="True">
+                                <Track x:Name="PART_Track" IsDirectionReversed="False" Focusable="False">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Style="{StaticResource Tks.ScrollBar.PageButton}"
+                                                      Command="ScrollBar.PageLeftCommand" />
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb Style="{StaticResource Tks.ScrollBar.Thumb}" />
+                                    </Track.Thumb>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Style="{StaticResource Tks.ScrollBar.PageButton}"
+                                                      Command="ScrollBar.PageRightCommand" />
+                                    </Track.IncreaseRepeatButton>
+                                </Track>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
 
     <Style x:Key="Tks.ScrollViewer" TargetType="ScrollViewer">
         <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
         <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
         <Setter Property="Background" Value="{StaticResource Tks.Brush.Transparent}" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
+    </Style>
+
+    <!-- ===================== Liquid Glass ContextMenu & MenuItem ===================== -->
+
+    <Style TargetType="{x:Type ContextMenu}">
+        <Setter Property="FontFamily" Value="{DynamicResource Tks.FontFamily}" />
+        <Setter Property="FontSize" Value="{DynamicResource Tks.Font.Body}" />
+        <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
+        <Setter Property="Background" Value="{DynamicResource Tks.Brush.MenuGlass}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassBorder}" />
+        <Setter Property="BorderThickness" Value="1.25" />
+        <Setter Property="Padding" Value="6" />
+        <Setter Property="HasDropShadow" Value="False" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="views:VisualPreferences.UseOpaqueFallback"
+                Value="{Binding PlacementTarget.(views:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}, FallbackValue=False}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ContextMenu}">
+                    <Border x:Name="MenuSurface"
+                            Margin="8"
+                            MinWidth="176"
+                            Padding="{TemplateBinding Padding}"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            TextElement.Foreground="{TemplateBinding Foreground}"
+                            TextElement.FontFamily="{TemplateBinding FontFamily}"
+                            TextElement.FontSize="{TemplateBinding FontSize}"
+                            CornerRadius="14"
+                            SnapsToDevicePixels="True">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="18"
+                                              Direction="270"
+                                              Opacity="0.22"
+                                              ShadowDepth="4"
+                                              Color="#140C2C" />
+                        </Border.Effect>
+                        <Grid>
+                            <Border Height="1"
+                                    VerticalAlignment="Top"
+                                    Margin="10,-5,10,0"
+                                    Background="{DynamicResource Tks.Brush.GlassTopLip}"
+                                    IsHitTestVisible="False" />
+                            <StackPanel IsItemsHost="True"
+                                        KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="views:VisualPreferences.UseOpaqueFallback" Value="True">
+                            <Setter TargetName="MenuSurface" Property="Background" Value="{DynamicResource Tks.Brush.OpaqueFallback}" />
+                            <Setter TargetName="MenuSurface" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                            <Setter TargetName="MenuSurface" Property="Effect" Value="{x:Null}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="{x:Type MenuItem}">
+        <Setter Property="FontFamily" Value="{DynamicResource Tks.FontFamily}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="11,7" />
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Tks.FocusVisual}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type MenuItem}">
+                    <Border x:Name="ItemRoot"
+                            Padding="{TemplateBinding Padding}"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            TextElement.Foreground="{TemplateBinding Foreground}"
+                            TextElement.FontFamily="{TemplateBinding FontFamily}"
+                            TextElement.FontSize="{TemplateBinding FontSize}"
+                            CornerRadius="9"
+                            SnapsToDevicePixels="True">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ContentPresenter Grid.Column="0"
+                                              ContentSource="Header"
+                                              RecognizesAccessKey="True"
+                                              VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource Tks.Brush.TextSecondary}"
+                                       Text="{TemplateBinding InputGestureText}" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="ItemRoot" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                            <Setter TargetName="ItemRoot" Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ItemRoot" Property="Opacity" Value="0.45" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
 </ResourceDictionary>

@@ -24,6 +24,7 @@ public sealed partial class MessageItemViewModel : ObservableObject
 
         MessageId = view.MessageId;
         IsUser = string.Equals(view.Role, "user", StringComparison.Ordinal);
+        _showBotAvatar = !IsUser;
         Timestamp = view.Timestamp;
         LocalTime = FromUnixMilliseconds(view.Timestamp);
         Attachments = new ObservableCollection<string>(view.AttachmentPaths ?? []);
@@ -102,6 +103,12 @@ public sealed partial class MessageItemViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     private bool _showTimestamp = true;
+
+    /// <summary>
+    /// Bot 头像是否显示。同分钟连续 Bot 回复隐藏重复头像并保留左侧缩进占位。
+    /// </summary>
+    [ObservableProperty]
+    private bool _showBotAvatar;
 
     /// <summary>
     /// C-5 分隔线文案。**必须**取 i18n（<c>chat.daySeparator</c>），不得渲染服务端常量原文。

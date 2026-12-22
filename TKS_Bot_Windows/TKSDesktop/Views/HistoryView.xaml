@@ -6,169 +6,535 @@
 
     <!--
         History & memory page (FR-W-HIS-1..5).
-
-        * Bot notifications list with unread count and mark-all-read (FR-W-HIS-1).
-        * User facts list, newest first (FR-W-HIS-2), filterable in place (FR-W-HIS-3).
-        * User facts can be corrected, disabled and restored through the server.
-          Deletion remains unavailable because local-only deletion would fake
-          server-side consistency.
-        * This page must be REACHABLE, not merely implemented (FR-W-HIS-5): the main
-          window navigation and the tray menu both route here.
-
-        Both sections are shown side by side so the page needs no tab state of its own.
+        Aligned with Liquid Glass prototype (#view-facts & #view-notifications).
     -->
 
-    <Grid Margin="28,28,28,20">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <UserControl.Resources>
+        <Style x:Key="HistoryGlassPillSurface" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
 
-        <!-- ============ Header ============ -->
-        <Grid Grid.Row="0" Margin="0,0,0,16">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <Style x:Key="HistoryPillButton" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextPrimary}" />
+            <Setter Property="Padding" Value="13,5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="15"
+                                local:VisualPreferences.IsPill="True"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.76" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal">
-                <Button x:Name="ArchiveBack" Style="{StaticResource Tks.Button.Ghost}" Content="‹" FontSize="22" Click="ArchiveBack_Click" Visibility="Collapsed" AutomationProperties.Name="{local:I18n history.title}" />
-                <TextBlock x:Name="PageTitle" FontSize="24" Style="{StaticResource Tks.Text.Title}" Text="{Binding TitleText}" />
-                <Border Style="{StaticResource Tks.Badge}" Margin="8,0,0,0"
-                        Visibility="{Binding HasUnread, Converter={StaticResource Tks.BoolToVisibility}}">
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding UnreadText}" />
-                </Border>
-            </StackPanel>
+        <Style x:Key="HistoryCircleCloseButton" TargetType="Button" BasedOn="{StaticResource HistoryPillButton}">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="16" />
+        </Style>
+    </UserControl.Resources>
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button x:Name="ArchiveButton" Style="{StaticResource Tks.Button.Ghost}" Content="{Binding FactsTitle}" Click="Archive_Click" />
-                <Button x:Name="RemindersButton" Style="{StaticResource Tks.Button.Ghost}" Content="{local:I18n reminder.title}" Click="Reminders_Click" Visibility="Collapsed" />
-                <Button Style="{StaticResource Tks.Button.Ghost}"
-                        Content="{Binding MarkAllReadText}"
-                        Command="{Binding MarkAllReadCommand}"
-                        Visibility="{Binding HasUnread, Converter={StaticResource Tks.BoolToVisibility}}" />
-                <Button Style="{StaticResource Tks.Button.Ghost}"
-                        Content="{Binding CloseText}"
-                        Click="Close_Click" />
-            </StackPanel>
-        </Grid>
+    <Grid>
+        <Grid Margin="20,16,20,20">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-        <!-- ============ Two panes: notifications | facts ============ -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="FactsColumn" Width="*" />
-            </Grid.ColumnDefinitions>
+            <!-- ============ Subpage Header (.subpage-header) ============ -->
+            <Grid Grid.Row="0" Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-            <!-- Notifications -->
-            <DockPanel x:Name="NotificationsPane" Grid.Column="0" Margin="0,0,16,0">
-                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Tks.Text.Body}"
-                           Margin="0,0,0,8"
-                           Text="{Binding NotificationsTitle}" />
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ArchiveBack"
+                            Style="{StaticResource Tks.Button.Ghost}"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            Margin="0,0,8,0"
+                            VerticalAlignment="Center"
+                            Content="&#x2039;"
+                            FontSize="22"
+                            Click="ArchiveBack_Click"
+                            Visibility="Collapsed"
+                            AutomationProperties.Name="{local:I18n history.title}" />
+                    <TextBlock x:Name="PageTitle"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Style="{StaticResource Tks.Text.Title}"
+                               Text="{Binding TitleText}" />
+                    <Border CornerRadius="11"
+                            local:VisualPreferences.IsPill="True"
+                            Padding="10,2.5"
+                            Margin="10,0,0,0"
+                            VerticalAlignment="Center"
+                            Background="{DynamicResource Tks.Brush.LevelPillBg}"
+                            BorderBrush="{DynamicResource Tks.Brush.LevelPillBorder}"
+                            BorderThickness="1"
+                            Visibility="{Binding HasUnread, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}">
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource Tks.Brush.LevelPillText}"
+                                   Text="{Binding UnreadText}" />
+                    </Border>
+                </StackPanel>
 
-                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Tks.Text.Caption}"
-                           Text="{Binding EmptyText}"
-                           Visibility="{Binding IsNotificationEmpty, Converter={StaticResource Tks.BoolToVisibility}}" />
-
-                <ItemsControl ItemsSource="{Binding Notifications}">
-                    <ItemsControl.Template>
-                        <ControlTemplate TargetType="ItemsControl">
-                            <ScrollViewer Style="{StaticResource Tks.ScrollViewer}">
-                                <ItemsPresenter />
-                            </ScrollViewer>
-                        </ControlTemplate>
-                    </ItemsControl.Template>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Style="{StaticResource Tks.Card}" Margin="0,0,0,8">
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding Message}" TextWrapping="Wrap" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding ErrorCode}" />
-                                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                                   Margin="8,0,0,0"
-                                                   Text="{Binding TimeText}" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </DockPanel>
-
-            <!-- Facts and server-authoritative permission management -->
-            <DockPanel x:Name="FactsPane" Grid.Column="0" Grid.ColumnSpan="2" Visibility="Collapsed">
-                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Tks.Text.Body}"
-                           Margin="0,0,0,8"
-                           Text="{Binding FactsTitle}" />
-
-                <TextBox DockPanel.Dock="Top" Style="{StaticResource Tks.TextBox.Base}"
-                         Margin="0,0,0,4"
-                         Text="{Binding FactSearchTerm, UpdateSourceTrigger=PropertyChanged}"
-                         ToolTip="{Binding FactSearchPlaceholder}" />
-
-                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Tks.Text.Caption}"
-                           Margin="0,0,0,8"
-                           Text="{Binding FactsReadonlyText}" TextWrapping="Wrap" />
-
-                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Tks.Text.Caption}"
-                           Text="{Binding EmptyText}"
-                           Visibility="{Binding IsFactEmpty, Converter={StaticResource Tks.BoolToVisibility}}" />
-
-
-
-                <ItemsControl ItemsSource="{Binding Facts}">
-                    <ItemsControl.Template>
-                        <ControlTemplate TargetType="ItemsControl">
-                            <ScrollViewer Style="{StaticResource Tks.ScrollViewer}">
-                                <ItemsPresenter />
-                            </ScrollViewer>
-                        </ControlTemplate>
-                    </ItemsControl.Template>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Style="{StaticResource Tks.Card}" Margin="0,0,0,8">
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource Tks.Text.Body}" Text="{Binding Fact}" TextWrapping="Wrap" />
-                                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                               Margin="0,4,0,0"
-                                               Text="{Binding TimeText}" />
-                                    <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding PermissionText}" />
-                                    <Button Style="{StaticResource Tks.Button.Ghost}" Content="{Binding DataContext.ViewFactDetailText, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            Command="{Binding DataContext.SelectFactCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            CommandParameter="{Binding}" />
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </DockPanel>
-        </Grid>
-        <Grid Grid.RowSpan="2" Background="{DynamicResource Tks.Brush.Scrim}" Visibility="{Binding SelectedFact, Converter={StaticResource Tks.NullToVisibility}}">
-                <Border Style="{StaticResource Tks.Style.GlassPanel}" Padding="24" MaxWidth="520" Width="480" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource Tks.Text.Title}" Text="{local:I18n history.detail}" Margin="0,0,0,12" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding FactDetailText}"
-                                   TextWrapping="Wrap" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Text="{Binding PermissionStatusText}"
-                                   Margin="0,4,0,0" TextWrapping="Wrap" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="0,8,0,0"
-                                Content="{Binding PermissionActionText}" Command="{Binding ChangePermissionCommand}"
-                                IsEnabled="{Binding CanChangePermission}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,8,0,0"
-                                   Text="{Binding CorrectionLabelText}" />
-                        <TextBox MaxLength="2000" Text="{Binding CorrectionText, UpdateSourceTrigger=PropertyChanged}"
-                                 IsEnabled="{Binding CanCorrectFact}" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
-                                   Text="{Binding CorrectionHintText}" TextWrapping="Wrap" />
-                        <TextBlock Style="{StaticResource Tks.Text.Caption}" Margin="0,4,0,0"
-                                   Text="{Binding CorrectionStatusText}" TextWrapping="Wrap" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" Margin="0,8,0,0"
-                                Content="{Binding CorrectFactButtonText}" Command="{Binding CorrectFactCommand}"
-                                IsEnabled="{Binding CanCorrectFact}" />
-                        <Button Style="{StaticResource Tks.Button.Ghost}" HorizontalAlignment="Right" Content="{Binding CloseText}" Click="CloseDetail_Click" />
+                <Border Grid.Column="1"
+                        Style="{StaticResource HistoryGlassPillSurface}"
+                        CornerRadius="13"
+                        Padding="4"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ArchiveButton"
+                                Style="{StaticResource HistoryPillButton}"
+                                Content="{Binding FactsTitle}"
+                                Click="Archive_Click" />
+                        <Button x:Name="RemindersButton"
+                                Style="{StaticResource HistoryPillButton}"
+                                Margin="4,0,0,0"
+                                Content="{local:I18n reminder.title}"
+                                Click="Reminders_Click"
+                                Visibility="Collapsed" />
+                        <Button Style="{StaticResource Tks.Button.Primary}"
+                                Margin="6,0,0,0"
+                                Padding="13,5"
+                                MinHeight="30"
+                                Content="{Binding MarkAllReadText}"
+                                Command="{Binding MarkAllReadCommand}"
+                                Visibility="{Binding HasUnread, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}" />
+                        <Button Style="{StaticResource HistoryPillButton}"
+                                Margin="6,0,0,0"
+                                Content="{Binding CloseText}"
+                                Click="Close_Click" />
                     </StackPanel>
                 </Border>
+            </Grid>
+
+            <!-- ============ Two panes: notifications | facts ============ -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="FactsColumn" Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Notifications (.noti-card) -->
+                <DockPanel x:Name="NotificationsPane" Grid.Column="0">
+                    <TextBlock DockPanel.Dock="Top"
+                               Style="{StaticResource Tks.Text.Caption}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Margin="2,0,0,10"
+                               Text="{Binding NotificationsTitle}" />
+
+                    <Border DockPanel.Dock="Top"
+                            Style="{StaticResource Tks.Card}"
+                            CornerRadius="16"
+                            Padding="20"
+                            Visibility="{Binding IsNotificationEmpty, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}">
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   HorizontalAlignment="Center"
+                                   Text="{Binding EmptyText}" />
+                    </Border>
+
+                    <ItemsControl ItemsSource="{Binding Notifications}">
+                        <ItemsControl.Template>
+                            <ControlTemplate TargetType="ItemsControl">
+                                <ScrollViewer Style="{StaticResource Tks.ScrollViewer}">
+                                    <ItemsPresenter />
+                                </ScrollViewer>
+                            </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Tks.Card}"
+                                        CornerRadius="14"
+                                        Padding="15,13"
+                                        Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- 3.5px amethyst unread highlight bar -->
+                                        <Border Grid.Column="0"
+                                                Width="3.5"
+                                                CornerRadius="2"
+                                                Margin="0,1,12,1"
+                                                Background="{DynamicResource Tks.Brush.Accent}"
+                                                Visibility="{Binding IsUnread, Converter={StaticResource Tks.BoolToVisibility}}" />
+
+                                        <StackPanel Grid.Column="1">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <!-- Crimson unread dot #FFE04F67 -->
+                                                <Ellipse Grid.Column="0"
+                                                         Width="8"
+                                                         Height="8"
+                                                         Fill="#FFE04F67"
+                                                         Margin="0,5,8,0"
+                                                         VerticalAlignment="Top"
+                                                         Visibility="{Binding IsUnread, Converter={StaticResource Tks.BoolToVisibility}}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Style="{StaticResource Tks.Text.Body}"
+                                                           FontSize="13.5"
+                                                           Text="{Binding Message}"
+                                                           TextWrapping="Wrap" />
+                                            </Grid>
+
+                                            <Grid Margin="0,9,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0"
+                                                            Orientation="Horizontal"
+                                                            VerticalAlignment="Center">
+                                                    <Border Style="{StaticResource HistoryGlassPillSurface}"
+                                                            CornerRadius="10"
+                                                            local:VisualPreferences.IsPill="True"
+                                                            Padding="9,2"
+                                                            Margin="0,0,8,0"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{Binding ErrorCode, Converter={StaticResource Tks.NullToVisibility}}">
+                                                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                                   FontSize="11"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource Tks.Brush.Accent}"
+                                                                   Text="{Binding ErrorCode}" />
+                                                    </Border>
+                                                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                               FontSize="11.5"
+                                                               VerticalAlignment="Center"
+                                                               Text="{Binding TimeText}" />
+                                                </StackPanel>
+
+                                                <Button Grid.Column="1"
+                                                        Style="{StaticResource HistoryPillButton}"
+                                                        Padding="11,3.5"
+                                                        MinHeight="26"
+                                                        FontSize="11.5"
+                                                        Content="{Binding DataContext.MarkReadText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        Command="{Binding DataContext.MarkReadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}"
+                                                        Visibility="{Binding IsUnread, Converter={StaticResource Tks.BoolToVisibility}}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DockPanel>
+
+                <!-- Facts archive (.fact-card) -->
+                <DockPanel x:Name="FactsPane"
+                           Grid.Column="0"
+                           Grid.ColumnSpan="2"
+                           Visibility="Collapsed">
+                    <TextBlock DockPanel.Dock="Top"
+                               Style="{StaticResource Tks.Text.Caption}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Margin="2,0,0,6"
+                               Text="{Binding FactsTitle}" />
+
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <TextBox x:Name="FactSearchBox"
+                                 Style="{StaticResource Tks.TextBox.Base}"
+                                 Height="38"
+                                 Padding="12,6"
+                                 BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                 Text="{Binding FactSearchTerm, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="{Binding FactSearchPlaceholder}"
+                                 AutomationProperties.Name="{Binding FactSearchPlaceholder}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="14,0,14,0"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False"
+                                   Text="{Binding FactSearchPlaceholder}"
+                                   Visibility="{Binding Text, ElementName=FactSearchBox, Converter={StaticResource Tks.NullToVisibility}, ConverterParameter=Invert}" />
+                    </Grid>
+
+                    <TextBlock DockPanel.Dock="Top"
+                               Style="{StaticResource Tks.Text.Caption}"
+                               FontSize="11.5"
+                               Margin="2,0,0,10"
+                               Text="{Binding FactsReadonlyText}"
+                               TextWrapping="Wrap" />
+
+                    <Border DockPanel.Dock="Top"
+                            Style="{StaticResource Tks.Card}"
+                            CornerRadius="16"
+                            Padding="20"
+                            Visibility="{Binding IsFactEmpty, Converter={StaticResource Tks.BoolToVisibility}, FallbackValue=Collapsed}">
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   HorizontalAlignment="Center"
+                                   Text="{Binding EmptyText}" />
+                    </Border>
+
+                    <ItemsControl ItemsSource="{Binding Facts}">
+                        <ItemsControl.Template>
+                            <ControlTemplate TargetType="ItemsControl">
+                                <ScrollViewer Style="{StaticResource Tks.ScrollViewer}">
+                                    <ItemsPresenter />
+                                </ScrollViewer>
+                            </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Tks.Card}"
+                                        CornerRadius="14"
+                                        Padding="16,13"
+                                        Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <!-- Top row: permission capsule + time -->
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Border Grid.Column="0"
+                                                    HorizontalAlignment="Left"
+                                                    CornerRadius="11"
+                                                    local:VisualPreferences.IsPill="True"
+                                                    Padding="10,2.5"
+                                                    BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#265CD695" />
+                                                        <Setter Property="BorderBrush" Value="#665CD695" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Enabled}" Value="False">
+                                                                <Setter Property="Background" Value="#2E8C82A5" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding PermissionText}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Caption}">
+                                                            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Gain}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Enabled}" Value="False">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextSecondary}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+
+                                            <TextBlock Grid.Column="1"
+                                                       Style="{StaticResource Tks.Text.Caption}"
+                                                       FontSize="11.5"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding TimeText}" />
+                                        </Grid>
+
+                                        <!-- Body text (semi-transparent when disabled) -->
+                                        <TextBlock FontSize="13.5"
+                                                   Margin="0,8,0,8"
+                                                   Text="{Binding Fact}"
+                                                   TextWrapping="Wrap">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Tks.Text.Body}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Enabled}" Value="False">
+                                                            <Setter Property="Opacity" Value="0.55" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+
+                                        <!-- Bottom-right frosted pill detail button -->
+                                        <Button Style="{StaticResource HistoryPillButton}"
+                                                HorizontalAlignment="Right"
+                                                Padding="12,4"
+                                                MinHeight="28"
+                                                FontSize="12"
+                                                Content="{Binding DataContext.ViewFactDetailText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                Command="{Binding DataContext.SelectFactCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DockPanel>
+            </Grid>
+        </Grid>
+
+        <!-- ============ SelectedFact Liquid Glass Detail Modal ============ -->
+        <Grid Background="{DynamicResource Tks.Brush.Scrim}"
+              Visibility="{Binding SelectedFact, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}">
+            <Border Style="{StaticResource Tks.Style.GlassPanel}"
+                    CornerRadius="22"
+                    Padding="0"
+                    MaxWidth="520"
+                    Width="480"
+                    Margin="20"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <Grid>
+                    <Rectangle Style="{StaticResource Tks.BackdropBlur}" RadiusX="22" RadiusY="22" />
+                    <Border Background="{DynamicResource Tks.Brush.CardGlass}"
+                            CornerRadius="22"
+                            IsHitTestVisible="False">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                    </Border>
+                    <Border Height="1.5"
+                            VerticalAlignment="Top"
+                            Margin="20,0,20,0"
+                            CornerRadius="1"
+                            Background="{DynamicResource Tks.Brush.GlassTopLip}"
+                            IsHitTestVisible="False" />
+
+                    <StackPanel Margin="24,22,24,20">
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Style="{StaticResource Tks.Text.Title}"
+                                       FontSize="18"
+                                       FontWeight="Bold"
+                                       VerticalAlignment="Center"
+                                       Text="{local:I18n history.detail}" />
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource HistoryCircleCloseButton}"
+                                    Content="&#x00D7;"
+                                    Click="CloseDetail_Click"
+                                    ToolTip="{Binding CloseText}"
+                                    AutomationProperties.Name="{Binding CloseText}" />
+                        </Grid>
+
+                        <Border Style="{StaticResource HistoryGlassPillSurface}"
+                                CornerRadius="13"
+                                Padding="14,12">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           FontSize="12"
+                                           Text="{Binding FactDetailText}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                           Margin="0,6,0,0"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Tks.Brush.Accent}"
+                                           Text="{Binding PermissionStatusText}"
+                                           TextWrapping="Wrap"
+                                           Visibility="{Binding PermissionStatusText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+                                <Button Style="{StaticResource HistoryPillButton}"
+                                        HorizontalAlignment="Left"
+                                        Margin="0,10,0,0"
+                                        Content="{Binding PermissionActionText}"
+                                        Command="{Binding ChangePermissionCommand}"
+                                        IsEnabled="{Binding CanChangePermission}" />
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   FontWeight="SemiBold"
+                                   Margin="0,14,0,6"
+                                   Text="{Binding CorrectionLabelText}" />
+                        <TextBox Style="{StaticResource Tks.TextBox.Base}"
+                                 Height="36"
+                                 MaxLength="2000"
+                                 BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                 Text="{Binding CorrectionText, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding CanCorrectFact}" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,6,0,0"
+                                   Text="{Binding CorrectionHintText}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Margin="0,4,0,0"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Tks.Brush.Accent}"
+                                   Text="{Binding CorrectionStatusText}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding CorrectionStatusText, Converter={StaticResource Tks.NullToVisibility}, FallbackValue=Collapsed}" />
+
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    Margin="0,14,0,0">
+                            <Button Style="{StaticResource HistoryPillButton}"
+                                    Margin="0,0,8,0"
+                                    Content="{Binding CloseText}"
+                                    Click="CloseDetail_Click" />
+                            <Button Style="{StaticResource Tks.Button.Primary}"
+                                    Padding="16,6"
+                                    Content="{Binding CorrectFactButtonText}"
+                                    Command="{Binding CorrectFactCommand}"
+                                    IsEnabled="{Binding CanCorrectFact}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
         </Grid>
     </Grid>
 </UserControl>

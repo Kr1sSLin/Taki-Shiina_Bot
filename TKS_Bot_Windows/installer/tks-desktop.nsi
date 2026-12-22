@@ -234,7 +234,7 @@ Function .onInit
   ReadRegStr $R0 HKCU "${APP_REGKEY}" "UninstallString"
   ${If} $R0 != ""
     ReadRegStr $R1 HKCU "${APP_REGKEY}" "DisplayVersion"
-    MessageBox MB_OKCANCEL|MB_ICONQUESTION "${APP_NAME} 已安装（版本 $R1）。$\r$\n$\r$\n确定要覆盖安装 ${APP_VERSION} 吗？" IDOK +2
+    MessageBox MB_OKCANCEL|MB_ICONQUESTION "${APP_NAME} 已安装（版本 $R1）。$\r$\n$\r$\n确定要覆盖安装 ${APP_VERSION} 吗？" /SD IDOK IDOK +2
     Abort
   ${EndIf}
 FunctionEnd

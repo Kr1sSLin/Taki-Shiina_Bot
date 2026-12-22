@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.JsonObject
 import com.krisslin.androidaiassistant.core.database.repository.BotNotificationRepository
 import com.krisslin.androidaiassistant.core.database.repository.ChatRepository
+import com.krisslin.androidaiassistant.core.network.ParsedServerEndpoint
+import com.krisslin.androidaiassistant.core.network.ServerEndpointParser
+import com.krisslin.androidaiassistant.core.network.ServerEndpointStore
 import com.krisslin.androidaiassistant.core.network.api.ChatApi
 import com.krisslin.androidaiassistant.core.network.api.CityHttpRequest
 import com.krisslin.androidaiassistant.core.network.api.ProactiveSettingsHttpRequest
@@ -29,7 +32,15 @@ data class SettingsUiState(
     val proactiveSaving: Boolean = false,
     val proactiveMessage: String? = null,
     /** 「通知中心」入口的未读徽标数（来源：BotNotificationRepository）。 */
-    val unreadNotificationCount: Int = 0
+    val unreadNotificationCount: Int = 0,
+    val serverDomain: String = "",
+    val serverInput: String = "",
+    val serverDerivedApi: String = "",
+    val serverDerivedWs: String = "",
+    val serverPlaintextWarning: Boolean = false,
+    val serverTesting: Boolean = false,
+    val serverStatusMessage: String? = null,
+    val serverStatusIsError: Boolean = false
 )
 
 @HiltViewModel
@@ -37,7 +48,8 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val chatApi: ChatApi,
     private val chatRepository: ChatRepository,
-    private val botNotificationRepository: BotNotificationRepository
+    private val botNotificationRepository: BotNotificationRepository,
+    private val serverEndpointStore: ServerEndpointStore
 ) : ViewModel() {
 
     private val themeStore by lazy { ThemePreferenceStore(context) }
@@ -45,10 +57,21 @@ class SettingsViewModel @Inject constructor(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     init {
-        _uiState.update { it.copy(themeMode = themeStore.themeMode) }
+        val currentEndpoint = serverEndpointStore.current()
+        _uiState.update {
+            it.copy(
+                themeMode = themeStore.themeMode,
+                serverDomain = currentEndpoint.displayDomain,
+                serverInput = endpointInputValue(currentEndpoint),
+                serverDerivedApi = currentEndpoint.apiBaseUrl,
+                serverDerivedWs = currentEndpoint.wsBaseUrl,
+                serverPlaintextWarning = currentEndpoint.isPlaintext
+            )
+        }
         loadCity()
         loadProactive()
         observeUnreadNotifications()
+        observeServerEndpoint()
     }
 
     /**
@@ -66,6 +89,120 @@ class SettingsViewModel @Inject constructor(
                 }
         }
     }
+
+    private fun observeServerEndpoint() {
+        viewModelScope.launch {
+            serverEndpointStore.endpointFlow.collect { endpoint ->
+                _uiState.update { it.copy(serverDomain = endpoint.displayDomain) }
+            }
+        }
+    }
+
+    fun onServerInputChange(value: String) {
+        val parsed = ServerEndpointParser.parse(value).getOrNull()
+        _uiState.update {
+            it.copy(
+                serverInput = value,
+                serverDerivedApi = parsed?.apiBaseUrl.orEmpty(),
+                serverDerivedWs = parsed?.wsBaseUrl.orEmpty(),
+                serverPlaintextWarning = parsed?.isPlaintext == true,
+                serverStatusMessage = null,
+                serverStatusIsError = false
+            )
+        }
+    }
+
+    fun testServerConnection() {
+        if (_uiState.value.serverTesting) return
+        val raw = _uiState.value.serverInput
+        val parsed = ServerEndpointParser.parse(raw).getOrElse { error ->
+            _uiState.update {
+                it.copy(
+                    serverStatusMessage = error.message ?: "域名格式不正确",
+                    serverStatusIsError = true
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    serverDerivedApi = parsed.apiBaseUrl,
+                    serverDerivedWs = parsed.wsBaseUrl,
+                    serverPlaintextWarning = parsed.isPlaintext,
+                    serverTesting = true,
+                    serverStatusMessage = "正在测试 ${parsed.displayDomain} 连通性…",
+                    serverStatusIsError = false
+                )
+            }
+            serverEndpointStore.testHealthz(raw)
+                .onSuccess { latencyMs ->
+                    _uiState.update {
+                        it.copy(
+                            serverTesting = false,
+                            serverStatusMessage = "连接成功（${latencyMs} ms）",
+                            serverStatusIsError = false
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    val detail = error.message?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+                    _uiState.update {
+                        it.copy(
+                            serverTesting = false,
+                            serverStatusMessage = "连通性测试失败：$detail",
+                            serverStatusIsError = true
+                        )
+                    }
+                }
+        }
+    }
+
+    fun saveServerEndpoint() {
+        if (_uiState.value.serverTesting) return
+        val raw = _uiState.value.serverInput
+        serverEndpointStore.save(raw)
+            .onSuccess { saved ->
+                _uiState.update {
+                    it.copy(
+                        serverDomain = saved.displayDomain,
+                        serverInput = endpointInputValue(saved),
+                        serverDerivedApi = saved.apiBaseUrl,
+                        serverDerivedWs = saved.wsBaseUrl,
+                        serverPlaintextWarning = saved.isPlaintext,
+                        serverStatusMessage = "已保存并重新连接（${saved.displayDomain}）",
+                        serverStatusIsError = false
+                    )
+                }
+            }
+            .onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        serverStatusMessage = error.message ?: "域名格式不正确，无法保存",
+                        serverStatusIsError = true
+                    )
+                }
+            }
+    }
+
+    fun resetServerEndpoint() {
+        if (_uiState.value.serverTesting) return
+        val defaultEndpoint = serverEndpointStore.resetToDefault()
+        _uiState.update {
+            it.copy(
+                serverDomain = defaultEndpoint.displayDomain,
+                serverInput = endpointInputValue(defaultEndpoint),
+                serverDerivedApi = defaultEndpoint.apiBaseUrl,
+                serverDerivedWs = defaultEndpoint.wsBaseUrl,
+                serverPlaintextWarning = defaultEndpoint.isPlaintext,
+                serverStatusMessage = "已恢复默认服务器（${defaultEndpoint.displayDomain}）并重新连接",
+                serverStatusIsError = false
+            )
+        }
+    }
+
+    private fun endpointInputValue(endpoint: ParsedServerEndpoint): String =
+        if (endpoint.isPlaintext) endpoint.origin else endpoint.displayDomain
 
     fun onCityInputChange(value: String) {
         _uiState.update { it.copy(cityInput = value) }

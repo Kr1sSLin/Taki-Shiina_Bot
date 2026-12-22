@@ -150,13 +150,13 @@ public sealed class TrayIconManager : ITrayIcon, IDisposable
                 // Use manifest artwork when delivered, otherwise the packaged placeholder.
                 IconSource = _baseIcon,
                 ToolTipText = NativeMethods.ClampTooltip(_statusText),
+                NoLeftClickDelay = true,
             };
 
             BuildMenu(_icon);
 
-            // ForceCreate 立即注册并开启效率模式（README「Efficiency Mode」）。
-            // 内部走 Shell_NotifyIcon(NIM_ADD)：失败时该库抛异常，由下方 catch 统一降级。
-            _icon.ForceCreate(enablesEfficiencyMode: true);
+            // 不启用进程级 EfficiencyMode，避免交互桌面进程被永久压到 Idle/EcoQoS 拖慢唤起与恢复。
+            _icon.ForceCreate(enablesEfficiencyMode: false);
 
             if (!_icon.IsCreated)
             {
@@ -203,8 +203,8 @@ public sealed class TrayIconManager : ITrayIcon, IDisposable
         {
             if (_icon is not null)
             {
-                // ForceCreate(true) 会先销毁旧句柄再重建，等价于重新 NIM_ADD。
-                _icon.ForceCreate(enablesEfficiencyMode: true);
+                // ForceCreate(false) 会先销毁旧句柄再重建，等价于重新 NIM_ADD。
+                _icon.ForceCreate(enablesEfficiencyMode: false);
                 if (_icon.IsCreated)
                 {
                     _reRegisterVerified = true;
@@ -333,7 +333,8 @@ public sealed class TrayIconManager : ITrayIcon, IDisposable
 
         icon.ContextMenu = _menu;
 
-        // 左键单击切换窗口显隐（FR-W-DSK-13 第 ② 项：双击托盘图标切换窗口显隐）。
+        // 左键单击与双击均支持唤起/切换主窗口（MainWindow 内部已对 350ms 内连击去抖，避免双击被抵消）。
+        icon.TrayLeftMouseUp += (_, _) => _actions.ToggleWindow?.Invoke();
         icon.TrayMouseDoubleClick += (_, _) => _actions.ToggleWindow?.Invoke();
     }
 

@@ -115,3 +115,4 @@ tks-pytest-runtime-*/
 tks-unittest-runtime-*/
 *-acceptance-scratch/
 tk-probe-*/
+/.tmp-preview/

@@ -39,6 +39,7 @@ public partial class LoginWindow : Window
         Width = UiScale.ToWindow(1000d, _uiScaleFactor);
         Height = UiScale.ToWindow(744d, _uiScaleFactor);
         DataContext = _viewModel;
+        VisualPreferences.SetUseOpaqueFallback(this, !_windowChrome.IsSystemBlurAvailable);
         ThemeApplier.Apply(Application.Current.Resources, _settings.IsDarkThemeEffective);
 
         _viewModel.LoginSucceeded += OnLoginSucceeded;
@@ -98,7 +99,11 @@ public partial class LoginWindow : Window
     private void OnCloseRequested(object? sender, EventArgs e) => CloseWindow();
 
     private void OnThemeChanged(object? sender, EventArgs e)
-        => Dispatcher.BeginInvoke(() => ThemeApplier.Apply(Application.Current.Resources, _settings.IsDarkThemeEffective));
+        => Dispatcher.BeginInvoke(() =>
+        {
+            VisualPreferences.SetUseOpaqueFallback(this, !_windowChrome.IsSystemBlurAvailable);
+            ThemeApplier.Apply(Application.Current.Resources, _settings.IsDarkThemeEffective);
+        });
 
     /// <inheritdoc />
     protected override void OnClosed(EventArgs e)

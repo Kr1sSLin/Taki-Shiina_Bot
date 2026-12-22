@@ -3,7 +3,7 @@
  *
  * - 多行输入；Enter/Shift+Enter 与 Ctrl+Enter 由 `settings.sendKey` 决定（FR-CHAT-1 / FR-SET-8）
  * - 未连接时禁用发送并给出原因（FR-CHAT-4；不做离线队列，见 EDGE-L6）
- * - 降级态下提供「单次请求模式」入口并明示无流式、不参与积分（FR-CHAT-9）
+ * - 降级态下自动保留 REST 单次请求降级发送能力（FR-CHAT-9），界面不展示冗余模式提示卡
  * - 图片：文件对话框（FR-IMG-1）、`Ctrl+V` 剪贴板（FR-IMG-8）、缩略图条移除（FR-IMG-3）
  * - Emoji 面板在文档流内展开，把内容推上去而不是浮层遮盖（FR-UI-5）
  *
@@ -15,8 +15,8 @@ import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEv
 import { PROTOCOL } from '@shared/levels'
 import { useAppStore } from '../../store/app-store'
 import { describeError, useTranslation } from '../../i18n'
-import { Button, IconButton, Modal, Segmented } from '../../components/primitives'
-import { IconCopy, IconEmoji, IconImage, IconSend } from '../../components/Icons'
+import { IconButton, Modal, Spinner } from '../../components/primitives'
+import { IconCopy, IconEmoji, IconImage } from '../../components/Icons'
 import { AttachStrip, refreshDraftImages, useAttachmentErrorToast } from './AttachStrip'
 import { EmojiPanel } from './EmojiPanel'
 
@@ -42,11 +42,10 @@ export function Composer({ value, onChange, onSent, textareaRef }: ComposerProps
 
   const [sending, setSending] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
-  /** FR-CHAT-9：仅在 `restFallbackEnabled` 时生效的单次请求模式。 */
-  const [singleShot, setSingleShot] = useState(false)
 
-  const restMode = restFallbackEnabled && singleShot
   const wsReady = connectionStatus === 'connected'
+  /** FR-CHAT-9：降级态且 WS 未连接时静默走 REST 单次请求降级发送，界面不展示冗余模式提示卡。 */
+  const restMode = restFallbackEnabled && !wsReady
   const canSend = restMode || wsReady
   const imagesBlockRest = restMode && images.length > 0
   const hasContent = value.trim().length > 0 || (images.length > 0 && !restMode)
@@ -175,22 +174,6 @@ export function Composer({ value, onChange, onSent, textareaRef }: ComposerProps
 
   return (
     <div className="composer">
-      {restFallbackEnabled ? (
-        <div className="band">
-          <span className="band-title">{t('conn.restFallback.on')}</span>
-          <Segmented
-            value={restMode ? 'rest' : 'stream'}
-            options={[
-              { value: 'stream', label: t('chat.mode.stream') },
-              { value: 'rest', label: t('chat.mode.rest') }
-            ]}
-            onChange={(next) => setSingleShot(next === 'rest')}
-            ariaLabel={t('chat.mode.label')}
-          />
-          <span className="composer-hint">{t('conn.restFallback.hint')}</span>
-        </div>
-      ) : null}
-
       <AttachStrip disabled={sending} />
 
       <div className="composer-row glass">
@@ -223,18 +206,35 @@ export function Composer({ value, onChange, onSent, textareaRef }: ComposerProps
 
         </div>
 
-        <Button
-          className="composer-send"
-          variant="primary"
-          icon={<IconSend size={20} />}
-          loading={sending}
+        <button
+          type="button"
+          className="btn btn-primary composer-send"
           disabled={sendDisabled}
-          title={!canSend ? t('chat.notConnected') : t('chat.send')}
+          aria-busy={sending || undefined}
+          title={t('chat.send')}
           aria-label={t('chat.send')}
           onClick={() => void handleSend()}
         >
-          {t('chat.send')}
-        </Button>
+          {sending ? (
+            <Spinner size={18} />
+          ) : (
+            <svg
+              width="19"
+              height="19"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <polygon points="19.2 4.8 13.7 20.8 10.2 13.8 3.2 10.3 19.2 4.8" />
+              <line x1="19.2" y1="4.8" x2="10.2" y2="13.8" />
+            </svg>
+          )}
+        </button>
       </div>
 
       <span className="composer-hint">{hint}</span>

@@ -20,15 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,34 +45,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.krisslin.androidaiassistant.core.ui.GlassSurface
+import com.krisslin.androidaiassistant.core.ui.PillButton
+import com.krisslin.androidaiassistant.core.ui.TakiGlassDialog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * 通知中心（原「错误中心」）。
- *
- * 两类记录：
- * - **关于我的记录**：Bot 侧抽取的用户客观事实（`UserFactEntity`）
- * - **Bot 错误通知**：服务端下发的错误码 + 说明（`BotNotificationEntity`），未读以左侧圆点标识
- *
- * 本次为「重构」而非「裸接入口」，原因（均可在改动前的源码里核对）：
- * 1. 原实现只有 `Column(padding(16dp))` —— 没有 Scaffold、没有标题栏、没有返回键、
- *    不处理状态栏内边距，正文直接顶到状态栏下方；
- * 2. 卡片用默认 `Card()`，容器色取 M3 基线 `surfaceContainerLow`，
- *    而 `AppTheme` 未覆盖该槽位，导致卡片色与项目紫调 `surface` 不是一套色系；
- * 3. 「用户客观事实」是后端画像术语，直接暴露给终端用户语义突兀，改为「关于我的记录」；
- * 4. 缺少空态：新装用户打开是一片空白，分不清是加载中还是真的没有。
- *
- * 命名债：所在模块仍名 `feature:history`、文件仍名 `HistoryEntry.kt`，与「通知中心」不一致。
- * 模块改名会牵动 settings.gradle / 目录结构，属独立改动，本次未一并处理。
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationCenterRoute(
     viewModel: HistoryViewModel = hiltViewModel(),
+    bottomNavPadding: Dp = 0.dp,
     onBack: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -85,8 +69,11 @@ fun NotificationCenterRoute(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
-                title = { Text("通知中心") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent
+                ),
+                title = { Text("通知中心", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -96,10 +83,9 @@ fun NotificationCenterRoute(
                     }
                 },
                 actions = {
-                    // 没有未读时不显示「全部已读」，避免无效操作项
                     if (state.unreadCount > 0) {
                         TextButton(onClick = viewModel::markAllAsRead) {
-                            Text("全部已读")
+                            Text("全部已读", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -107,23 +93,24 @@ fun NotificationCenterRoute(
         }
     ) { padding ->
         if (isEmpty) {
-            // 设计稿：空状态放在顶部圆角 24 卡片内
-            EmptyState(
+            GlassSurface(
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .padding(padding)
                     .padding(horizontal = 20.dp, vertical = 12.dp)
                     .fillMaxWidth()
                     .height(222.dp)
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), RoundedCornerShape(24.dp))
-            )
+            ) {
+                EmptyState(modifier = Modifier.fillMaxSize())
+            }
         } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 20.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 18.dp + bottomNavPadding),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (state.userFacts.isNotEmpty()) {
                     item(key = "facts_title") {
@@ -134,9 +121,10 @@ fun NotificationCenterRoute(
                             Text(
                                 text = item.fact.ifBlank { "已禁用的记录，点开查看" },
                                 style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = "${if (item.enabled) "允许" else "禁用"} · ${if (item.stage == "candidate") "候选" else "正式"} · ${formatTimestamp(item.timestamp)}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -154,17 +142,27 @@ fun NotificationCenterRoute(
                         val unread = item.isRead == 0
                         RecordCard(onClick = { viewModel.markAsRead(item.notificationId) }) {
                             Row(verticalAlignment = Alignment.Top) {
-                                // 未读圆点：已读时保持透明占位，文字左边缘不会跳动
                                 Box(
                                     modifier = Modifier
-                                        .padding(top = 6.dp)
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (unread) MaterialTheme.colorScheme.primary
-                                            else Color.Transparent
+                                        .padding(top = 5.dp)
+                                        .size(10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (unread) {
+                                        Box(
+                                            Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
                                         )
-                                )
+                                        Box(
+                                            Modifier
+                                                .size(6.5.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -175,11 +173,11 @@ fun NotificationCenterRoute(
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
                                         text = item.message,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -201,41 +199,64 @@ fun NotificationCenterRoute(
     }
 
     state.selectedFact?.let { fact ->
-        AlertDialog(
+        TakiGlassDialog(
             onDismissRequest = viewModel::closeFact,
-            title = { Text("记忆详情") },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(state.detailContent?.ifBlank { "内容暂不可用" } ?: "内容暂不可用")
-                    Text("来源消息：${state.detailSource ?: "未知"}")
-                    Text("阶段：${if (fact.stage == "candidate") "候选" else "正式"} · 真实性：${fact.truthStatus}")
-                    Text("权限：${if (fact.enabled) "允许" else "禁用"} · 修订：${fact.revision} / ${fact.revisionId ?: "未知"}")
-                    Text("使用权重：${fact.score}（不表示真实概率）")
-                    Text("有效时间：${fact.temporalValidity ?: "未设置"}")
-                    state.operationState?.let { Text("同步状态：${when (it) { "pending" -> "待同步"; "conflict" -> "版本冲突"; else -> "已同步" }}") }
-                    state.detailMessage?.let { Text(it) }
-                    if (state.canCorrect) {
-                        OutlinedTextField(value = state.correctionContent,
-                            onValueChange = viewModel::setCorrectionContent,
-                            label = { Text("纠正后的记忆") }, modifier = Modifier.fillMaxWidth())
-                        Text("仅纠正原记载错误；权限和有效时间不变。生活情况变化请在聊天中说明。需联网提交。",
-                            style = MaterialTheme.typography.labelSmall)
-                        TextButton(onClick = viewModel::correctSelectedFact,
-                            enabled = !state.correctionBusy && state.correctionContent.isNotBlank() &&
-                                state.correctionContent.trim() != state.detailContent) {
-                            Text("提交纠正")
-                        }
-                    }
+            title = "记忆详情",
+            actions = {
+                PillButton(text = "关闭", onClick = viewModel::closeFact)
+                PillButton(
+                    text = if (fact.enabled) "禁用" else "明确恢复",
+                    destructive = fact.enabled,
+                    primary = !fact.enabled,
+                    onClick = { viewModel.setFactEnabled(!fact.enabled) }
+                )
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(state.detailContent?.ifBlank { "内容暂不可用" } ?: "内容暂不可用")
+                Text("来源消息：${state.detailSource ?: "未知"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("阶段：${if (fact.stage == "candidate") "候选" else "正式"} · 真实性：${fact.truthStatus}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("权限：${if (fact.enabled) "允许" else "禁用"} · 修订：${fact.revision} / ${fact.revisionId ?: "未知"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("使用权重：${fact.score}（不表示真实概率）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("有效时间：${fact.temporalValidity ?: "未设置"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                state.operationState?.let {
+                    Text(
+                        "同步状态：${when (it) { "pending" -> "待同步"; "conflict" -> "版本冲突"; else -> "已同步" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.setFactEnabled(!fact.enabled) }) {
-                    Text(if (fact.enabled) "禁用" else "明确恢复")
+                state.detailMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (state.canCorrect) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = state.correctionContent,
+                        onValueChange = viewModel::setCorrectionContent,
+                        label = { Text("纠正后的记忆") },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "仅纠正原记载错误；权限和有效时间不变。生活情况变化请在聊天中说明。需联网提交。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    PillButton(
+                        text = "提交纠正",
+                        enabled = !state.correctionBusy &&
+                            state.correctionContent.isNotBlank() &&
+                            state.correctionContent.trim() != state.detailContent,
+                        primary = true,
+                        onClick = viewModel::correctSelectedFact
+                    )
                 }
-            },
-            dismissButton = { TextButton(onClick = viewModel::closeFact) { Text("关闭") } }
-        )
+            }
+        }
     }
 }
 
@@ -243,29 +264,25 @@ fun NotificationCenterRoute(
 private fun SectionTitle(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp)
+        modifier = Modifier.padding(top = 6.dp, start = 4.dp)
     )
 }
 
-/**
- * 统一卡片容器：`surface` 容器色 + 12dp 圆角 + 12dp 内边距。
- * 显式指定容器色是本次重构的关键 —— 让卡片与设置页同色系，不再落到 M3 基线槽位。
- */
 @Composable
 private fun RecordCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Card(
+    GlassSurface(
+        shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
-        Column(modifier = Modifier.padding(12.dp), content = content)
+        Column(modifier = Modifier.padding(16.dp), content = content)
     }
 }
 
@@ -279,7 +296,7 @@ private fun EmptyState(modifier: Modifier = Modifier) {
         Icon(
             imageVector = Icons.Outlined.NotificationsNone,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(48.dp)
         )
         Spacer(modifier = Modifier.height(12.dp))

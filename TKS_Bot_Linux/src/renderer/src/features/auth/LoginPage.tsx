@@ -11,6 +11,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import avatar from '../../assets/taki-avatar.jpg'
 import { Button, Input, Modal } from '../../components/primitives'
 import { IconWarning } from '../../components/Icons'
 import { useAuthStore } from '../../store/auth-store'
@@ -100,9 +101,14 @@ export function LoginPage(): JSX.Element {
 
   return (
     <div className="page auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title">Taki Shiina Bot</h1>
-        <p className="auth-subtitle">{t('app.tagline')}</p>
+      <div className="auth-card glass">
+        <div className="auth-brand">
+          <img className="auth-avatar" src={avatar} alt={t('chat.avatar')} draggable={false} />
+          <div className="auth-brand-text">
+            <h1 className="auth-title">{t('app.name')}</h1>
+            <p className="auth-subtitle">{t('app.tagline')}</p>
+          </div>
+        </div>
 
         {/* EDGE-L3 / EDGE-L2：被静默顶号优先于「登录已过期」 */}
         {expiryNotice ? (

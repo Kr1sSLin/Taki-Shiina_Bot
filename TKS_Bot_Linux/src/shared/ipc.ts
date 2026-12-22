@@ -86,6 +86,7 @@ export const IPC = {
 
   // 历史与记忆
   historyListNotifications: 'history:listNotifications',
+  historyUnreadCount: 'history:unreadCount',
   historyMarkRead: 'history:markRead',
   historyMarkAllRead: 'history:markAllRead',
   historyListFacts: 'history:listFacts',
@@ -132,6 +133,11 @@ export const IPC = {
   // 桌面
   desktopShowWindow: 'desktop:showWindow',
   desktopHideWindow: 'desktop:hideWindow',
+  desktopIsMainFocused: 'desktop:isMainFocused',
+  desktopToggleMainWindow: 'desktop:toggleMainWindow',
+  desktopToggleWidget: 'desktop:toggleWidget',
+  desktopSetWidgetSize: 'desktop:setWidgetSize',
+  desktopMoveWidgetBy: 'desktop:moveWidgetBy',
   desktopSetBadge: 'desktop:setBadge',
   desktopGetPlatform: 'desktop:getPlatform',
   desktopOpenExternal: 'desktop:openExternal',
@@ -159,6 +165,7 @@ export const IPC = {
   evtDraftImagesChanged: 'evt:draftImagesChanged',
   evtRemindersChanged: 'evt:remindersChanged',
   evtSystemThemeChanged: 'evt:systemThemeChanged',
+  evtMainWindowFocus: 'evt:mainWindowFocus',
   evtFocusInput: 'evt:focusInput',
   evtSyncStatus: 'evt:syncStatus',
   evtRestFallbackMode: 'evt:restFallbackMode'
@@ -354,6 +361,7 @@ export interface TksApi {
   }
   history: {
     listNotifications(limit?: number): Promise<BotNotification[]>
+    unreadCount(): Promise<number>
     markRead(ids: string[]): Promise<void>
     markAllRead(): Promise<void>
     listFacts(limit?: number): Promise<UserFact[]>
@@ -408,11 +416,17 @@ export interface TksApi {
   desktop: {
     showWindow(): Promise<void>
     hideWindow(): Promise<void>
+    isMainFocused(): Promise<boolean>
+    toggleMainWindow(route?: string): Promise<boolean>
+    toggleWidget(): Promise<boolean>
+    setWidgetSize(width: number, height: number): Promise<void>
+    moveWidgetBy(dx: number, dy: number): Promise<void>
     setBadge(count: number): Promise<void>
     setTheme(theme: 'system' | 'light' | 'dark'): Promise<void>
     getPlatform(): Promise<PlatformInfo>
     openExternal(url: string): Promise<void>
     onSystemThemeChanged(cb: (e: { dark: boolean }) => void): () => void
+    onMainWindowFocus(cb: (e: { focused: boolean }) => void): () => void
     onFocusInput(cb: () => void): () => void
     onNavigate(cb: (e: NavigateEvent) => void): () => void
     onToast(cb: (e: ToastEvent) => void): () => void

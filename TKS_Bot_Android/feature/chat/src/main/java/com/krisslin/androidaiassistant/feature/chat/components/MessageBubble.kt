@@ -1,7 +1,12 @@
 package com.krisslin.androidaiassistant.feature.chat.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,28 +24,39 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
-import com.krisslin.androidaiassistant.core.database.repository.ContentType
 import com.krisslin.androidaiassistant.core.database.repository.MessageStatus
+import com.krisslin.androidaiassistant.core.ui.ElevatedGlassSurface
+import com.krisslin.androidaiassistant.core.ui.isTakiDarkTheme
+import com.krisslin.androidaiassistant.core.ui.takiFresnelBorderBrush
 import com.krisslin.androidaiassistant.feature.chat.ChatErrorPolicy
 import com.krisslin.androidaiassistant.feature.chat.ChatMessageUi
 import java.text.SimpleDateFormat
@@ -58,6 +74,10 @@ internal fun MessageItemWithDeletePopup(
     onDelete: () -> Unit
 ) {
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val dark = isTakiDarkTheme()
+    val isUser = message.role == "user"
+
     Box {
         MessageBubble(
             message = message,
@@ -67,39 +87,111 @@ internal fun MessageItemWithDeletePopup(
         )
         if (showDeleteMenu) {
             Popup(
-                alignment = if (message.role == "user") Alignment.TopEnd else Alignment.TopStart,
-                offset = IntOffset(0, -with(density) { 48.dp.roundToPx() }),
+                alignment = if (isUser) Alignment.TopEnd else Alignment.TopStart,
+                offset = IntOffset(0, -with(density) { 58.dp.roundToPx() }),
                 onDismissRequest = onDismissDeleteMenu,
                 properties = PopupProperties(focusable = true)
             ) {
-                Row(
-                    modifier = Modifier
-                        .width(96.dp)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .clickable {
-                            onDismissDeleteMenu()
-                            onDelete()
+                val dividerColor = if (dark) {
+                    Color.White.copy(alpha = 0.14f)
+                } else {
+                    Color(0xFF7C5CB0).copy(alpha = 0.18f)
+                }
+                val dangerColor = if (dark) Color(0xFFFF7382) else Color(0xFFD64252)
+
+                Box(modifier = Modifier.padding(6.dp)) {
+                    ElevatedGlassSurface(
+                        shape = RoundedCornerShape(23.dp),
+                        elevation = 12.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .height(46.dp)
+                                .padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PopupActionItem(
+                                icon = Icons.Outlined.ContentCopy,
+                                label = "复制",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("message", message.content.trimEnd('\n'))
+                                    )
+                                    onDismissDeleteMenu()
+                                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(18.dp)
+                                    .background(dividerColor)
+                            )
+                            if (isUser) {
+                                PopupActionItem(
+                                    icon = Icons.AutoMirrored.Outlined.Undo,
+                                    label = "撤回",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    onClick = {
+                                        onDismissDeleteMenu()
+                                        Toast.makeText(context, "撤回消息功能即将上线", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(18.dp)
+                                        .background(dividerColor)
+                                )
+                            }
+                            PopupActionItem(
+                                icon = Icons.Outlined.Delete,
+                                label = "删除",
+                                tint = dangerColor,
+                                onClick = {
+                                    onDismissDeleteMenu()
+                                    onDelete()
+                                }
+                            )
                         }
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = null,
-                        tint = Color(0xFFEBA6A6),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "删除",
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PopupActionItem(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(19.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 
@@ -112,36 +204,43 @@ internal fun MessageBubble(
 ) {
     val isUser = message.role == "user"
     val alignment = if (isUser) Alignment.End else Alignment.Start
-    val bubbleColor = if (isUser) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = alignment
     ) {
         if (isUser && message.status in setOf(MessageStatus.ERROR, MessageStatus.NOT_ACCEPTED)) {
+            val retryShape = CircleShape
+            val retryDesc = if (message.errorCode == "EDIT_INPUT" || message.errorCode in ChatErrorPolicy.imageInputErrors) {
+                "编辑后发送"
+            } else {
+                "重新发送"
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
+                        .size(36.dp)
+                        .graphicsLayer {
+                            shadowElevation = 8.dp.toPx()
+                            shape = retryShape
+                            ambientShadowColor = Color(0xFFC81D35).copy(alpha = 0.45f)
+                            spotShadowColor = Color(0xFFF23850).copy(alpha = 0.55f)
+                        }
+                        .clip(retryShape)
                         .background(
-                            if (message.status == MessageStatus.ERROR) Color(0xFFFFEBEE)
-                            else MaterialTheme.colorScheme.surfaceVariant
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFFF23850), Color(0xFFC81D35))
+                            )
                         )
+                        .border(1.5.dp, Color.White.copy(alpha = 0.88f), retryShape)
                         .clickable(onClick = onRetry),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Refresh,
-                        contentDescription = if (message.errorCode == "EDIT_INPUT" || message.errorCode in ChatErrorPolicy.imageInputErrors)
-                            "编辑后发送" else "重新发送",
-                        tint = if (message.status == MessageStatus.ERROR) Color(0xFFF44336)
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        contentDescription = retryDesc,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -150,8 +249,7 @@ internal fun MessageBubble(
                     isUser = isUser,
                     onImageClick = onImageClick,
                     onBubbleClick = onBubbleClick,
-                    onRecover = onRetry,
-                    bubbleColor = bubbleColor
+                    onRecover = onRetry
                 )
             }
         } else {
@@ -160,8 +258,7 @@ internal fun MessageBubble(
                 isUser = isUser,
                 onImageClick = onImageClick,
                 onBubbleClick = onBubbleClick,
-                onRecover = onRetry,
-                bubbleColor = bubbleColor
+                onRecover = onRetry
             )
         }
     }
@@ -173,24 +270,87 @@ private fun MessageContent(
     isUser: Boolean,
     onImageClick: (String) -> Unit,
     onBubbleClick: () -> Unit,
-    onRecover: () -> Unit,
-    bubbleColor: Color
+    onRecover: () -> Unit
 ) {
-    // 设计稿气泡：最大宽 270，圆角 20，尾角 6，实色无阴影
-    Card(
+    val dark = isTakiDarkTheme()
+    val bubbleShape = RoundedCornerShape(
+        topStart = 20.dp,
+        topEnd = 20.dp,
+        bottomStart = if (isUser) 20.dp else 6.dp,
+        bottomEnd = if (isUser) 6.dp else 20.dp
+    )
+    val bubbleBrush = remember(isUser, dark) {
+        Brush.linearGradient(
+            colors = if (isUser) {
+                if (dark) {
+                    listOf(
+                        Color(0xFF7056C2).copy(alpha = 0.88f),
+                        Color(0xFF4F3B96).copy(alpha = 0.84f)
+                    )
+                } else {
+                    listOf(
+                        Color(0xFF8863C4).copy(alpha = 0.91f),
+                        Color(0xFF6C4AA8).copy(alpha = 0.87f)
+                    )
+                }
+            } else {
+                if (dark) {
+                    listOf(
+                        Color(0xFF262344).copy(alpha = 0.86f),
+                        Color(0xFF17162C).copy(alpha = 0.80f)
+                    )
+                } else {
+                    listOf(
+                        Color.White.copy(alpha = 0.88f),
+                        Color(0xFFF7F2FF).copy(alpha = 0.80f)
+                    )
+                }
+            }
+        )
+    }
+    val rimBrush = remember(isUser, dark) {
+        if (isUser) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (dark) 0.34f else 0.50f),
+                    Color(0xFFD6C2FA).copy(alpha = 0.24f),
+                    Color.White.copy(alpha = 0.16f)
+                )
+            )
+        } else {
+            takiFresnelBorderBrush(dark, emphasized = false)
+        }
+    }
+    val primaryTextColor = if (isUser) Color(0xFFFDFBFF) else MaterialTheme.colorScheme.onSurface
+    val metaTextColor = if (isUser) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Box(
         modifier = Modifier
-            .widthIn(max = 270.dp)
-            .clickable(onClick = onBubbleClick),
-        shape = RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomStart = if (isUser) 20.dp else 6.dp,
-            bottomEnd = if (isUser) 6.dp else 20.dp
-        ),
-        colors = CardDefaults.cardColors(containerColor = bubbleColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            .widthIn(max = 274.dp)
+            .graphicsLayer {
+                shadowElevation = 5.dp.toPx()
+                shape = bubbleShape
+                ambientShadowColor = if (dark) Color.Black.copy(alpha = 0.34f) else Color(0xFF422874).copy(alpha = 0.14f)
+                spotShadowColor = if (dark) Color.Black.copy(alpha = 0.44f) else Color(0xFF422874).copy(alpha = 0.20f)
+            }
+            .clip(bubbleShape)
+            .background(bubbleBrush)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (isUser) 0.26f else if (dark) 0.22f else 0.72f),
+                            Color.Transparent
+                        )
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, 2.5.dp.toPx())
+                )
+            }
+            .border(1.dp, rimBrush, bubbleShape)
+            .clickable(onClick = onBubbleClick)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 17.dp, vertical = 14.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (message.attachments.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(message.attachments, key = { it.id }) { attachment ->
@@ -199,7 +359,12 @@ private fun MessageContent(
                             contentDescription = "消息图片",
                             modifier = Modifier
                                 .size(120.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.38f),
+                                    shape = RoundedCornerShape(10.dp)
+                                )
                                 .clickable { onImageClick(attachment.localUri) }
                         )
                     }
@@ -209,20 +374,21 @@ private fun MessageContent(
             if (message.content.isNotBlank()) {
                 Text(
                     text = message.content.trimEnd('\n'),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 23.sp)
+                    color = primaryTextColor,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.5.sp)
                 )
             }
             if (message.isStreaming) {
                 Text(
                     text = "▌",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (isUser) Color.White else MaterialTheme.colorScheme.primary
                 )
             }
-            Spacer(modifier = Modifier.size(6.dp))
+            Spacer(modifier = Modifier.size(5.dp))
             if (isUser) {
                 Row(
-                    modifier = Modifier.align(Alignment.Start),
+                    modifier = Modifier.align(Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     when (message.status) {
@@ -230,9 +396,10 @@ private fun MessageContent(
                             Icon(
                                 imageVector = Icons.Filled.DoneAll,
                                 contentDescription = "已送达",
-                                tint = Color(0xFF3390EC),
+                                tint = Color(0xFFB5E2FF),
                                 modifier = Modifier.size(14.dp)
                             )
+                            Spacer(modifier = Modifier.width(3.dp))
                         }
                     }
                     val deliveryLabel = when (message.status) {
@@ -241,17 +408,8 @@ private fun MessageContent(
                         MessageStatus.AWAITING_REPLY -> "已送达 · 等待回复"
                         MessageStatus.SYNCING_REPLY -> "回复同步中"
                         MessageStatus.CONFIRM_ON_RECONNECT -> "连接恢复后继续确认"
-                        MessageStatus.NOT_ACCEPTED -> "尚未确认送达，可重试"
                         MessageStatus.REFUND_PENDING -> "退款确认中"
-                        MessageStatus.ERROR -> when (message.errorCode) {
-                            "AI_FAILED_REFUNDED", "STORAGE_FAILED_REFUNDED" ->
-                                if (message.contentType == ContentType.INTERACTION) "积分已退回" else "本次回复失败"
-                            "VISION_TIMEOUT" -> "识图超时，可重试"
-                            "VISION_UNAVAILABLE" -> "识图暂不可用，可稍后重试"
-                            in ChatErrorPolicy.imageInputErrors -> "图片未接收，请编辑后重试"
-                            "EDIT_INPUT" -> "消息未接收，请编辑后重试"
-                            else -> "本次回复失败"
-                        }
+                        MessageStatus.NOT_ACCEPTED, MessageStatus.ERROR -> null
                         else -> null
                     }
                     deliveryLabel?.let {
@@ -263,21 +421,21 @@ private fun MessageContent(
                                 Modifier
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = metaTextColor
                         )
+                        Spacer(modifier = Modifier.width(4.dp))
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = formatMessageTime(message.timestamp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = metaTextColor
                     )
                 }
             } else {
                 Text(
                     text = formatMessageTime(message.timestamp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = metaTextColor,
                     modifier = Modifier.align(Alignment.End)
                 )
             }

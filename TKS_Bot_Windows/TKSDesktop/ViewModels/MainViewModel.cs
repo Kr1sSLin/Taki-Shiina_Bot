@@ -195,7 +195,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /* ---- 静态 UI 文案（XAML 只绑定 —— V-W-S8） ---- */
 
     /// <summary>窗口标题。</summary>
-    public string WindowTitle => "Taki Shiina Bot";
+    public string WindowTitle => I18n.T("app.name");
+
+    /// <summary>桌面悬浮挂件开关文案。</summary>
+    public string OpenWidgetText => I18n.T("widget.openWidget");
 
     /// <summary>历史与记忆入口文案（**工具栏按钮** —— 必须可达）。</summary>
     public string HistoryEntryText => I18n.T("history.title");

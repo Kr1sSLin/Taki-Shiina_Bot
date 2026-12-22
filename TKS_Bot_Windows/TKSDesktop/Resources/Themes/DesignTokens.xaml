@@ -17,7 +17,7 @@
     <CornerRadius x:Key="Tks.Radius.Small">6</CornerRadius>
     <CornerRadius x:Key="Tks.Radius.Medium">10</CornerRadius>
     <CornerRadius x:Key="Tks.Radius.Large">16</CornerRadius>
-    <CornerRadius x:Key="Tks.Radius.Capsule">999</CornerRadius>
+    <CornerRadius x:Key="Tks.Radius.Capsule">14</CornerRadius>
 
     <Thickness x:Key="Tks.Space.Xs">4</Thickness>
     <Thickness x:Key="Tks.Space.Sm">8</Thickness>
@@ -125,32 +125,93 @@
 
     <!-- Initial light glass material; ThemeApplier replaces these brushes on each theme switch. -->
     <LinearGradientBrush x:Key="Tks.Brush.GlassSurface" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Offset="0" Color="#A6FFFFFF" />
-        <GradientStop Offset="0.12" Color="#5FFFFFFF" />
-        <GradientStop Offset="1" Color="#82FFFFFF" />
+        <GradientStop Offset="0" Color="#C6FFFFFF" />
+        <GradientStop Offset="0.48" Color="#8CF8F3FF" />
+        <GradientStop Offset="1" Color="#A8EFE6FC" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="Tks.Brush.GlassBorder" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Offset="0" Color="#C8FFFFFF" />
-        <GradientStop Offset="0.45" Color="#66FFFFFF" />
-        <GradientStop Offset="1" Color="#32FFFFFF" />
+        <GradientStop Offset="0" Color="#F2FFFFFF" />
+        <GradientStop Offset="0.36" Color="#A8FFFFFF" />
+        <GradientStop Offset="0.72" Color="#66B48CE0" />
+        <GradientStop Offset="1" Color="#99FFFFFF" />
     </LinearGradientBrush>
-    <SolidColorBrush x:Key="Tks.Brush.GlassButton" Color="#6BFFFFFF" />
+    <LinearGradientBrush x:Key="Tks.Brush.GlassTopLip" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Offset="0" Color="#80FFFFFF" />
+        <GradientStop Offset="0.45" Color="#F5FFFFFF" />
+        <GradientStop Offset="1" Color="#48FFFFFF" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Tks.Brush.SidebarGlass" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#D2FDFBFF" />
+        <GradientStop Offset="0.52" Color="#A4F4EDFC" />
+        <GradientStop Offset="1" Color="#BCF8F3FF" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Tks.Brush.CardGlass" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#DCFDFBFF" />
+        <GradientStop Offset="1" Color="#BAF4EDFC" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Tks.Brush.MenuGlass" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#F7FDFBFF" />
+        <GradientStop Offset="1" Color="#F0F3EBFC" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Tks.Brush.BubbleBotGlass" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#E0FFFFFF" />
+        <GradientStop Offset="1" Color="#C8F7F2FF" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Tks.Brush.BubbleBotBorder" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#F5FFFFFF" />
+        <GradientStop Offset="0.5" Color="#88FFFFFF" />
+        <GradientStop Offset="1" Color="#66B9A0E2" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Tks.Brush.BubbleUserGlass" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#EB8863C4" />
+        <GradientStop Offset="1" Color="#E06C4AA8" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Tks.Brush.BubbleUserBorder" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#96FFFFFF" />
+        <GradientStop Offset="0.5" Color="#5EC7A9F5" />
+        <GradientStop Offset="1" Color="#4DFFFFFF" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="Tks.Brush.BubbleUserText" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Tks.Brush.BubbleUserOpaque" Color="#FF6F4EA8" />
+    <LinearGradientBrush x:Key="Tks.Brush.GlassPill" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#C2FFFFFF" />
+        <GradientStop Offset="1" Color="#8FF0E7FD" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="Tks.Brush.GlassPillBorder" Color="#3D9173C6" />
+    <LinearGradientBrush x:Key="Tks.Brush.LevelPillBg" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#6BF7D774" />
+        <GradientStop Offset="1" Color="#42D8A32B" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="Tks.Brush.LevelPillBorder" Color="#73C48C16" />
+    <SolidColorBrush x:Key="Tks.Brush.LevelPillText" Color="#FF8A5D00" />
+    <LinearGradientBrush x:Key="Tks.Brush.HeroProgressFill" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Offset="0" Color="#FFF7D774" />
+        <GradientStop Offset="0.45" Color="#FFD8A32B" />
+        <GradientStop Offset="1" Color="#FFB477E3" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="Tks.Brush.ScrollThumb" Color="#528E7CBE" />
+    <SolidColorBrush x:Key="Tks.Brush.ScrollThumbHover" Color="#858E7CBE" />
+    <SolidColorBrush x:Key="Tks.Brush.GlassButton" Color="#78FFFFFF" />
 
-    <!-- Reference composer keeps its charcoal/violet material in both themes. -->
-    <LinearGradientBrush x:Key="Tks.Brush.ComposerSurface" StartPoint="0,0" EndPoint="1,0.5">
-        <GradientStop Offset="0" Color="#CE303037" />
-        <GradientStop Offset="0.48" Color="#B514141C" />
-        <GradientStop Offset="1" Color="#A608080E" />
+    <!-- Amethyst Liquid Glass composer brushes; ThemeApplier updates light/dark variants. -->
+    <LinearGradientBrush x:Key="Tks.Brush.ComposerSurface" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#DCFFFFFF" />
+        <GradientStop Offset="0.52" Color="#BAF3ECFC" />
+        <GradientStop Offset="1" Color="#CCE8DCF9" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="Tks.Brush.ComposerRim" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Offset="0" Color="#FFB477E3" />
-        <GradientStop Offset="1" Color="#FF9562CE" />
+        <GradientStop Offset="0" Color="#FFD4A2FF" />
+        <GradientStop Offset="0.52" Color="#FFA86FE3" />
+        <GradientStop Offset="1" Color="#FF7C5CB0" />
     </LinearGradientBrush>
-    <SolidColorBrush x:Key="Tks.Brush.ComposerButton" Color="#FF292835" />
-    <SolidColorBrush x:Key="Tks.Brush.ComposerSend" Color="#FF3C3B47" />
-    <SolidColorBrush x:Key="Tks.Brush.ComposerIcon" Color="#FFAAA9C0" />
-    <SolidColorBrush x:Key="Tks.Brush.ComposerPlaceholder" Color="#FF878592" />
-    <SolidColorBrush x:Key="Tks.Brush.ComposerText" Color="#FFF1F0F5" />
+    <SolidColorBrush x:Key="Tks.Brush.ComposerButton" Color="#00FFFFFF" />
+    <LinearGradientBrush x:Key="Tks.Brush.ComposerSend" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#FF9E6FE6" />
+        <GradientStop Offset="1" Color="#FF764FB0" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="Tks.Brush.ComposerIcon" Color="#FF4A4457" />
+    <SolidColorBrush x:Key="Tks.Brush.ComposerPlaceholder" Color="#FF6D6580" />
+    <SolidColorBrush x:Key="Tks.Brush.ComposerText" Color="#FF1F1B27" />
 
     <LinearGradientBrush x:Key="Tks.Brush.OpaqueFallback"
                          StartPoint="0,0"

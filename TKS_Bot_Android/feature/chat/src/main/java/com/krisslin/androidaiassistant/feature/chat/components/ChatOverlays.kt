@@ -1,6 +1,7 @@
 package com.krisslin.androidaiassistant.feature.chat.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,17 +13,21 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.krisslin.androidaiassistant.core.ui.GlassSurface
+import com.krisslin.androidaiassistant.core.ui.PillButton
+import com.krisslin.androidaiassistant.core.ui.TakiGlassDialog
 import com.krisslin.androidaiassistant.feature.chat.ChatAttachmentUi
 
 @Composable
@@ -30,16 +35,27 @@ internal fun ChatErrorBanner(
     error: String,
     onDismiss: () -> Unit
 ) {
-    Row(
+    GlassSurface(
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 20.dp)
     ) {
-        Text(text = "错误：$error", color = MaterialTheme.colorScheme.error)
-        TextButton(onClick = onDismiss) {
-            Text("关闭")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "错误：$error",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            PillButton(text = "关闭", onClick = onDismiss)
         }
     }
 }
@@ -51,28 +67,39 @@ internal fun SelectedImageStrip(
     onPreview: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    GlassSurface(
+        shape = RoundedCornerShape(20.dp),
         modifier = modifier
     ) {
-        items(images, key = { it.id }) { item ->
-            Box {
-                AsyncImage(
-                    model = item.localUri,
-                    contentDescription = "待发送图片",
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onPreview(item.localUri) }
-                )
-                TextButton(
-                    onClick = { onRemove(item.id) },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(22.dp)
-                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                ) {
-                    Text("×", color = Color.White)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            items(images, key = { it.id }) { item ->
+                Box {
+                    AsyncImage(
+                        model = item.localUri,
+                        contentDescription = "待发送图片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable { onPreview(item.localUri) }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF141020).copy(alpha = 0.76f))
+                            .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                            .clickable { onRemove(item.id) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("×", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -84,20 +111,19 @@ internal fun ImagePreviewDialog(
     uri: String,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    TakiGlassDialog(
         onDismissRequest = onDismiss,
-        title = { Text("图片预览") },
-        text = {
-            AsyncImage(
-                model = uri,
-                contentDescription = "图片预览",
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("关闭")
-            }
+        title = "图片预览",
+        actions = {
+            PillButton(text = "关闭", primary = true, onClick = onDismiss)
         }
-    )
+    ) {
+        AsyncImage(
+            model = uri,
+            contentDescription = "图片预览",
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+        )
+    }
 }

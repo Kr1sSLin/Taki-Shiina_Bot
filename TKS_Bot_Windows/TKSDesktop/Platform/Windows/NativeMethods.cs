@@ -18,6 +18,7 @@ internal static class NativeMethods
     /// <summary>全局热键回调消息（<c>RegisterHotKey</c>）。</summary>
     internal const int WmHotkey = 0x0312;
 
+    internal const int WmActivate = 0x0006;
     internal const int WmSysCommand = 0x0112;
     internal const int ScKeyMenu = 0xF100;
 
@@ -144,6 +145,18 @@ internal static class NativeMethods
     internal const int SwRestore = 9;
     internal const int SwShow = 5;
 
+    internal static readonly IntPtr HwndTopmost = new(-1);
+    internal static readonly IntPtr HwndNoTopmost = new(-2);
+    internal const uint SwpNoSize = 0x0001;
+    internal const uint SwpNoMove = 0x0002;
+    internal const uint SwpShowWindow = 0x0040;
+    internal const int GwlExStyle = -20;
+    internal const int WsExTopmost = 0x00000008;
+    internal const int WsExToolWindow = 0x00000080;
+    internal const byte VkMenu = 0x12;
+    internal const uint KeyeventfExtendedKey = 0x0001;
+    internal const uint KeyeventfKeyUp = 0x0002;
+
     /// <summary>托盘 tooltip 上限（<c>szTip</c> 为 128 个 <c>WCHAR</c>，含终止符）。</summary>
     internal const int MaxTooltipChars = 127;
 
@@ -160,6 +173,33 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetWindowPos(
+        IntPtr hWnd,
+        IntPtr hWndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint uFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    internal static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    internal static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

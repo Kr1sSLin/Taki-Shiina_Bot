@@ -7,7 +7,7 @@
  * - 托盘不可用时（GNOME 默认）自动把「关闭窗口行为」默认值改为「直接退出」（EDGE-L10）。
  */
 
-import { BrowserWindow, app, nativeTheme, shell } from 'electron'
+import { BrowserWindow, app, nativeTheme, screen, shell } from 'electron'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { IPC, type NavigateEvent } from '@shared/ipc'
@@ -22,6 +22,10 @@ const log = createLogger('window')
 
 const MIN_WIDTH = 520
 const MIN_HEIGHT = 640
+
+const WIDGET_COLLAPSED_WIDTH = 256
+const WIDGET_COLLAPSED_HEIGHT = 72
+const WIDGET_SCREEN_MARGIN = 24
 
 /** 兜底显示窗口的等待上限：超时后无条件显示，宁可空白也不要「看不见的应用」。 */
 const WINDOW_REVEAL_TIMEOUT_MS = 6000
@@ -99,6 +103,9 @@ export interface WindowManagerOptions {
 
 export class WindowManager {
   private mainWindow: BrowserWindow | null = null
+  private widgetWindow: BrowserWindow | null = null
+  private widgetWidth = WIDGET_COLLAPSED_WIDTH
+  private widgetHeight = WIDGET_COLLAPSED_HEIGHT
   private secondary = new Set<BrowserWindow>()
   private opts: WindowManagerOptions
   private saveTimer: NodeJS.Timeout | null = null
@@ -115,6 +122,7 @@ export class WindowManager {
   createMainWindow(hidden: boolean): BrowserWindow {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       if (!hidden) this.show()
+      this.ensureWidgetWindow(true)
       return this.mainWindow
     }
 
@@ -130,7 +138,7 @@ export class WindowManager {
       minWidth: MIN_WIDTH,
       minHeight: MIN_HEIGHT,
       show: false,
-      title: 'TKS Desktop',
+      title: 'Taki Shiina',
       icon: iconPath(256),
       autoHideMenuBar: true,
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#12141a' : '#f4f6fa',
@@ -204,10 +212,19 @@ export class WindowManager {
     win.on('resize', () => this.debouncedPersist(persist))
     if (rememberPosition) win.on('move', () => this.debouncedPersist(persist))
 
+    const broadcastMainFocus = (): void => {
+      bus.send(IPC.evtMainWindowFocus, { focused: this.isFocused() })
+    }
+
     win.on('focus', () => {
       // FR-NOTI-5：应用回到前台时清除所有消息类通知
       this.opts.onWindowFocus?.()
+      broadcastMainFocus()
     })
+    win.on('blur', broadcastMainFocus)
+    win.on('hide', broadcastMainFocus)
+    win.on('minimize', broadcastMainFocus)
+    win.on('show', broadcastMainFocus)
 
     win.on('close', (event) => {
       // FR-SET-6 / EDGE-L10
@@ -219,10 +236,22 @@ export class WindowManager {
         return
       }
       this.persistWindowState(win, rememberPosition)
+      this.destroyWidgetWindow()
+      for (const sub of this.secondary) {
+        if (!sub.isDestroyed()) {
+          try {
+            sub.destroy()
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      this.secondary.clear()
     })
 
     win.on('closed', () => {
       this.mainWindow = null
+      broadcastMainFocus()
     })
 
     // FR-DSK-4 之外：渲染进程导航到外部地址一律交给系统浏览器，避免应用内被劫持
@@ -240,6 +269,7 @@ export class WindowManager {
     })
 
     this.loadRenderer(win)
+    this.ensureWidgetWindow(true)
     return win
   }
 
@@ -261,7 +291,7 @@ export class WindowManager {
       const esc = (s: string): string =>
         s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       const html = `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>TKS Desktop — 界面加载失败</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Taki Shiina — 界面加载失败</title>
 <style>
   :root{color-scheme:dark light}
   body{margin:0;padding:32px;font:14px/1.7 system-ui,"Noto Sans CJK SC",sans-serif;background:#101319;color:#eef1f6}
@@ -367,8 +397,18 @@ ${info.url ? `<p class="muted">目标地址：<code>${esc(info.url)}</code></p>`
     if (!win.isVisible()) win.show()
     win.focus()
 
-    if (options.navigate) bus.send(IPC.evtNavigate, options.navigate)
-    if (options.focusInput) bus.send(IPC.evtFocusInput, null)
+    const deliver = (): void => {
+      if (win.isDestroyed()) return
+      if (options.navigate) win.webContents.send(IPC.evtNavigate, options.navigate)
+      if (options.focusInput) win.webContents.send(IPC.evtFocusInput, null)
+    }
+    if (options.navigate || options.focusInput) {
+      if (win.webContents.isLoadingMainFrame()) {
+        win.webContents.once('did-finish-load', deliver)
+      } else {
+        deliver()
+      }
+    }
   }
 
   hide(): void {
@@ -381,7 +421,13 @@ ${info.url ? `<p class="muted">目标地址：<code>${esc(info.url)}</code></p>`
   }
 
   isFocused(): boolean {
-    return !!this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.isFocused()
+    return (
+      !!this.mainWindow &&
+      !this.mainWindow.isDestroyed() &&
+      this.mainWindow.isVisible() &&
+      !this.mainWindow.isMinimized() &&
+      this.mainWindow.isFocused()
+    )
   }
 
   /** FR-NOTI-2：窗口前台且聚焦时抑制聊天类通知。 */
@@ -391,6 +437,204 @@ ${info.url ? `<p class="muted">目标地址：<code>${esc(info.url)}</code></p>`
 
   getMainWindow(): BrowserWindow | null {
     return this.mainWindow
+  }
+
+  /** 挂件快捷显隐主窗口；传入 route 时强制唤起主窗口并导航。 */
+  toggleMainWindow(route?: string): boolean {
+    if (typeof route === 'string' && route.length > 0) {
+      this.show({ focusInput: route === '/chat', navigate: { to: route } })
+      return true
+    }
+    if (this.isVisible() && !this.mainWindow?.isMinimized()) {
+      this.hide()
+      return false
+    }
+    this.show()
+    return true
+  }
+
+  /* ------------------------------ 独立悬浮挂件 ----------------------------- */
+
+  private ensureWidgetWindow(autoShow: boolean): BrowserWindow | null {
+    if (this.isQuitting) return null
+    if (this.widgetWindow && !this.widgetWindow.isDestroyed()) {
+      if (autoShow && !this.widgetWindow.isVisible()) {
+        this.widgetWindow.showInactive()
+      }
+      return this.widgetWindow
+    }
+
+    this.widgetWidth = WIDGET_COLLAPSED_WIDTH
+    this.widgetHeight = WIDGET_COLLAPSED_HEIGHT
+
+    let defaultX: number | undefined
+    let defaultY: number | undefined
+    try {
+      const workArea = screen.getPrimaryDisplay().workArea
+      defaultX = Math.max(workArea.x + 16, workArea.x + workArea.width - this.widgetWidth - WIDGET_SCREEN_MARGIN)
+      defaultY = Math.max(workArea.y + 16, workArea.y + workArea.height - this.widgetHeight - WIDGET_SCREEN_MARGIN)
+    } catch {
+      /* 无显示器元数据环境下由窗口管理器自动排布 */
+    }
+
+    const widget = new BrowserWindow({
+      width: this.widgetWidth,
+      height: this.widgetHeight,
+      x: defaultX,
+      y: defaultY,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      resizable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      show: false,
+      title: 'Taki Shiina',
+      icon: iconPath(128),
+      autoHideMenuBar: true,
+      backgroundColor: '#00000000',
+      webPreferences: {
+        preload: resolveBundleAsset(['preload', 'index.js'], 'preload') ?? join(__dirname, '../preload/index.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+        spellcheck: false
+      }
+    })
+
+    this.widgetWindow = widget
+
+    try {
+      widget.setAlwaysOnTop(true, 'floating')
+      widget.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false })
+    } catch {
+      /* 部分 Linux WM 不支持扩展层级提示，保持构造器中的 alwaysOnTop */
+    }
+
+    let widgetRevealed = false
+    const revealWidget = (): void => {
+      if (widgetRevealed || !autoShow || this.isQuitting || widget.isDestroyed()) return
+      widgetRevealed = true
+      widget.showInactive()
+    }
+
+    widget.once('ready-to-show', revealWidget)
+    widget.webContents.once('did-finish-load', revealWidget)
+
+    widget.on('close', (event) => {
+      if (!this.isQuitting) {
+        event.preventDefault()
+        widget.hide()
+      }
+    })
+
+    widget.on('closed', () => {
+      if (this.widgetWindow === widget) {
+        this.widgetWindow = null
+      }
+    })
+
+    widget.webContents.setWindowOpenHandler(({ url }) => {
+      if (isAllowedExternalUrl(url)) void shell.openExternal(url)
+      return { action: 'deny' }
+    })
+    widget.webContents.on('will-navigate', (event, url) => {
+      const current = widget.webContents.getURL()
+      if (url !== current && !url.startsWith('file://') && !url.startsWith(process.env.ELECTRON_RENDERER_URL ?? '\u0000')) {
+        event.preventDefault()
+        if (isAllowedExternalUrl(url)) void shell.openExternal(url)
+      }
+    })
+
+    const devUrl = process.env['ELECTRON_RENDERER_URL']
+    if (devUrl) {
+      const base = devUrl.replace(/#.*$/, '')
+      void widget.loadURL(`${base}#/window/widget`)
+    } else {
+      const indexHtml = resolveBundleAsset(['renderer', 'index.html'], 'renderer/index.html')
+      if (indexHtml) {
+        void widget.loadFile(indexHtml, { hash: '/window/widget' })
+      }
+    }
+
+    return widget
+  }
+
+  toggleWidget(): boolean {
+    if (this.isQuitting) return false
+    if (!this.widgetWindow || this.widgetWindow.isDestroyed()) {
+      const created = this.ensureWidgetWindow(true)
+      return Boolean(created)
+    }
+    if (this.widgetWindow.isVisible()) {
+      this.widgetWindow.hide()
+      return false
+    }
+    this.widgetWindow.showInactive()
+    return true
+  }
+
+  setWidgetSize(width: number, height: number): void {
+    const nextW = Math.max(200, Math.min(480, Math.round(width)))
+    const nextH = Math.max(60, Math.min(360, Math.round(height)))
+    this.widgetWidth = nextW
+    this.widgetHeight = nextH
+
+    const widget = this.widgetWindow
+    if (!widget || widget.isDestroyed()) return
+
+    try {
+      const bounds = widget.getBounds()
+      const right = bounds.x + bounds.width
+      const bottom = bounds.y + bounds.height
+      let nextX = right - nextW
+      let nextY = bottom - nextH
+      try {
+        const workArea = screen.getDisplayMatching(bounds).workArea
+        nextX = Math.max(workArea.x, Math.min(nextX, workArea.x + workArea.width - nextW))
+        nextY = Math.max(workArea.y, Math.min(nextY, workArea.y + workArea.height - nextH))
+      } catch {
+        /* ignore */
+      }
+
+      // X11 下 resizable: false 会锁定 WM_NORMAL_HINTS 最小/最大尺寸，需临时放开后再设边界
+      widget.setResizable(true)
+      widget.setMinimumSize(nextW, nextH)
+      widget.setMaximumSize(nextW, nextH)
+      widget.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH })
+      widget.setResizable(false)
+    } catch (err) {
+      log.debug('调整悬浮挂件尺寸失败', { error: String(err) })
+    }
+  }
+
+  moveWidgetBy(dx: number, dy: number): void {
+    const widget = this.widgetWindow
+    if (!widget || widget.isDestroyed()) return
+    const roundDx = Math.round(dx)
+    const roundDy = Math.round(dy)
+    if (roundDx === 0 && roundDy === 0) return
+    try {
+      const bounds = widget.getBounds()
+      widget.setPosition(bounds.x + roundDx, bounds.y + roundDy)
+    } catch (err) {
+      log.debug('移动悬浮挂件失败', { error: String(err) })
+    }
+  }
+
+  private destroyWidgetWindow(): void {
+    const widget = this.widgetWindow
+    this.widgetWindow = null
+    if (widget && !widget.isDestroyed()) {
+      try {
+        widget.destroy()
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   /* --------------------------------- 多窗口 ------------------------------- */
@@ -435,6 +679,7 @@ ${info.url ? `<p class="muted">目标地址：<code>${esc(info.url)}</code></p>`
 
   markQuitting(): void {
     this.isQuitting = true
+    this.destroyWidgetWindow()
   }
 
   private debouncedPersist(fn: () => void): void {

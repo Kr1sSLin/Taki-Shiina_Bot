@@ -108,6 +108,7 @@ const api: TksApi = {
   },
   history: {
     listNotifications: (limit) => invoke(IPC.historyListNotifications, limit),
+    unreadCount: () => invoke(IPC.historyUnreadCount),
     markRead: (ids) => invoke(IPC.historyMarkRead, ids),
     markAllRead: () => invoke(IPC.historyMarkAllRead),
     listFacts: (limit) => invoke(IPC.historyListFacts, limit),
@@ -162,6 +163,11 @@ const api: TksApi = {
   desktop: {
     showWindow: () => invoke(IPC.desktopShowWindow),
     hideWindow: () => invoke(IPC.desktopHideWindow),
+    isMainFocused: () => invoke(IPC.desktopIsMainFocused),
+    toggleMainWindow: (route) => invoke(IPC.desktopToggleMainWindow, route),
+    toggleWidget: () => invoke(IPC.desktopToggleWidget),
+    setWidgetSize: (width, height) => invoke(IPC.desktopSetWidgetSize, width, height),
+    moveWidgetBy: (dx, dy) => invoke(IPC.desktopMoveWidgetBy, dx, dy),
     setBadge: (count) => invoke(IPC.desktopSetBadge, count),
     setTheme: async (theme) => {
       await invoke(IPC.settingsUpdate, { theme })
@@ -169,6 +175,7 @@ const api: TksApi = {
     getPlatform: () => invoke(IPC.desktopGetPlatform),
     openExternal: (url) => invoke(IPC.desktopOpenExternal, url),
     onSystemThemeChanged: (cb) => on(IPC.evtSystemThemeChanged, cb),
+    onMainWindowFocus: (cb) => on(IPC.evtMainWindowFocus, cb),
     onFocusInput: (cb) => {
       const unsub = on(IPC.evtFocusInput, () => cb())
       return unsub

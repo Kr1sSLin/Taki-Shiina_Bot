@@ -1,7 +1,7 @@
 /**
  * 单条消息气泡（含互动礼物标记与右键菜单）。
  *
- * FR-CHAT-3  发送状态：sending（时钟）/ sent（单勾）/ received（双勾）/ error（警告 + 文案）
+ * FR-CHAT-3  发送状态：sending（时钟）/ sent（单勾）/ received（双勾）/ error（气泡外左侧纯图标重试按钮）
  * FR-CHAT-5  流式占位：`status === 'streaming'` 时由 CSS 追加光标
  * FR-CHAT-11 右键菜单：复制 / 删除（仅本地）/ 重试（仅用户消息，回填输入框）
  * FR-CHAT-13 时间合并由父级（MessageList）通过 `showTime` 决定
@@ -19,7 +19,7 @@ import { useAppStore } from '../../store/app-store'
 import { useChatStore } from '../../store/chat-store'
 import { describeError, useTranslation } from '../../i18n'
 import { Spinner } from '../../components/primitives'
-import { IconCheck, IconClock, IconCopy, IconRefresh, IconTrash, IconWarning } from '../../components/Icons'
+import { IconCheck, IconClock, IconCopy, IconRecall, IconRefresh, IconTrash } from '../../components/Icons'
 import { formatDateTime, formatTime } from '../../lib/format'
 import { giftIconsByEmoji } from '../../lib/gift-icons'
 import { attachmentSrc } from './ImageViewer'
@@ -128,7 +128,7 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
   }, [menu, deletePill])
 
   const openMenuAt = (x: number, y: number): void => {
-    const itemCount = isUser ? 3 : 2
+    const itemCount = isUser ? 4 : 2
     const height = MENU_HEIGHT_BASE + MENU_HEIGHT_PER_ITEM * itemCount
     setDeletePill(null)
     setMenu({
@@ -200,11 +200,7 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
           </span>
         )
       case 'error':
-        return (
-          <span className="message-status is-error" role="img" aria-label={t('chat.status.error')} title={t('chat.status.error')}>
-            <IconWarning size={12} />
-          </span>
-        )
+        return null
       default:
         return null
     }
@@ -212,8 +208,15 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
 
   const handleCopy = async (): Promise<void> => {
     setMenu(null)
+    setDeletePill(null)
     await copyText(content)
     pushToast({ level: 'success', i18nKey: 'common.copied' })
+  }
+
+  const handleRecall = (): void => {
+    setMenu(null)
+    setDeletePill(null)
+    pushToast({ level: 'info', i18nKey: 'chat.recall.reservedHint', text: t('chat.recall.reservedHint') })
   }
 
   const handleDelete = async (): Promise<void> => {
@@ -234,6 +237,7 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
 
   const handleRetry = (): void => {
     setMenu(null)
+    setDeletePill(null)
     onRetry(message)
   }
 
@@ -247,9 +251,67 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
     .filter(Boolean)
     .join(' ')
 
+  const quickActions = (
+    <div className="message-quick-actions glass" role="toolbar" aria-label={t('chat.menu.aria')}>
+      <button
+        type="button"
+        className="message-quick-btn"
+        aria-label={t('chat.menu.copy')}
+        title={t('chat.menu.copy')}
+        onClick={(event) => {
+          event.stopPropagation()
+          void handleCopy()
+        }}
+      >
+        <IconCopy size={13} />
+      </button>
+      {isUser ? (
+        <button
+          type="button"
+          className="message-quick-btn"
+          aria-label={t('chat.menu.recall')}
+          title={t('chat.menu.recall')}
+          onClick={(event) => {
+            event.stopPropagation()
+            handleRecall()
+          }}
+        >
+          <IconRecall size={13} />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="message-quick-btn is-danger"
+        aria-label={t('chat.menu.delete')}
+        title={t('chat.menu.delete')}
+        onClick={(event) => {
+          event.stopPropagation()
+          void handleDelete()
+        }}
+      >
+        <IconTrash size={13} />
+      </button>
+    </div>
+  )
+
   return (
     <>
       <div className={rowClass} data-message-id={message.messageId}>
+      {isUser ? quickActions : null}
+      {isUser && message.status === 'error' ? (
+        <button
+          type="button"
+          className="message-retry-btn"
+          aria-label={t('chat.menu.retry')}
+          title={t('chat.menu.retry')}
+          onClick={(event) => {
+            event.stopPropagation()
+            handleRetry()
+          }}
+        >
+          <IconRefresh size={14} />
+        </button>
+      ) : null}
       <div
         ref={bubbleRef}
         className="message-bubble"
@@ -295,12 +357,6 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
 
         {content ? <span>{content}</span> : null}
 
-        {message.status === 'error' ? (
-          <p className="message-error" role="alert">
-            {describeError({ appErrorCode: message.errorCode })}
-          </p>
-        ) : null}
-
         {showTime ? (
           <div className="message-meta">
             <time dateTime={new Date(message.timestamp).toISOString()} title={formatDateTime(message.timestamp)}>
@@ -310,6 +366,7 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
           </div>
         ) : null}
         </div>
+      {!isUser ? quickActions : null}
       </div>
 
       {/*
@@ -339,7 +396,7 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
       {menu ? (
         <div
           ref={menuRef}
-          className="context-menu"
+          className="context-menu glass"
           role="menu"
           aria-label={t('chat.menu.aria')}
           style={{ left: menu.x, top: menu.y }}
@@ -348,6 +405,12 @@ export function MessageBubble({ message, showTime, highlight, onRetry, onOpenIma
             <IconCopy size={15} />
             {t('chat.menu.copy')}
           </button>
+          {isUser ? (
+            <button type="button" role="menuitem" className="context-menu-item" onClick={handleRecall}>
+              <IconRecall size={15} />
+              {t('chat.menu.recall')}
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"

@@ -260,7 +260,7 @@ function bootstrap(): void {
     } catch (err) {
       log.error('服务初始化失败', { error: String(err) })
       // 数据库不可恢复时给出明确提示而非静默白屏
-      dialog.showErrorBox('TKS Desktop', `启动失败：${String(err)}`)
+      dialog.showErrorBox('Taki Shiina', `启动失败：${String(err)}`)
       app.quit()
       return
     }

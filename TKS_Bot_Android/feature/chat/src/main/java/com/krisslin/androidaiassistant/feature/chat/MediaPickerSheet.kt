@@ -30,10 +30,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -59,6 +56,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.krisslin.androidaiassistant.core.ui.ElevatedGlassSurface
+import com.krisslin.androidaiassistant.core.ui.PillButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -90,13 +89,6 @@ private suspend fun queryRecentImages(context: Context, limit: Int = QUERY_LIMIT
         result
     }
 
-/**
- * Telegram 风格应用内照片选择器：
- * - 玻璃拟态圆角面板从底部滑出，背景与文字随日/夜间模式联动（透出紫色壁纸）
- * - 三列照片网格
- * - 多选圆形序号指示器（最多 3 张）
- * - 底部确认按钮与聊天框发送按钮同款（紫色圆形 + 按压放大）
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaPickerSheet(
@@ -132,156 +124,169 @@ fun MediaPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        // 设计稿：与礼物浮层一致的悬浮圆角卡片（左右下留 20，圆角 24）
         containerColor = Color.Transparent,
         scrimColor = Color.Black.copy(alpha = 0.35f),
         dragHandle = null
     ) {
-        Column(
+        ElevatedGlassSurface(
+            shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp)
-                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp))
-                .padding(top = 12.dp, bottom = 8.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(top = 12.dp, bottom = 10.dp)
             ) {
-                Column {
-                    Text("图片预览", style = MaterialTheme.typography.titleLarge)
-                    if (existingCount + selected.size > 0) {
-                        Text("已选 ${existingCount + selected.size}/$MAX_SELECTION", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "关闭",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            if (!hasPermission) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 32.dp, vertical = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .padding(start = 20.dp, end = 12.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "需要相册权限才能选择照片",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = onRequestPermission,
-                        shape = RoundedCornerShape(24.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        )
-                    ) {
-                        Text("授权访问相册")
-                    }
-                }
-            } else if (loadFailed) {
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("加载失败", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    androidx.compose.material3.TextButton(onClick = { retry++ }) { Text("重试") }
-                }
-            } else if (images.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "相册中没有照片",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.62f),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(images, key = { it.id }) { media ->
-                        PhotoGridItem(
-                            media = media,
-                            order = selected.indexOf(media.uri) + 1,
-                            isSelected = selected.contains(media.uri),
-                            canSelect = existingCount + selected.size < MAX_SELECTION || selected.contains(media.uri),
-                            isDarkMode = isDarkMode,
-                            onToggle = {
-                                if (selected.contains(media.uri)) {
-                                    selected.remove(media.uri)
-                                } else if (existingCount + selected.size < MAX_SELECTION) {
-                                    selected.add(media.uri)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-
-            if (selected.isNotEmpty()) Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (selected.isNotEmpty()) {
-                    Text(
-                        text = "已选 ${existingCount + selected.size} 张",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .graphicsLayer {
-                            scaleX = sendScale
-                            scaleY = sendScale
+                    Column {
+                        Text("图片预览", style = MaterialTheme.typography.titleLarge)
+                        if (existingCount + selected.size > 0) {
+                            Text(
+                                "已选 ${existingCount + selected.size}/$MAX_SELECTION",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
-                        .clip(CircleShape)
-                        .background(
-                            if (selected.isNotEmpty()) MaterialTheme.colorScheme.primary
-                            else if (isDarkMode) Color(0xFF3A3A4A) else Color(0xFFD9D9D9)
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        .clickable(
-                            interactionSource = sendInteraction,
-                            indication = null,
-                            enabled = selected.isNotEmpty(),
-                            onClick = { onConfirm(selected.toList()) }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "发送",
-                        tint = Color.White,
+                    }
+                }
+
+                if (!hasPermission) {
+                    Column(
                         modifier = Modifier
-                            .size(20.dp)
-                            .rotate(-45f)
-                    )
+                            .fillMaxWidth()
+                            .padding(horizontal = 32.dp, vertical = 42.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            Icons.Outlined.Image,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "需要相册权限才能选择照片",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        PillButton(
+                            text = "授权访问相册",
+                            primary = true,
+                            onClick = onRequestPermission
+                        )
+                    }
+                } else if (loadFailed) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 42.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("加载失败", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        PillButton(text = "重试", onClick = { retry++ })
+                    }
+                } else if (images.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "相册中没有照片",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.62f)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(images, key = { it.id }) { media ->
+                            PhotoGridItem(
+                                media = media,
+                                order = selected.indexOf(media.uri) + 1,
+                                isSelected = selected.contains(media.uri),
+                                canSelect = existingCount + selected.size < MAX_SELECTION || selected.contains(media.uri),
+                                isDarkMode = isDarkMode,
+                                onToggle = {
+                                    if (selected.contains(media.uri)) {
+                                        selected.remove(media.uri)
+                                    } else if (existingCount + selected.size < MAX_SELECTION) {
+                                        selected.add(media.uri)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (selected.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "已选 ${existingCount + selected.size} 张",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .graphicsLayer {
+                                    scaleX = sendScale
+                                    scaleY = sendScale
+                                }
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        if (isDarkMode) listOf(Color(0xFFB8AEF6), Color(0xFF968AE4))
+                                        else listOf(Color(0xFF8E69CA), Color(0xFF6E4DAE))
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
+                                .clickable(
+                                    interactionSource = sendInteraction,
+                                    indication = null,
+                                    enabled = selected.isNotEmpty(),
+                                    onClick = { onConfirm(selected.toList()) }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CenteredSendIcon(
+                                tint = if (isDarkMode) Color(0xFF17132C) else Color.White,
+                                modifier = Modifier.size(19.dp),
+                                description = "发送"
+                            )
+                        }
+                    }
                 }
             }
         }

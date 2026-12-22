@@ -62,14 +62,23 @@ public static class AppBootstrap
             new TrayIconManager.TrayMenuActions(
                 ToggleWindow: () => sp.GetRequiredService<IUiDispatcher>().Invoke(
                     () => WindowFactory.MainHandle?.ToggleVisibility()),
-                OpenProfile: () => sp.GetRequiredService<IUiDispatcher>().Invoke(
-                    () => sp.GetRequiredService<MainViewModel>().OpenProfileCommand.Execute(null)),
-                OpenReminders: () => sp.GetRequiredService<IUiDispatcher>().Invoke(
-                    () => sp.GetRequiredService<MainViewModel>().OpenRemindersCommand.Execute(null)),
+                OpenProfile: () => sp.GetRequiredService<IUiDispatcher>().Invoke(() =>
+                {
+                    WindowFactory.MainHandle?.ActivateAndFocus();
+                    sp.GetRequiredService<MainViewModel>().OpenProfileCommand.Execute(null);
+                }),
+                OpenReminders: () => sp.GetRequiredService<IUiDispatcher>().Invoke(() =>
+                {
+                    WindowFactory.MainHandle?.ActivateAndFocus();
+                    sp.GetRequiredService<MainViewModel>().OpenRemindersCommand.Execute(null);
+                }),
                 Reconnect: () => sp.GetRequiredService<IUiDispatcher>().Invoke(
                     () => sp.GetRequiredService<MainViewModel>().ManualReconnectCommand.Execute(null)),
-                OpenSettings: () => sp.GetRequiredService<IUiDispatcher>().Invoke(
-                    () => sp.GetRequiredService<MainViewModel>().OpenSettingsCommand.Execute(null)),
+                OpenSettings: () => sp.GetRequiredService<IUiDispatcher>().Invoke(() =>
+                {
+                    WindowFactory.MainHandle?.ActivateAndFocus();
+                    sp.GetRequiredService<MainViewModel>().OpenSettingsCommand.Execute(null);
+                }),
                 Exit: () => sp.GetRequiredService<IUiDispatcher>().Invoke(
                     () => System.Windows.Application.Current?.Shutdown()),
                 StatusTextProvider: () => sp.GetRequiredService<MainViewModel>().ConnectionTooltip)));

@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     private readonly IPaths _paths;
     private readonly ILogger<MainWindow> _logger;
     private readonly SettingsViewModel _settingsViewModel;
+    private readonly HistoryViewModel _historyViewModel;
     private readonly double _uiScaleFactor;
 
     private bool _initialized;
@@ -49,6 +50,9 @@ public partial class MainWindow : Window
     private Task _initialization = Task.CompletedTask;
     private Window? _pointsLedgerWindow;
     private Window? _memoryArchiveWindow;
+    private FloatingTrayWidgetWindow? _floatingWidget;
+    private long _lastRestoreTick = long.MinValue;
+    private bool _deactivatedToExternalWindow = true;
 
     /// <summary>构造（由 <c>WindowFactory</c> 调用）。</summary>
     public MainWindow(IServiceProvider provider)
@@ -63,6 +67,7 @@ public partial class MainWindow : Window
         _paths = provider.GetRequiredService<IPaths>();
         _logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger<MainWindow>();
         _settingsViewModel = provider.GetRequiredService<SettingsViewModel>();
+        _historyViewModel = provider.GetRequiredService<HistoryViewModel>();
         _uiScaleFactor = UiScale.Normalize(provider.GetRequiredService<CliOptions>().ForceDeviceScaleFactor);
         UiScale.Apply(RootGrid, _uiScaleFactor);
 
@@ -76,6 +81,7 @@ public partial class MainWindow : Window
 
         AttachViewModelEvents();
         _settingsViewModel.LogoutRequested += OnLogoutRequested;
+        _historyViewModel.UnreadCountChanged += OnHistoryUnreadCountChanged;
 
         SourceInitialized += OnSourceInitialized;
         Activated += OnActivated;
@@ -89,6 +95,8 @@ public partial class MainWindow : Window
     /// <summary>由窗口工厂调用的启动入口（可见性与首屏装配分离，支持静默到托盘）。</summary>
     public void Start(bool startHidden)
     {
+        EnsureFloatingWidget();
+
         if (_initialized)
         {
             return;
@@ -113,14 +121,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        ApplyGeometry();
-
         if (IsVisible)
         {
             ActivateAndFocus();
             return;
         }
 
+        ApplyGeometry();
         Show();
         ActivateAndFocus();
     }
@@ -128,6 +135,8 @@ public partial class MainWindow : Window
     /// <summary>隐藏到托盘（<c>closeBehavior == "tray"</c> / Esc —— FR-W-SET-6 / FR-W-DSK-6）。</summary>
     public void HideToTray()
     {
+        _deactivatedToExternalWindow = true;
+        _viewModel.Chat.IsChatForegroundActive = false;
         _viewModel.OnDeactivated();
         Hide();
     }
@@ -141,16 +150,33 @@ public partial class MainWindow : Window
             return;
         }
 
+        _lastRestoreTick = Environment.TickCount64;
+        _deactivatedToExternalWindow = false;
         var restored = WindowActivation.Restore(this);
         _logger.LogInformation("窗口唤回 visible={Visible} state={State} active={Active} restored={Restored}",
             IsVisible, WindowState, IsActive, restored);
+        if (UpdateChatForegroundActive())
+        {
+            _viewModel.Chat.AcknowledgeWidgetReplies();
+        }
         if (IsEnabled && IsActive) ChatPane.FocusInput();
     }
 
     /// <summary>托盘与全局快捷键的显示/隐藏切换。</summary>
     public void ToggleVisibility()
     {
-        if (IsVisible && IsActive)
+        if (IsVisible && Environment.TickCount64 - _lastRestoreTick < 350)
+        {
+            ActivateAndFocus();
+            return;
+        }
+
+        var isForeground = IsVisible
+            && WindowState != WindowState.Minimized
+            && IsActive
+            && (_windowHandle == IntPtr.Zero || NativeMethods.GetForegroundWindow() == _windowHandle);
+
+        if (isForeground)
         {
             HideToTray();
         }
@@ -160,9 +186,45 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ToggleVisibilityFromWidget()
+    {
+        var isMinimized = WindowState == WindowState.Minimized
+            || (_windowHandle != IntPtr.Zero && NativeMethods.IsIconic(_windowHandle));
+        if (!IsVisible || isMinimized || _deactivatedToExternalWindow)
+        {
+            ActivateAndFocus();
+        }
+        else
+        {
+            HideToTray();
+        }
+    }
+
+    private void RestoreFromMinimizedIfNeeded()
+    {
+        if (_windowHandle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (WindowState == WindowState.Minimized || NativeMethods.IsIconic(_windowHandle))
+        {
+            _ = NativeMethods.ShowWindow(_windowHandle, NativeMethods.SwRestore);
+            if (WindowState == WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+            }
+
+            _ = NativeMethods.SetForegroundWindow(_windowHandle);
+            _ = Activate();
+        }
+    }
+
     /// <summary>退出登录/凭据失效时隐藏主窗口并关闭其附属面板。</summary>
     public void PrepareForReauthentication()
     {
+        DestroyFloatingWidget();
+
         foreach (Window owned in OwnedWindows.Cast<Window>().ToArray())
         {
             owned.Close();
@@ -399,6 +461,18 @@ public partial class MainWindow : Window
         _ = lParam;
         _ = handled;
 
+        // 任务栏 / Alt+Tab 经 SwitchToThisWindow 激活处于最小化的窗口时，若系统只派发
+        // WM_ACTIVATE 而未还原 iconic 态，主动补发 SW_RESTORE 防止窗口卡死在最小化态。
+        if (message == NativeMethods.WmActivate)
+        {
+            var activateState = wParam.ToInt64() & 0xFFFF;
+            var isMinimized = (wParam.ToInt64() >> 16) != 0;
+            if (activateState != 0 && (isMinimized || NativeMethods.IsIconic(hwnd)))
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RestoreFromMinimizedIfNeeded));
+            }
+        }
+
         // Releasing Alt after the global activation shortcut can request the
         // menu bar on this menu-less window. DefWindowProc would beep. Keep
         // character commands (including Alt+Space's system menu) untouched.
@@ -420,13 +494,43 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    private void OnActivated(object? sender, EventArgs e)
+    private bool UpdateChatForegroundActive()
     {
-        if (ChatSurface.Visibility == Visibility.Visible) _ = _viewModel.OnActivatedAsync();
-        else _viewModel.OnDeactivated();
+        var active = IsActive && IsVisible && ChatSurface.Visibility == Visibility.Visible;
+        _viewModel.Chat.IsChatForegroundActive = active;
+        return active;
     }
 
-    private void OnDeactivated(object? sender, EventArgs e) => _viewModel.OnDeactivated();
+    private void OnActivated(object? sender, EventArgs e)
+    {
+        _deactivatedToExternalWindow = false;
+        if (WindowState == WindowState.Minimized
+            || (_windowHandle != IntPtr.Zero && NativeMethods.IsIconic(_windowHandle)))
+        {
+            RestoreFromMinimizedIfNeeded();
+        }
+
+        if (UpdateChatForegroundActive())
+        {
+            _viewModel.Chat.AcknowledgeWidgetReplies();
+            _ = _viewModel.OnActivatedAsync();
+            _ = _viewModel.Chat.RefreshUnreadAsync();
+        }
+        else
+        {
+            _viewModel.OnDeactivated();
+        }
+    }
+
+    private void OnDeactivated(object? sender, EventArgs e)
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        var widgetHandle = _floatingWidget is null ? IntPtr.Zero : new WindowInteropHelper(_floatingWidget).Handle;
+        _deactivatedToExternalWindow = foreground == IntPtr.Zero
+            || (foreground != _windowHandle && foreground != widgetHandle);
+        _viewModel.Chat.IsChatForegroundActive = false;
+        _viewModel.OnDeactivated();
+    }
 
     /// <summary>
     /// 关闭行为（FR-W-SET-6 / FR-W-DSK-13 / EDGE-W-9）：
@@ -444,9 +548,12 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _viewModel.Chat.IsChatForegroundActive = false;
+        DestroyFloatingWidget();
         _hwndSource?.RemoveHook(WindowMessageHook);
         _hwndSource = null;
         _settingsViewModel.LogoutRequested -= OnLogoutRequested;
+        _historyViewModel.UnreadCountChanged -= OnHistoryUnreadCountChanged;
         _viewModel.Chat.InteractionMenuRequested -= OnInteractionRequested;
         var menu = _provider.GetRequiredService<InteractionMenuViewModel>();
         menu.CloseRequested -= OnInteractionClosed;
@@ -458,6 +565,12 @@ public partial class MainWindow : Window
 
     private void OnLogoutRequested(object? sender, EventArgs e)
         => Dispatcher.BeginInvoke(() => WindowFactory.ReturnToLogin(_provider, noticeKey: null));
+
+    private void OnHistoryUnreadCountChanged(object? sender, int unreadCount)
+    {
+        _ = unreadCount;
+        _ = _viewModel.Chat.RefreshUnreadAsync();
+    }
 
     private void RequestExit()
     {
@@ -540,15 +653,15 @@ public partial class MainWindow : Window
         switch (panel)
         {
             case MainPanel.History:
-                ShowEmbedded(() => new HistoryView { DataContext = _provider.GetRequiredService<HistoryViewModel>() },
+                ShowEmbedded(() => new HistoryView { DataContext = _historyViewModel },
                     "history.title",
-                    initialize: view => ((HistoryViewModel)view.DataContext).LoadAsync());
+                    initialize: _ => _historyViewModel.LoadAsync());
                 return;
 
             case MainPanel.Notifications:
-                ShowEmbedded(() => new HistoryView { DataContext = _provider.GetRequiredService<HistoryViewModel>(), NotificationsOnly = true },
+                ShowEmbedded(() => new HistoryView { DataContext = _historyViewModel, NotificationsOnly = true },
                     "notification.center",
-                    initialize: view => ((HistoryViewModel)view.DataContext).LoadAsync());
+                    initialize: _ => _historyViewModel.LoadAsync());
                 return;
 
             case MainPanel.Reminders:
@@ -679,6 +792,7 @@ public partial class MainWindow : Window
         PageHost.Content = panel;
         PageHost.Visibility = Visibility.Visible;
         ChatSurface.Visibility = Visibility.Collapsed;
+        _viewModel.Chat.IsChatForegroundActive = false;
         _viewModel.OnDeactivated();
         InteractionOverlay.Visibility = Visibility.Collapsed;
         if (titleKey == "profile.title") ProfileNav.IsChecked = true;
@@ -695,7 +809,12 @@ public partial class MainWindow : Window
         PageHost.Content = null;
         ChatSurface.Visibility = Visibility.Visible;
         ChatNav.IsChecked = true;
-        if (IsActive) _ = _viewModel.OnActivatedAsync();
+        if (UpdateChatForegroundActive())
+        {
+            _viewModel.Chat.AcknowledgeWidgetReplies();
+            _ = _viewModel.OnActivatedAsync();
+            _ = _viewModel.Chat.RefreshUnreadAsync();
+        }
     }
 
     private void ChatNav_Click(object sender, RoutedEventArgs e) => ShowChat();
@@ -704,9 +823,115 @@ public partial class MainWindow : Window
 
     private void NotificationsNav_Click(object sender, RoutedEventArgs e) => ShowNotifications();
 
+    private void WidgetToggleButton_Click(object sender, RoutedEventArgs e) => ToggleFloatingWidget();
+
+    private void EnsureFloatingWidget()
+    {
+        if (_provider.GetRequiredService<Core.Services.IAuthService>().State != Core.Services.AuthState.Authenticated)
+        {
+            return;
+        }
+
+        if (_floatingWidget is null)
+        {
+            _floatingWidget = new FloatingTrayWidgetWindow(
+                _viewModel,
+                _uiScaleFactor,
+                OpenChatFromWidget,
+                ToggleVisibilityFromWidget);
+            _floatingWidget.Closed += OnFloatingWidgetClosed;
+        }
+
+        if (!_floatingWidget.IsVisible)
+        {
+            _floatingWidget.Show();
+        }
+    }
+
+    private void ToggleFloatingWidget()
+    {
+        if (_provider.GetRequiredService<Core.Services.IAuthService>().State != Core.Services.AuthState.Authenticated)
+        {
+            return;
+        }
+
+        if (_floatingWidget is null)
+        {
+            EnsureFloatingWidget();
+            return;
+        }
+
+        if (_floatingWidget.IsVisible)
+        {
+            _floatingWidget.Hide();
+        }
+        else
+        {
+            _floatingWidget.Show();
+        }
+    }
+
+    private void DestroyFloatingWidget()
+    {
+        var widget = _floatingWidget;
+        _floatingWidget = null;
+        if (widget is null)
+        {
+            return;
+        }
+
+        widget.Closed -= OnFloatingWidgetClosed;
+        try
+        {
+            widget.Close();
+        }
+        catch (InvalidOperationException)
+        {
+            // 窗口已在关闭中：忽略。
+        }
+    }
+
+    private void OnFloatingWidgetClosed(object? sender, EventArgs e)
+    {
+        if (ReferenceEquals(_floatingWidget, sender))
+        {
+            _floatingWidget = null;
+        }
+    }
+
+    private void OpenChatFromWidget(string? messageId)
+    {
+        ShowWindow(startHidden: false);
+        ShowChat();
+        ChatPane.FocusInput();
+        if (!string.IsNullOrWhiteSpace(messageId))
+        {
+            _ = LocateMessageAsync(messageId);
+        }
+    }
+
     private void QuickActions_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { ContextMenu: { } menu }) menu.IsOpen = true;
+        if (sender is Button { ContextMenu: { } menu } button)
+        {
+            BindQuickActionsMenu(button, menu);
+            menu.IsOpen = true;
+        }
+    }
+
+    private void QuickActions_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is Button { ContextMenu: { } menu } button)
+        {
+            BindQuickActionsMenu(button, menu);
+        }
+    }
+
+    private static void BindQuickActionsMenu(Button button, ContextMenu menu)
+    {
+        menu.PlacementTarget = button;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.DataContext = button.DataContext;
     }
 
     private void OnSearchRequested(object? sender, EventArgs e)

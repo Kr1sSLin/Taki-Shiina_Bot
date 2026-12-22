@@ -124,6 +124,9 @@ public sealed partial class HistoryViewModel : ObservableObject
         _sync = sync;
     }
 
+    /// <summary>未读通知数变更（供主窗口同步刷新侧栏与悬浮挂件角标）。</summary>
+    public event EventHandler<int>? UnreadCountChanged;
+
     /// <summary>Bot 通知（倒序）。</summary>
     public ObservableCollection<NotificationItemViewModel> Notifications { get; } = [];
 
@@ -230,6 +233,7 @@ public sealed partial class HistoryViewModel : ObservableObject
             UnreadCount = unread;
             ApplyFacts(facts);
             RaiseCounters();
+            UnreadCountChanged?.Invoke(this, UnreadCount);
         }).ConfigureAwait(true);
     }
 
@@ -365,6 +369,7 @@ public sealed partial class HistoryViewModel : ObservableObject
             item.IsRead = true;
             UnreadCount = Math.Max(0, UnreadCount - 1);
             RaiseCounters();
+            UnreadCountChanged?.Invoke(this, UnreadCount);
         }).ConfigureAwait(true);
     }
 
@@ -388,6 +393,7 @@ public sealed partial class HistoryViewModel : ObservableObject
 
             UnreadCount = 0;
             RaiseCounters();
+            UnreadCountChanged?.Invoke(this, UnreadCount);
         }).ConfigureAwait(true);
     }
 

@@ -36,23 +36,76 @@
         <local:LocalImageConverter x:Key="TksLocalImage" />
         <local:EmojiImageConverter x:Key="TksEmojiImage" />
 
+        <Style x:Key="Tks.Button.BubbleMore" TargetType="Button" BasedOn="{StaticResource Tks.Button.Base}">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.TextSecondary}" />
+            <Setter Property="Background" Value="{DynamicResource Tks.Brush.GlassPill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassPillBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource Tks.Brush.AccentSoft}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Tks.Brush.Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.78" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Tks.Brush.Focus}" />
+                                <Setter TargetName="Root" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Tks.Brush.SurfaceAlt}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- One bubble template for every message kind (FR-W-INT-6: no separate component). -->
         <DataTemplate x:Key="Tks.MessageTemplate" DataType="{x:Type vm:MessageItemViewModel}">
             <Grid>
-                <!-- Day separator (C-5): thin line + I18n text, never a bubble. -->
-                <Grid Margin="0,8"
+                <!-- Day separator (C-5): thin line + crystal pill I18n text, never a bubble. -->
+                <Grid Margin="0,10,0,6"
                       Visibility="{Binding IsHistorySeparator, Converter={StaticResource Tks.BoolToVisibility}}">
                     <Border Style="{StaticResource Tks.Separator.Day}"
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Center" />
-                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                               HorizontalAlignment="Center"
-                               Background="{DynamicResource Tks.Brush.Background}"
-                               Padding="8,0"
-                               Text="{Binding SeparatorText}" />
+                    <Border HorizontalAlignment="Center"
+                            CornerRadius="11"
+                            local:VisualPreferences.IsPill="True"
+                            Background="{DynamicResource Tks.Brush.GlassPill}"
+                            BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                            BorderThickness="1"
+                            Padding="12,3">
+                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                   Text="{Binding SeparatorText}" />
+                    </Border>
                 </Grid>
 
-                <!-- Ordinary / interaction bubble. -->
+                <!-- Ordinary / interaction shrink-to-fit message row. -->
                 <StackPanel>
                     <StackPanel.Style>
                         <Style TargetType="StackPanel">
@@ -67,158 +120,269 @@
                     <!-- Merged timestamp (FR-W-CHAT-13). -->
                     <TextBlock Style="{StaticResource Tks.Text.Caption}"
                                HorizontalAlignment="Center"
-                               Margin="0,6,0,2"
+                               Margin="0,4,0,3"
                                Text="{Binding LocalTime, Converter={StaticResource Tks.TimeFormat}}"
                                Visibility="{Binding ShowTimestamp, Converter={StaticResource Tks.BoolToVisibility}}" />
 
-                    <Grid>
+                    <!-- Bot message row (left-aligned: 30x30 avatar or 39px spacer + shrink-to-fit BubbleBot). -->
+                    <Grid HorizontalAlignment="Left"
+                          Margin="0,0,0,4"
+                          Visibility="{Binding IsBot, Converter={StaticResource Tks.BoolToVisibility}}">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="54*" />
-                            <ColumnDefinition Width="46*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <!-- Bot side -->
                         <Border Grid.Column="0"
-                                MaxWidth="560"
-                                HorizontalAlignment="Stretch"
-                                Background="{DynamicResource Tks.Brush.BubbleBot}"
-                                BorderThickness="0"
-                                CornerRadius="{DynamicResource Tks.Radius.Large}"
-                                Padding="10,8"
-                                Margin="0,0,0,4"
-                                Cursor="Hand"
-                                MouseLeftButtonUp="MessageBubble_MouseLeftButtonUp"
-                                MouseRightButtonUp="MessageBubble_MouseRightButtonUp"
-                                Visibility="{Binding IsBot, Converter={StaticResource Tks.BoolToVisibility}}">
-                            <StackPanel>
-                                <!-- Interaction header inside the SAME bubble (FR-W-INT-6). -->
-                                <StackPanel Orientation="Horizontal"
-                                            Margin="0,0,0,2"
-                                            Visibility="{Binding IsInteraction, Converter={StaticResource Tks.BoolToVisibility}}">
-                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
-                                               Text="{Binding InteractionItemIcon}" />
-                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
-                                               Margin="4,0,0,0"
-                                               Text="{Binding InteractionItemName}" />
-                                    <Border Style="{StaticResource Tks.Badge.Interaction}">
-                                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                                   Text="{Binding GiftBadgeText}" />
-                                    </Border>
-                                </StackPanel>
-
-                                <TextBlock Style="{StaticResource Tks.Text.Body}"
-                                           Text="{Binding Content}" />
-
-                                <ItemsControl ItemsSource="{Binding Attachments}"
-                                              Margin="0,6,0,0"
-                                              Visibility="{Binding HasAttachments, Converter={StaticResource Tks.BoolToVisibility}}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <local:ImageThumbnail Path="{Binding}"
-                                                                  Width="72"
-                                                                  Height="72"
-                                                                  Margin="0,0,6,0"
-                                                                  OpenRequested="Thumbnail_OpenRequested" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                           Margin="0,4,0,0"
-                                           Foreground="{DynamicResource Tks.Brush.Danger}"
-                                           Text="{Binding ErrorText}"
-                                           Visibility="{Binding ErrorText, Converter={StaticResource Tks.NullToVisibility}}" />
-                            </StackPanel>
+                                Width="30"
+                                Height="30"
+                                CornerRadius="15"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource Tks.Brush.GlassBorder}"
+                                VerticalAlignment="Top"
+                                Margin="0,2,9,0"
+                                Visibility="{Binding ShowBotAvatar, Converter={StaticResource Tks.BoolToVisibility}, ConverterParameter=Hidden}">
+                            <Ellipse>
+                                <Ellipse.Fill>
+                                    <ImageBrush ImageSource="/TKSDesktop;component/Resources/Assets/taki-avatar.jpg"
+                                                Stretch="UniformToFill" />
+                                </Ellipse.Fill>
+                            </Ellipse>
                         </Border>
 
-                        <!-- User side -->
                         <Border Grid.Column="1"
-                                MaxWidth="560"
-                                HorizontalAlignment="Stretch"
-                                Background="{DynamicResource Tks.Brush.BubbleUser}"
-                                BorderThickness="0"
-                                CornerRadius="{DynamicResource Tks.Radius.Large}"
-                                Padding="10,8"
-                                Margin="0,0,0,4"
+                                HorizontalAlignment="Left"
+                                MaxWidth="540"
+                                Style="{StaticResource Tks.Style.BubbleBot}"
+                                Padding="14,10"
                                 Cursor="Hand"
-                                MouseLeftButtonUp="MessageBubble_MouseLeftButtonUp"
-                                MouseRightButtonUp="MessageBubble_MouseRightButtonUp"
-                                Visibility="{Binding IsUser, Converter={StaticResource Tks.BoolToVisibility}}">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal"
-                                            Margin="0,0,0,2"
+                                MouseLeftButtonUp="MessageBubble_MouseLeftButtonUp">
+                            <Border.ContextMenu>
+                                <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                    <MenuItem Header="{local:I18n common.copy}" Click="CopyMenuItem_Click" />
+                                    <MenuItem Header="{local:I18n common.delete}" Click="DeleteMenuItem_Click" />
+                                </ContextMenu>
+                            </Border.ContextMenu>
+                            <Grid>
+                                <Border Height="1"
+                                        VerticalAlignment="Top"
+                                        Margin="6,-8,8,0"
+                                        Background="{DynamicResource Tks.Brush.GlassTopLip}"
+                                        IsHitTestVisible="False" />
+                                <StackPanel>
+                                    <!-- Frosted interaction header strip inside the SAME bubble (FR-W-INT-6). -->
+                                    <Border HorizontalAlignment="Left"
+                                            CornerRadius="10"
+                                            Padding="8,3"
+                                            Margin="0,0,0,5"
+                                            Background="{DynamicResource Tks.Brush.AccentSoft}"
+                                            BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                                            BorderThickness="1"
                                             Visibility="{Binding IsInteraction, Converter={StaticResource Tks.BoolToVisibility}}">
-                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
-                                               Text="{Binding InteractionItemIcon}" />
-                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
-                                               Margin="4,0,0,0"
-                                               Text="{Binding InteractionItemName}" />
-                                    <Border Style="{StaticResource Tks.Badge.Interaction}">
-                                        <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                                   Text="{Binding GiftBadgeText}" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                                       FontSize="12"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding InteractionItemIcon}" />
+                                            <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Margin="4,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding InteractionItemName}" />
+                                            <Border Style="{StaticResource Tks.Badge.Interaction}"
+                                                    Padding="6,1"
+                                                    Margin="6,0,0,0">
+                                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                           FontSize="10.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource Tks.Brush.Accent}"
+                                                           Text="{Binding GiftBadgeText}" />
+                                            </Border>
+                                        </StackPanel>
                                     </Border>
+
+                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                               Text="{Binding Content}" />
+
+                                    <ItemsControl ItemsSource="{Binding Attachments}"
+                                                  Margin="0,6,0,0"
+                                                  Visibility="{Binding HasAttachments, Converter={StaticResource Tks.BoolToVisibility}}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <local:ImageThumbnail Path="{Binding}"
+                                                                      Width="72"
+                                                                      Height="72"
+                                                                      Margin="0,0,6,0"
+                                                                      OpenRequested="Thumbnail_OpenRequested" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </StackPanel>
+                            </Grid>
+                        </Border>
+                    </Grid>
 
-                                <TextBlock Style="{StaticResource Tks.Text.Body}"
-                                           Text="{Binding Content}" />
+                    <!-- User message row (right-aligned: crimson retry icon + hover glass menu pill + shrink-to-fit BubbleUser). -->
+                    <Grid x:Name="UserMessageRow"
+                          HorizontalAlignment="Right"
+                          Margin="0,0,0,4"
+                          Background="Transparent"
+                          Visibility="{Binding IsUser, Converter={StaticResource Tks.BoolToVisibility}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
-                                <ItemsControl ItemsSource="{Binding Attachments}"
-                                              Margin="0,6,0,0"
-                                              Visibility="{Binding HasAttachments, Converter={StaticResource Tks.BoolToVisibility}}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <local:ImageThumbnail Path="{Binding}"
-                                                                  Width="72"
-                                                                  Height="72"
-                                                                  Margin="0,0,6,0"
-                                                                  OpenRequested="Thumbnail_OpenRequested" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                        <!-- 1) Pure-icon crimson circular retry button outside failed bubble left edge (no error text inside bubble). -->
+                        <Button Grid.Column="0"
+                                Style="{StaticResource Tks.Button.RetryIcon}"
+                                Width="28"
+                                Height="28"
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Center"
+                                CommandParameter="{Binding}"
+                                Click="Retry_Click"
+                                ToolTip="{Binding DataContext.RetryText,
+                                                  RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                AutomationProperties.Name="{Binding DataContext.RetryText,
+                                                                    RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                Visibility="{Binding CanRetry, Converter={StaticResource Tks.BoolToVisibility}}">
+                            <Viewbox Width="14" Height="14" IsHitTestVisible="False">
+                                <Grid Width="24" Height="24">
+                                    <Path Data="M 21,12 A 9,9 0 1 1 12,3 C 14.52,3 16.93,4 18.74,5.74 L 21,8 M 21,3 L 21,8 L 16,8"
+                                          Stroke="White"
+                                          StrokeThickness="2.4"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          Fill="Transparent" />
+                                </Grid>
+                            </Viewbox>
+                        </Button>
 
-                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <!-- 2) Hover-revealed miniature glass menu pill button opening the shared message action popup. -->
+                        <Button Grid.Column="1"
+                                x:Name="UserBubbleMoreButton"
+                                Margin="0,0,6,0"
+                                Content="&#x22EF;"
+                                Click="BubbleMoreButton_Click"
+                                AutomationProperties.Name="{local:I18n common.copy}">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource Tks.Button.BubbleMore}">
+                                    <Setter Property="Opacity" Value="0" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsMouseOver, ElementName=UserMessageRow}" Value="True">
+                                            <Setter Property="Opacity" Value="1" />
+                                        </DataTrigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter Property="Opacity" Value="1" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <!-- 3) Shrink-to-fit amethyst user bubble (bright BubbleUserText across light/dark/opaque). -->
+                        <Border Grid.Column="2"
+                                x:Name="UserBubbleBorder"
+                                HorizontalAlignment="Right"
+                                MaxWidth="540"
+                                Style="{StaticResource Tks.Style.BubbleUser}"
+                                Padding="14,10"
+                                Cursor="Hand"
+                                MouseLeftButtonUp="MessageBubble_MouseLeftButtonUp">
+                            <Border.ContextMenu>
+                                <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                    <MenuItem Header="{local:I18n common.copy}" Click="CopyMenuItem_Click" />
+                                    <MenuItem Header="{local:I18n chat.menu.recall}"
+                                              Visibility="{Binding IsUser, Converter={StaticResource Tks.BoolToVisibility}}"
+                                              Click="RecallMenuItem_Click" />
+                                    <MenuItem Header="{local:I18n common.delete}" Click="DeleteMenuItem_Click" />
+                                </ContextMenu>
+                            </Border.ContextMenu>
+                            <Grid>
+                                <Border Height="1"
+                                        VerticalAlignment="Top"
+                                        Margin="8,-8,6,0"
+                                        Background="{DynamicResource Tks.Brush.GlassTopLip}"
+                                        IsHitTestVisible="False" />
+                                <StackPanel>
+                                    <Border HorizontalAlignment="Left"
+                                            CornerRadius="10"
+                                            Padding="8,3"
+                                            Margin="0,0,0,5"
+                                            Background="#29FFFFFF"
+                                            BorderBrush="#3DFFFFFF"
+                                            BorderThickness="1"
+                                            Visibility="{Binding IsInteraction, Converter={StaticResource Tks.BoolToVisibility}}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource Tks.Brush.BubbleUserText}"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding InteractionItemIcon}" />
+                                            <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                                       FontSize="12"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource Tks.Brush.BubbleUserText}"
+                                                       Margin="4,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding InteractionItemName}" />
+                                            <Border CornerRadius="9"
+                                                    local:VisualPreferences.IsPill="True"
+                                                    Background="#2EFFFFFF"
+                                                    BorderBrush="#47FFFFFF"
+                                                    BorderThickness="1"
+                                                    Padding="6,1"
+                                                    Margin="6,0,0,0"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                                           FontSize="10.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource Tks.Brush.BubbleUserText}"
+                                                           Text="{Binding GiftBadgeText}" />
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <TextBlock Style="{StaticResource Tks.Text.Body}"
+                                               Foreground="{DynamicResource Tks.Brush.BubbleUserText}"
+                                               Text="{Binding Content}" />
+
+                                    <ItemsControl ItemsSource="{Binding Attachments}"
+                                                  Margin="0,6,0,0"
+                                                  Visibility="{Binding HasAttachments, Converter={StaticResource Tks.BoolToVisibility}}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <local:ImageThumbnail Path="{Binding}"
+                                                                      Width="72"
+                                                                      Height="72"
+                                                                      Margin="0,0,6,0"
+                                                                      OpenRequested="Thumbnail_OpenRequested" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
                                     <TextBlock Style="{StaticResource Tks.Text.Caption}"
+                                               Foreground="{DynamicResource Tks.Brush.BubbleUserText}"
+                                               Opacity="0.82"
+                                               Margin="0,4,0,0"
                                                Text="{Binding Status}"
                                                Visibility="{Binding IsSendingState, Converter={StaticResource Tks.BoolToVisibility}}" />
-                                    <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                               Foreground="{DynamicResource Tks.Brush.Danger}"
-                                               Text="{Binding ErrorText}"
-                                               Visibility="{Binding ErrorText, Converter={StaticResource Tks.NullToVisibility}}" />
-                                    <!-- Retry reuses the SAME requestId (FR-W-CHAT-11). -->
-                                    <Button Style="{StaticResource Tks.Button.Ghost}"
-                                            Margin="8,0,0,0"
-                                            Padding="6,1"
-                                            MinHeight="0"
-                                            CommandParameter="{Binding}"
-                                            Click="Retry_Click"
-                                            Content="{Binding DataContext.RetryText,
-                                                              RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                            Visibility="{Binding CanRetry, Converter={StaticResource Tks.BoolToVisibility}}" />
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Failed-message accent (same bubble, failure styling only). -->
-                        <Border Grid.Column="1" HorizontalAlignment="Right"
-                                Background="{DynamicResource Tks.Brush.BubbleFailed}"
-                                CornerRadius="{DynamicResource Tks.Radius.Small}"
-                                Padding="6,2"
-                                VerticalAlignment="Top"
-                                Margin="4"
-                                Visibility="{Binding IsFailed, Converter={StaticResource Tks.BoolToVisibility}}">
-                            <TextBlock Style="{StaticResource Tks.Text.Caption}"
-                                       Foreground="{DynamicResource Tks.Brush.Danger}"
-                                       Text="{Binding ErrorText}" />
+                            </Grid>
                         </Border>
                     </Grid>
                 </StackPanel>
@@ -235,7 +399,8 @@
 
         <!-- Search is deliberately separate from the send composer. -->
         <Border x:Name="SearchPanel" Grid.Row="0" Margin="8,4,8,8" Padding="10"
-                Style="{StaticResource Tks.Style.GlassCapsule}"
+                Style="{StaticResource Tks.Style.GlassPanel}"
+                CornerRadius="16"
                 Visibility="{Binding IsSearchOpen, Converter={StaticResource Tks.BoolToVisibility}}">
             <StackPanel>
                 <DockPanel LastChildFill="True">
@@ -309,11 +474,15 @@
                     </ItemsControl.ItemsPanel>
                 </ItemsControl>
 
-            <!-- Upward pagination: one page = ProtocolConstants.LocalFirstPageSize rows. -->
-            <Button Style="{StaticResource Tks.Button.Ghost}"
+            <!-- Upward pagination (.load-more-pill): one page = ProtocolConstants.LocalFirstPageSize rows. -->
+            <Button Grid.Row="0"
+                    Style="{StaticResource Tks.Button.Pill}"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Top"
-                    Margin="0,20,0,8"
+                    Background="{DynamicResource Tks.Brush.GlassPill}"
+                    BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                    Padding="14,5"
+                    Margin="0,6,0,6"
                     Command="{Binding LoadMoreCommand}"
                     Content="{Binding LoadMoreText}"
                     Visibility="{Binding CanLoadMore, Converter={StaticResource Tks.BoolToVisibility}}" />
@@ -430,23 +599,37 @@
 
             <!-- Input bar: multiline, Enter sends / Shift+Enter breaks (FR-W-CHAT-1 / FR-W-SET-8). -->
             <Grid Grid.Row="2">
-            <Border
-                    x:Name="ComposerCapsule"
-                    Style="{StaticResource Tks.Style.ReferenceComposer}"
-                    BorderBrush="{DynamicResource Tks.Brush.ComposerRim}"
-                    BorderThickness="1.4"
-                    Effect="{x:Null}"
-                    MinHeight="56"
-                    CornerRadius="28"
-                    SizeChanged="ComposerCapsule_SizeChanged"
-                    Padding="0">
-              <Grid>
-                <Rectangle Style="{StaticResource Tks.BackdropBlur}" RadiusX="28" RadiusY="28" />
-                <Border Background="{DynamicResource Tks.Brush.GlassSurface}" CornerRadius="28" IsHitTestVisible="False" />
-                <Grid Margin="8,4">
+                <Border x:Name="ComposerCapsule"
+                        Style="{StaticResource Tks.Style.ReferenceComposer}"
+                        BorderBrush="{DynamicResource Tks.Brush.ComposerRim}"
+                        BorderThickness="1.5"
+                        MinHeight="56"
+                        CornerRadius="28"
+                        SizeChanged="ComposerCapsule_SizeChanged"
+                        Padding="0">
+                    <Grid>
+                        <Rectangle Style="{StaticResource Tks.BackdropBlur}" RadiusX="28" RadiusY="28" />
+                        <Border Background="{DynamicResource Tks.Brush.ComposerSurface}" CornerRadius="28" IsHitTestVisible="False">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                        </Border>
+                        <Border Height="1.2"
+                                VerticalAlignment="Top"
+                                Margin="24,0,24,0"
+                                Background="{DynamicResource Tks.Brush.GlassTopLip}"
+                                IsHitTestVisible="False" />
+                        <Grid Margin="8,4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
@@ -474,7 +657,7 @@
                         </Viewbox>
                     </Button>
 
-                    <Grid Grid.Column="1" Margin="14,0,10,0">
+                    <Grid Grid.Column="1" Margin="14,0,8,0">
                         <TextBox x:Name="InputBox"
                                  Style="{StaticResource Tks.TextBox.Composer}"
                                  MinHeight="38" MaxHeight="120" FontSize="14" Padding="2,3"
@@ -491,7 +674,23 @@
                                    Visibility="{Binding InputText, Converter={StaticResource Tks.NullToVisibility}, ConverterParameter=Invert}" />
                     </Grid>
 
-                    <Button Grid.Column="2"
+                    <Border Grid.Column="2"
+                            x:Name="ComposerKeyHintBadge"
+                            VerticalAlignment="Center"
+                            Margin="0,0,4,0"
+                            Padding="7,2"
+                            CornerRadius="6"
+                            Background="{DynamicResource Tks.Brush.GlassPill}"
+                            BorderBrush="{DynamicResource Tks.Brush.GlassPillBorder}"
+                            BorderThickness="1"
+                            IsHitTestVisible="False">
+                        <TextBlock Text="{Binding SendKeyHintText}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource Tks.Brush.TextSecondary}"
+                                   VerticalAlignment="Center" />
+                    </Border>
+
+                    <Button Grid.Column="3"
                             x:Name="AddImageButton"
                             Style="{StaticResource Tks.Button.ComposerIcon}"
                             ToolTip="{Binding AddImageText}"
@@ -511,7 +710,7 @@
                         </Viewbox>
                     </Button>
 
-                    <Button Grid.Column="3"
+                    <Button Grid.Column="4"
                             x:Name="SendButton"
                             Style="{StaticResource Tks.Button.ComposerSend}"
                             ToolTip="{Binding SendKeyHintText}"
@@ -531,7 +730,7 @@
             </Grid>
         </Grid>
 
-        <!-- Compact C1 delete capsule popup (96x48, r=24). -->
+        <!-- Liquid Glass message action capsule popup (Copy | Recall [user only] | Delete). -->
         <Popup x:Name="MessageDeletePopup"
                Placement="Top"
                StaysOpen="False"
@@ -539,56 +738,39 @@
                PopupAnimation="Fade"
                Closed="MessageDeletePopup_Closed"
                PreviewKeyDown="MessageDeletePopup_PreviewKeyDown">
-            <Border Width="96"
-                    Height="48"
-                    CornerRadius="24"
-                    Background="{DynamicResource Tks.Brush.Surface}"
-                    BorderBrush="{DynamicResource Tks.Brush.Border}"
-                    BorderThickness="1"
+            <Border Style="{StaticResource Tks.Style.GlassCapsule}"
+                    Height="42"
+                    Padding="8,4"
+                    Margin="6"
+                    CornerRadius="21"
                     SnapsToDevicePixels="True">
-                <Button x:Name="MessageDeleteActionButton"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Padding="0"
-                        Cursor="Hand"
-                        FocusVisualStyle="{StaticResource Tks.FocusVisual}"
-                        AutomationProperties.Name="{local:I18n common.delete}"
-                        Click="DeletePopupAction_Click">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <Border x:Name="Root"
-                                    Background="{TemplateBinding Background}"
-                                    CornerRadius="24"
-                                    SnapsToDevicePixels="True">
-                                <ContentPresenter HorizontalAlignment="Center"
-                                                  VerticalAlignment="Center" />
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Root" Property="Opacity" Value="0.86" />
-                                </Trigger>
-                                <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Opacity" Value="0.72" />
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Button.Template>
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center">
-                        <Viewbox Width="18" Height="18" Margin="0,0,8,0" IsHitTestVisible="False">
-                            <Path Width="24" Height="24"
-                                  Stretch="Uniform"
-                                  Fill="#EBA6A6"
-                                  Data="M6,19 C6,20.1 6.9,21 8,21 L16,21 C17.1,21 18,20.1 18,19 L18,7 L6,7 L6,19 Z M8,9 L16,9 L16,19 L8,19 L8,9 Z M15.5,4 L14.5,3 L9.5,3 L8.5,4 L5,4 L5,6 L19,6 L19,4 L15.5,4 Z" />
-                        </Viewbox>
-                        <TextBlock Text="{local:I18n common.delete}"
-                                   Foreground="{DynamicResource Tks.Brush.Accent}"
-                                   FontSize="{DynamicResource Tks.Font.Body}"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="MessageCopyActionButton"
+                            Style="{StaticResource Tks.Button.Ghost}"
+                            MinHeight="28"
+                            Padding="10,2"
+                            Content="{local:I18n common.copy}"
+                            AutomationProperties.Name="{local:I18n common.copy}"
+                            Click="CopyPopupAction_Click" />
+                    <Button x:Name="MessageRecallActionButton"
+                            Style="{StaticResource Tks.Button.Ghost}"
+                            MinHeight="28"
+                            Padding="10,2"
+                            Foreground="{DynamicResource Tks.Brush.Accent}"
+                            FontWeight="SemiBold"
+                            Content="{local:I18n chat.menu.recall}"
+                            AutomationProperties.Name="{local:I18n chat.menu.recall}"
+                            Click="RecallPopupAction_Click" />
+                    <Button x:Name="MessageDeleteActionButton"
+                            Style="{StaticResource Tks.Button.Ghost}"
+                            MinHeight="28"
+                            Padding="10,2"
+                            Foreground="{DynamicResource Tks.Brush.Danger}"
+                            FontWeight="SemiBold"
+                            Content="{local:I18n common.delete}"
+                            AutomationProperties.Name="{local:I18n common.delete}"
+                            Click="DeletePopupAction_Click" />
+                </StackPanel>
             </Border>
         </Popup>
     </Grid>

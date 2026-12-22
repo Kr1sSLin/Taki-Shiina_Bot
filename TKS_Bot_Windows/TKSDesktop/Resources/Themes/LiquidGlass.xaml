@@ -26,11 +26,11 @@
         <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="Effect">
             <Setter.Value>
-                <DropShadowEffect BlurRadius="24"
+                <DropShadowEffect BlurRadius="26"
                                   Direction="270"
-                                  Opacity="0.24"
-                                  ShadowDepth="5"
-                                  Color="#000000" />
+                                  Opacity="0.22"
+                                  ShadowDepth="6"
+                                  Color="#160D2E" />
             </Setter.Value>
         </Setter>
         <Style.Triggers>
@@ -43,7 +43,66 @@
     </Style>
 
     <Style x:Key="Tks.Style.Sidebar" TargetType="Border" BasedOn="{StaticResource Tks.Style.GlassPanel}">
-        <Setter Property="Background" Value="{DynamicResource Tks.Brush.Sidebar}" />
+        <Setter Property="Background" Value="{DynamicResource Tks.Brush.SidebarGlass}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.GlassBorder}" />
+        <Setter Property="BorderThickness" Value="1.25" />
+        <Setter Property="CornerRadius" Value="20" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Tks.Brush.OpaqueFallback}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                <Setter Property="Effect" Value="{x:Null}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Liquid Glass individual chat message bubbles (shrink-to-fit asymmetric radii + soft elevation). -->
+    <Style x:Key="Tks.Style.BubbleBot" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Tks.Brush.BubbleBotGlass}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.BubbleBotBorder}" />
+        <Setter Property="BorderThickness" Value="1.15" />
+        <Setter Property="CornerRadius" Value="6,16,16,16" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect BlurRadius="16"
+                                  Direction="270"
+                                  Opacity="0.16"
+                                  ShadowDepth="4"
+                                  Color="#0E0A1E" />
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Tks.Brush.BubbleBot}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                <Setter Property="Effect" Value="{x:Null}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="Tks.Style.BubbleUser" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Tks.Brush.BubbleUserGlass}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.BubbleUserBorder}" />
+        <Setter Property="BorderThickness" Value="1.15" />
+        <Setter Property="CornerRadius" Value="16,16,6,16" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect BlurRadius="16"
+                                  Direction="270"
+                                  Opacity="0.20"
+                                  ShadowDepth="4"
+                                  Color="#1C0E3A" />
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Path=(local:VisualPreferences.UseOpaqueFallback), RelativeSource={RelativeSource Self}}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Tks.Brush.BubbleUserOpaque}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Tks.Brush.Border}" />
+                <Setter Property="Effect" Value="{x:Null}" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <!-- Opaque degradation style: used when blur is unavailable (FR-W-UI-3). -->
@@ -60,6 +119,7 @@
     <!-- Capsule surface used by the composer / top status bar. -->
     <Style x:Key="Tks.Style.GlassCapsule" TargetType="Border" BasedOn="{StaticResource Tks.Style.GlassPanel}">
         <Setter Property="CornerRadius" Value="{DynamicResource Tks.Radius.Capsule}" />
+        <Setter Property="local:VisualPreferences.IsPill" Value="True" />
     </Style>
 
     <!-- Sheen animation (about 1.6 s, slow and low contrast). -->

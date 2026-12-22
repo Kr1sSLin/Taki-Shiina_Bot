@@ -1,26 +1,31 @@
 package com.krisslin.androidaiassistant.feature.chat
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.krisslin.androidaiassistant.core.ui.GlassSurface
+import com.krisslin.androidaiassistant.core.ui.PillButton
+import com.krisslin.androidaiassistant.core.ui.TakiGlassDialog
 
 @Composable
 fun LevelEntryChip(
@@ -30,24 +35,50 @@ fun LevelEntryChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(16.dp)
-    GlassSurface(shape, modifier.height(40.dp).clickable(onClick = onClick)) {
+    val shape = RoundedCornerShape(21.dp)
+    val badgeShape = RoundedCornerShape(12.dp)
+    GlassSurface(shape = shape, modifier = modifier.height(42.dp).clickable(onClick = onClick)) {
         Row(
-            modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.Center)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(badgeShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFF7D774).copy(alpha = 0.34f),
+                                    Color(0xFFD8A32B).copy(alpha = 0.22f)
+                                )
+                            )
+                        )
+                        .border(1.dp, Color(0xFFD8A32B).copy(alpha = 0.44f), badgeShape)
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = levelName.ifBlank { "还没有等级称号" },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = levelName.ifBlank { "还没有等级称号" },
+                text = "陪伴 $continuousDays 天 · $balance 积分 ›",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "陪伴 $continuousDays 天  ·  $balance 积分",
-                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
@@ -81,18 +112,21 @@ fun LevelCelebrationDialog(
         }
     }
 
-    AlertDialog(
+    TakiGlassDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = title, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = body)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = if (isRestore) "太好了" else "继续陪他", color = Color.Unspecified)
-            }
+        title = title,
+        actions = {
+            PillButton(
+                text = if (isRestore) "太好了" else "继续陪他",
+                primary = true,
+                onClick = onDismiss
+            )
         }
-    )
+    ) {
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
 }

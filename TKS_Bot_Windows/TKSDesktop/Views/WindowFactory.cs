@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Extensions.DependencyInjection;
 using TKSDesktop.Contracts;
 using TKSDesktop.App;
@@ -175,9 +176,9 @@ namespace TKSDesktop.Views
                     EndPoint = new Point(1, 1),
                     GradientStops = new GradientStopCollection
                     {
-                        new(Color.FromArgb(dark ? (byte)150 : (byte)166, tint.R, tint.G, tint.B), 0),
-                        new(Color.FromArgb(dark ? (byte)68 : (byte)94, tint.R, tint.G, tint.B), 0.12),
-                        new(Color.FromArgb(dark ? (byte)112 : (byte)130, tint.R, tint.G, tint.B), 1),
+                        new(dark ? Color.FromArgb(0xBC, 0x20, 0x1E, 0x38) : Color.FromArgb(0xC6, 0xFF, 0xFF, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0x8C, 0x13, 0x12, 0x24) : Color.FromArgb(0x8C, 0xF8, 0xF3, 0xFF), 0.48),
+                        new(dark ? Color.FromArgb(0xA6, 0x1C, 0x19, 0x34) : Color.FromArgb(0xA8, 0xEF, 0xE6, 0xFC), 1),
                     },
                 };
                 surface.Freeze();
@@ -189,16 +190,185 @@ namespace TKSDesktop.Views
                     EndPoint = new Point(1, 1),
                     GradientStops = new GradientStopCollection
                     {
-                        new(dark ? Color.FromArgb(120, 255, 255, 255) : Color.FromArgb(205, 255, 255, 255), 0),
-                        new(dark ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(105, 255, 255, 255), 0.45),
-                        new(dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(48, 255, 255, 255), 1),
+                        new(dark ? Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0x36, 0xC4, 0xB2, 0xFF) : Color.FromArgb(0xA8, 0xFF, 0xFF, 0xFF), 0.36),
+                        new(dark ? Color.FromArgb(0x26, 0x8A, 0x6C, 0xD8) : Color.FromArgb(0x66, 0xB4, 0x8C, 0xE0), 0.72),
+                        new(dark ? Color.FromArgb(0x4E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF), 1),
                     },
                 };
                 border.Freeze();
                 resources["Tks.Brush.GlassBorder"] = border;
 
+                var topLip = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0x3C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0x72, 0xDC, 0xD0, 0xFF) : Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF), 0.45),
+                        new(dark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF), 1),
+                    },
+                };
+                topLip.Freeze();
+                resources["Tks.Brush.GlassTopLip"] = topLip;
+
+                var sidebarGlass = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0xCC, 0x1B, 0x19, 0x32) : Color.FromArgb(0xD2, 0xFD, 0xFB, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0x9E, 0x11, 0x10, 0x20) : Color.FromArgb(0xA4, 0xF4, 0xED, 0xFC), 0.52),
+                        new(dark ? Color.FromArgb(0xB6, 0x17, 0x15, 0x2C) : Color.FromArgb(0xBC, 0xF8, 0xF3, 0xFF), 1),
+                    },
+                };
+                sidebarGlass.Freeze();
+                resources["Tks.Brush.SidebarGlass"] = sidebarGlass;
+
+                var cardGlass = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0xCC, 0x22, 0x1F, 0x3C) : Color.FromArgb(0xDC, 0xFD, 0xFB, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0xAC, 0x15, 0x14, 0x28) : Color.FromArgb(0xBA, 0xF4, 0xED, 0xFC), 1),
+                    },
+                };
+                cardGlass.Freeze();
+                resources["Tks.Brush.CardGlass"] = cardGlass;
+
+                var menuGlass = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0xF5, 0x23, 0x20, 0x3E) : Color.FromArgb(0xF7, 0xFD, 0xFB, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0xEE, 0x16, 0x14, 0x2A) : Color.FromArgb(0xF0, 0xF3, 0xEB, 0xFC), 1),
+                    },
+                };
+                menuGlass.Freeze();
+                resources["Tks.Brush.MenuGlass"] = menuGlass;
+
+                var bubbleBotGlass = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0xD6, 0x26, 0x24, 0x42) : Color.FromArgb(0xE0, 0xFF, 0xFF, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0xC2, 0x18, 0x16, 0x2C) : Color.FromArgb(0xC8, 0xF7, 0xF2, 0xFF), 1),
+                    },
+                };
+                bubbleBotGlass.Freeze();
+                resources["Tks.Brush.BubbleBotGlass"] = bubbleBotGlass;
+
+                var bubbleBotBorder = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0x5E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0x2E, 0xC8, 0xBC, 0xFF) : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF), 0.5),
+                        new(dark ? Color.FromArgb(0x28, 0x9A, 0x8A, 0xE0) : Color.FromArgb(0x66, 0xB9, 0xA0, 0xE2), 1),
+                    },
+                };
+                bubbleBotBorder.Freeze();
+                resources["Tks.Brush.BubbleBotBorder"] = bubbleBotBorder;
+
+                var bubbleUserGlass = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0xD6, 0x7A, 0x5C, 0xCE) : Color.FromArgb(0xEB, 0x88, 0x63, 0xC4), 0),
+                        new(dark ? Color.FromArgb(0xC7, 0x54, 0x3C, 0xA0) : Color.FromArgb(0xE0, 0x6C, 0x4A, 0xA8), 1),
+                    },
+                };
+                bubbleUserGlass.Freeze();
+                resources["Tks.Brush.BubbleUserGlass"] = bubbleUserGlass;
+
+                var bubbleUserBorder = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0x4E, 0xC7, 0xA9, 0xF5) : Color.FromArgb(0x5E, 0xC7, 0xA9, 0xF5), 0.5),
+                        new(dark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF), 1),
+                    },
+                };
+                bubbleUserBorder.Freeze();
+                resources["Tks.Brush.BubbleUserBorder"] = bubbleUserBorder;
+
+                var bubbleUserText = new SolidColorBrush(
+                    dark ? Color.FromArgb(0xFF, 0xF7, 0xF5, 0xFF) : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+                bubbleUserText.Freeze();
+                resources["Tks.Brush.BubbleUserText"] = bubbleUserText;
+
+                var bubbleUserOpaque = new SolidColorBrush(Color.FromRgb(0x6F, 0x4E, 0xA8));
+                bubbleUserOpaque.Freeze();
+                resources["Tks.Brush.BubbleUserOpaque"] = bubbleUserOpaque;
+
+                var glassPill = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0xBD, 0x30, 0x2D, 0x52) : Color.FromArgb(0xC2, 0xFF, 0xFF, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0x94, 0x1A, 0x18, 0x30) : Color.FromArgb(0x8F, 0xF0, 0xE7, 0xFD), 1),
+                    },
+                };
+                glassPill.Freeze();
+                resources["Tks.Brush.GlassPill"] = glassPill;
+
+                var glassPillBorder = new SolidColorBrush(
+                    dark ? Color.FromArgb(0x33, 0xA8, 0x9C, 0xEE) : Color.FromArgb(0x3D, 0x91, 0x73, 0xC6));
+                glassPillBorder.Freeze();
+                resources["Tks.Brush.GlassPillBorder"] = glassPillBorder;
+
+                var levelPillBg = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0x42, 0xF7, 0xD7, 0x74) : Color.FromArgb(0x6B, 0xF7, 0xD7, 0x74), 0),
+                        new(dark ? Color.FromArgb(0x33, 0xD8, 0xA3, 0x2B) : Color.FromArgb(0x42, 0xD8, 0xA3, 0x2B), 1),
+                    },
+                };
+                levelPillBg.Freeze();
+                resources["Tks.Brush.LevelPillBg"] = levelPillBg;
+
+                var levelPillBorder = new SolidColorBrush(
+                    dark ? Color.FromArgb(0x7A, 0xF7, 0xD7, 0x74) : Color.FromArgb(0x73, 0xC4, 0x8C, 0x16));
+                levelPillBorder.Freeze();
+                resources["Tks.Brush.LevelPillBorder"] = levelPillBorder;
+
+                var levelPillText = new SolidColorBrush(
+                    dark ? Color.FromRgb(0xF5, 0xCC, 0x5C) : Color.FromRgb(0x8A, 0x5D, 0x00));
+                levelPillText.Freeze();
+                resources["Tks.Brush.LevelPillText"] = levelPillText;
+
+                var scrollThumb = new SolidColorBrush(
+                    dark ? Color.FromArgb(0x57, 0x9E, 0x8E, 0xD6) : Color.FromArgb(0x52, 0x8E, 0x7C, 0xBE));
+                scrollThumb.Freeze();
+                resources["Tks.Brush.ScrollThumb"] = scrollThumb;
+
+                var scrollThumbHover = new SolidColorBrush(
+                    dark ? Color.FromArgb(0x8F, 0xB3, 0xA4, 0xEA) : Color.FromArgb(0x85, 0x8E, 0x7C, 0xBE));
+                scrollThumbHover.Freeze();
+                resources["Tks.Brush.ScrollThumbHover"] = scrollThumbHover;
+
                 var button = new SolidColorBrush(Color.FromArgb(
-                    dark ? (byte)118 : (byte)106,
+                    dark ? (byte)118 : (byte)120,
                     tint.R,
                     tint.G,
                     tint.B));
@@ -206,10 +376,20 @@ namespace TKSDesktop.Views
                 resources["Tks.Brush.GlassButton"] = button;
             }
 
-            // 底色 + 背景图半透明叠加（PRD 5.1：日 0.66 / 夜 0.48）
-            var pageRect = new Rect(0, 0, 1672, 941);
-            var image = new ImageDrawing(new System.Windows.Media.Imaging.BitmapImage(
-                new Uri($"pack://application:,,,/TKSDesktop;component/Resources/Assets/background-{(dark ? "night" : "day")}.png")), pageRect);
+            // 底色 + 背景图半透明叠加（PRD 5.1：日 0.66 / 夜 0.48），按位图真实像素比例等比铺满避免拉伸变形
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.UriSource = new Uri($"pack://application:,,,/TKSDesktop;component/Resources/Assets/background-{(dark ? "night" : "day")}.png");
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.EndInit();
+            bitmap.Freeze();
+
+            var pageRect = new Rect(
+                0,
+                0,
+                bitmap.PixelWidth > 0 ? bitmap.PixelWidth : 1344d,
+                bitmap.PixelHeight > 0 ? bitmap.PixelHeight : 756d);
+            var image = new ImageDrawing(bitmap, pageRect);
             var background = new DrawingBrush(new DrawingGroup
             {
                 Children =
@@ -220,19 +400,57 @@ namespace TKSDesktop.Views
             })
             {
                 Stretch = Stretch.UniformToFill,
+                AlignmentX = AlignmentX.Center,
+                AlignmentY = AlignmentY.Center,
             };
             background.Freeze();
             resources["Tks.Brush.PageBackground"] = background;
 
-            if (resources["Tks.Brush.GlassSurface"] is Brush glass
-                && resources["Tks.Brush.Accent"] is Brush accent
-                && resources["Tks.Brush.TextSecondary"] is Brush secondary
+            if (resources["Tks.Brush.TextSecondary"] is Brush secondary
                 && resources["Tks.Brush.TextPrimary"] is Brush primary)
             {
-                resources["Tks.Brush.ComposerSurface"] = glass;
-                resources["Tks.Brush.ComposerRim"] = new SolidColorBrush(dark ? Color.FromRgb(185, 164, 255) : Color.FromRgb(155, 123, 232));
+                var composerSurface = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromArgb(0xDA, 0x2A, 0x27, 0x48) : Color.FromArgb(0xDC, 0xFF, 0xFF, 0xFF), 0),
+                        new(dark ? Color.FromArgb(0xC2, 0x18, 0x16, 0x2E) : Color.FromArgb(0xBA, 0xF3, 0xEC, 0xFC), 0.52),
+                        new(dark ? Color.FromArgb(0xCC, 0x12, 0x11, 0x24) : Color.FromArgb(0xCC, 0xE8, 0xDC, 0xF9), 1),
+                    },
+                };
+                composerSurface.Freeze();
+
+                var composerRim = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromRgb(0xE2, 0xB8, 0xFF) : Color.FromRgb(0xD4, 0xA2, 0xFF), 0),
+                        new(dark ? Color.FromRgb(0xB4, 0x77, 0xE3) : Color.FromRgb(0xA8, 0x6F, 0xE3), 0.52),
+                        new(dark ? Color.FromRgb(0x7E, 0x56, 0xC2) : Color.FromRgb(0x7C, 0x5C, 0xB0), 1),
+                    },
+                };
+                composerRim.Freeze();
+
+                var composerSend = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new(dark ? Color.FromRgb(0xB4, 0x77, 0xE3) : Color.FromRgb(0x9E, 0x6F, 0xE6), 0),
+                        new(dark ? Color.FromRgb(0x84, 0x58, 0xC4) : Color.FromRgb(0x76, 0x4F, 0xB0), 1),
+                    },
+                };
+                composerSend.Freeze();
+
+                resources["Tks.Brush.ComposerSurface"] = composerSurface;
+                resources["Tks.Brush.ComposerRim"] = composerRim;
                 resources["Tks.Brush.ComposerButton"] = Brushes.Transparent;
-                resources["Tks.Brush.ComposerSend"] = accent;
+                resources["Tks.Brush.ComposerSend"] = composerSend;
                 resources["Tks.Brush.ComposerIcon"] = secondary;
                 resources["Tks.Brush.ComposerPlaceholder"] = secondary;
                 resources["Tks.Brush.ComposerText"] = primary;

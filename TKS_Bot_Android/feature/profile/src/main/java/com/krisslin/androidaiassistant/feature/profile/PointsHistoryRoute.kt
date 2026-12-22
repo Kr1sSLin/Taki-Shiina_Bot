@@ -1,7 +1,6 @@
 package com.krisslin.androidaiassistant.feature.profile
 
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,12 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -38,10 +36,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.krisslin.androidaiassistant.core.ui.GlassSurface
+import com.krisslin.androidaiassistant.core.ui.PillButton
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,15 +62,12 @@ fun PointsHistoryRoute(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refresh()
     }
-    // A saved item anchor can keep newly inserted transactions above the
-    // viewport even after refresh. A completed first-page refresh shows newest.
     LaunchedEffect(state.loading, state.loadingMore, state.page, state.error) {
         if (!state.loading && !state.loadingMore && state.page == 1 && state.error == null) {
             listState.scrollToItem(0)
         }
     }
 
-    // 滚动到接近底部时加载下一页
     val shouldLoadMore by remember {
         derivedStateOf {
             val layoutInfo = listState.layoutInfo
@@ -85,8 +84,11 @@ fun PointsHistoryRoute(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
-                title = { Text("积分流水") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent
+                ),
+                title = { Text("积分流水", fontWeight = FontWeight.Bold) },
                 actions = {
                     TextButton(onClick = viewModel::refresh, enabled = !state.loading) {
                         Text(if (state.loading) "刷新中" else "刷新")
@@ -124,37 +126,44 @@ fun PointsHistoryRoute(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = viewModel::refresh) {
-                            Text("重试")
-                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        PillButton(text = "重试", onClick = viewModel::refresh)
                     }
 
                 state.items.isEmpty() ->
-                    Box(
+                    GlassSurface(
+                        shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp)
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                            .fillMaxWidth()
                     ) {
-                        Text(
-                            text = "还没有积分记录",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 44.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "还没有积分记录",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (state.error != null) {
                         item(key = "refresh_error") {
                             Text(state.error.orEmpty(), color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    itemsIndexed(state.items, key = { _, it -> it.id }) { index, item ->
-                        PointsHistoryRow(item = item, first = index == 0, last = index == state.items.lastIndex)
+                    items(state.items, key = { it.id }) { item ->
+                        PointsHistoryRow(item = item)
                     }
                     if (state.loadingMore) {
                         item(key = "loading_more") {
@@ -175,41 +184,37 @@ fun PointsHistoryRoute(
 }
 
 @Composable
-private fun PointsHistoryRow(item: PointsHistoryItemUi, first: Boolean, last: Boolean) {
-    // 设计稿：全部流水同在一张圆角 24 的卡片内，行间无间隙
-    val outer = 24.dp
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(
-            topStart = if (first) outer else 0.dp, topEnd = if (first) outer else 0.dp,
-            bottomStart = if (last) outer else 0.dp, bottomEnd = if (last) outer else 0.dp
-        ),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+private fun PointsHistoryRow(item: PointsHistoryItemUi) {
+    GlassSurface(
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = if (first) 18.dp else 8.dp, bottom = if (last) 18.dp else 8.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.reason,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = formatLedgerTime(item.createdAt),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = signedAmount(item.changeAmount),
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = when {
                         item.changeAmount > 0 -> MaterialTheme.colorScheme.primary
                         item.changeAmount < 0 -> MaterialTheme.colorScheme.error

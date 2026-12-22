@@ -140,74 +140,87 @@ fun EmojiPickerPanel(
 ) {
     var selectedCategory by remember { mutableStateOf(0) }
     val gridState = rememberLazyGridState()
-    // 设计稿：实色圆角卡片（不在玻璃范围内），左右留 20，标题“表情”，6 列，分类为胶囊
+    val dark = com.krisslin.androidaiassistant.core.ui.isTakiDarkTheme()
     Box(modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp))
-                .padding(20.dp)
+        com.krisslin.androidaiassistant.core.ui.GlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            elevated = true,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text("表情", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-            Spacer(modifier = Modifier.height(12.dp))
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 170.dp)
+                    .padding(16.dp)
             ) {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Fixed(6),
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Text(
+                    text = "表情",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 164.dp)
                 ) {
-                    items(EmojiCategories[selectedCategory].emojis) { emoji ->
-                        Box(
-                            modifier = Modifier
-                                .height(50.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onEmojiSelected(emoji) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = emoji, fontSize = 26.sp)
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(6),
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(EmojiCategories[selectedCategory].emojis) { emoji ->
+                            Box(
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onEmojiSelected(emoji) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(text = emoji, fontSize = 25.sp)
+                            }
                         }
                     }
-                }
-                LazyGridScrollbar(
-                    state = gridState,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .padding(horizontal = 2.dp, vertical = 4.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EmojiCategories.forEachIndexed { index, category ->
-                    val selected = index == selectedCategory
-                    Box(
+                    LazyGridScrollbar(
+                        state = gridState,
+                        dark = dark,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .padding(horizontal = 2.dp, vertical = 4.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EmojiCategories.forEachIndexed { index, category ->
+                        val selected = index == selectedCategory
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.28f else 0.18f)
+                                    } else {
+                                        if (dark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.48f)
+                                    }
+                                )
+                                .clickable { selectedCategory = index }
+                                .padding(horizontal = 15.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = category.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            .clickable { selectedCategory = index }
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = category.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        }
                     }
                 }
             }
@@ -215,13 +228,10 @@ fun EmojiPickerPanel(
     }
 }
 
-/**
- * 轻量 LazyGrid 滚动条（Compose 1.6 foundation 无内置 Scrollbar API）。
- * 拇指高度随可见项占比变化，位置随 firstVisibleItemIndex 平滑跟随。
- */
 @Composable
 private fun LazyGridScrollbar(
     state: LazyGridState,
+    dark: Boolean,
     modifier: Modifier = Modifier
 ) {
     var scrollProgress by remember { mutableFloatStateOf(0f) }
@@ -255,7 +265,10 @@ private fun LazyGridScrollbar(
                 .align(Alignment.TopCenter)
                 .offset(y = (trackHeight - thumbHeight) * scrollProgress)
                 .clip(RoundedCornerShape(2.dp))
-                .background(Color.Black.copy(alpha = 0.25f))
+                .background(
+                    if (dark) Color.White.copy(alpha = 0.28f)
+                    else Color(0xFF7C5CB0).copy(alpha = 0.28f)
+                )
         )
     }
 }

@@ -50,6 +50,7 @@ public partial class ChatView : UserControl
         if (sender is Border capsule)
         {
             capsule.CornerRadius = new CornerRadius(Math.Min(e.NewSize.Width, e.NewSize.Height) / 2);
+            ComposerKeyHintBadge.Visibility = e.NewSize.Width < 360d ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
@@ -242,18 +243,34 @@ public partial class ChatView : UserControl
         OpenDeletePopup(bubble, item);
     }
 
-    private void MessageBubble_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    private void BubbleMoreButton_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement bubble
-            || bubble.DataContext is not ViewModels.MessageItemViewModel item
-            || item.IsHistorySeparator
-            || IsInteractiveBubbleChild(e.OriginalSource as DependencyObject, bubble))
+        if (sender is not FrameworkElement button
+            || button.DataContext is not ViewModels.MessageItemViewModel item
+            || item.IsHistorySeparator)
         {
             return;
         }
 
         e.Handled = true;
-        OpenDeletePopup(bubble, item);
+        var anchor = FindSiblingBubble(button) ?? button;
+        if (MessageDeletePopup.IsOpen && ReferenceEquals(_deleteTargetBubble, anchor))
+        {
+            CloseDeletePopup();
+            return;
+        }
+
+        OpenDeletePopup(anchor, item);
+    }
+
+    private static FrameworkElement? FindSiblingBubble(FrameworkElement element)
+    {
+        if (VisualTreeHelper.GetParent(element) is Panel parent)
+        {
+            return parent.Children.OfType<Border>().LastOrDefault();
+        }
+
+        return null;
     }
 
     private static bool IsInteractiveBubbleChild(DependencyObject? source, DependencyObject boundary)
@@ -279,11 +296,13 @@ public partial class ChatView : UserControl
         _deleteTargetItem = item;
         _deleteTargetBubble = bubble;
 
+        MessageRecallActionButton.Visibility = item.IsUser ? Visibility.Visible : Visibility.Collapsed;
         MessageDeletePopup.PlacementTarget = bubble;
-        MessageDeletePopup.HorizontalOffset = item.IsUser ? Math.Max(0d, bubble.ActualWidth - 96d) : 0d;
+        var estimatedPopupWidth = item.IsUser ? 176d : 124d;
+        MessageDeletePopup.HorizontalOffset = item.IsUser ? Math.Max(0d, bubble.ActualWidth - estimatedPopupWidth) : 0d;
         MessageDeletePopup.VerticalOffset = -4d;
         MessageDeletePopup.IsOpen = true;
-        _ = Dispatcher.BeginInvoke(() => MessageDeleteActionButton.Focus());
+        _ = Dispatcher.BeginInvoke(() => MessageCopyActionButton.Focus());
     }
 
     private void CloseDeletePopup()
@@ -293,11 +312,58 @@ public partial class ChatView : UserControl
         _deleteTargetBubble = null;
     }
 
+    private void CopyPopupAction_Click(object sender, RoutedEventArgs e)
+    {
+        var item = _deleteTargetItem;
+        CloseDeletePopup();
+        if (item is not null && _viewModel is { } chat)
+        {
+            chat.CopyMessageCommand.Execute(item);
+        }
+    }
+
+    private void RecallPopupAction_Click(object sender, RoutedEventArgs e)
+    {
+        var item = _deleteTargetItem;
+        CloseDeletePopup();
+        if (item is not null && _viewModel is { } chat)
+        {
+            chat.RecallMessageCommand.Execute(item);
+        }
+    }
+
     private void DeletePopupAction_Click(object sender, RoutedEventArgs e)
     {
         var item = _deleteTargetItem;
         CloseDeletePopup();
         if (item is not null && _viewModel is { } chat)
+        {
+            chat.DeleteMessageCommand.Execute(item);
+        }
+    }
+
+    private void CopyMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        CloseDeletePopup();
+        if (sender is FrameworkElement { DataContext: ViewModels.MessageItemViewModel item } && _viewModel is { } chat)
+        {
+            chat.CopyMessageCommand.Execute(item);
+        }
+    }
+
+    private void RecallMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        CloseDeletePopup();
+        if (sender is FrameworkElement { DataContext: ViewModels.MessageItemViewModel item } && _viewModel is { } chat)
+        {
+            chat.RecallMessageCommand.Execute(item);
+        }
+    }
+
+    private void DeleteMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        CloseDeletePopup();
+        if (sender is FrameworkElement { DataContext: ViewModels.MessageItemViewModel item } && _viewModel is { } chat)
         {
             chat.DeleteMessageCommand.Execute(item);
         }

@@ -6,7 +6,7 @@
  */
 
 export const zhCN = {
-  'app.name': 'TKS Desktop',
+  'app.name': 'Taki Shiina',
   'app.tagline': '椎名立希 · 桌面版',
   'app.loading': '正在启动…',
 
@@ -537,7 +537,20 @@ export const zhCN = {
   'interaction.itemAria': '{name}，需要 {cost} 积分',
   'interaction.placeholderIcon': '礼物图标',
   'interaction.failed': '送礼失败，请稍后重试',
-  'interaction.pendingAria': '正在等待立希反应'
+  'interaction.pendingAria': '正在等待立希反应',
+
+  /* 液态玻璃重构：消息撤回预留位与独立桌面悬浮挂件 */
+  'chat.menu.recall': '撤回',
+  'chat.recall.reservedHint': '撤回消息功能即将上线',
+  'widget.title': '椎名立希',
+  'widget.online': '立希在线',
+  'widget.offline': '离线缓存',
+  'widget.replying': '立希正在回复…',
+  'widget.newReply': '有新回复',
+  'widget.openChat': '打开对话',
+  'widget.markRead': '已读',
+  'widget.toggleMain': '显隐主窗口',
+  'widget.openWidget': '悬浮挂件'
 } as const
 
 export type LocaleKey = keyof typeof zhCN

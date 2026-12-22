@@ -14,15 +14,19 @@ public static class I18n
     private static readonly Dictionary<string, string> ZhCn = new(StringComparer.Ordinal)
     {
         /* ---- 通用 ---- */
-        ["app.name"] = "TKS Desktop",
+        ["app.name"] = "Taki Shiina",
         ["nav.chat"] = "聊天",
         ["nav.profile"] = "我的陪伴",
         ["nav.notifications"] = "通知中心",
+        ["notification.center"] = "通知中心",
         ["chat.summary.prefix"] = "陪伴 ",
         ["chat.summary.days"] = " 天 · ",
         ["chat.summary.points"] = " 积分",
+        ["chat.topbar.title"] = "椎名立希",
         ["history.detail"] = "记忆详情",
         ["profile.growthLevel"] = "熊猫成长等级",
+        ["profile.tab.overview"] = "成长概览",
+        ["profile.thresholdDays"] = "连续陪伴 ≥ {0} 天",
         ["profile.makeupAvailable"] = "可用补签卡",
         ["profile.milestones"] = "成长里程碑",
         ["common.done"] = "完成",
@@ -55,6 +59,7 @@ public static class I18n
 
         /* ---- 登录 ---- */
         ["login.title"] = "登录",
+        ["login.subtitle"] = "登录后连接椎名立希",
         ["release.unsignedNotice"] = "此版本未签名。SmartScreen 可能提示“不常见的应用”；仅在来源可信且 SHA256 核对一致后选择“仍要运行”。",
         ["login.username"] = "用户名",
         ["login.password"] = "密码",
@@ -113,6 +118,8 @@ public static class I18n
         ["chat.degraded.textOnly"] = "单次请求模式仅支持文字，请先移除图片附件",
         ["chat.daySeparator"] = "──── 新的一天 ────",
         ["chat.loadMore"] = "加载更早的消息",
+        ["chat.menu.recall"] = "撤回",
+        ["chat.recall.reservedHint"] = "撤回消息功能即将上线",
 
         /* ---- 图片（FR-W-IMG-*） ---- */
         ["image.add"] = "添加图片",
@@ -184,6 +191,8 @@ public static class I18n
         ["interaction.timeout"] = "这次未能完成，请稍后重试并确认积分",
         ["interaction.refunded"] = "积分已退回",
         ["interaction.giftBadge"] = "礼物",
+        ["interaction.note.label"] = "附言（可选）",
+        ["interaction.note.placeholder"] = "顺便跟立希说点什么…",
         ["interaction.empty"] = "暂无可用物品",
 
         /* ---- 积分流水事由（FR-W-PT-3） ---- */
@@ -338,7 +347,7 @@ public static class I18n
         ["settings.url.error.scheme"] = "仅支持 https:// 或 wss://",
         ["settings.url.warning.plaintext"] = "凭据将以明文传输，确定继续吗？",
 
-        /* ---- 托盘菜单（FR-W-DSK-1） ---- */
+        /* ---- 托盘菜单与桌面悬浮挂件（FR-W-DSK-1 / Rev.3） ---- */
         ["tray.menu.show"] = "显示窗口",
         ["tray.menu.hide"] = "隐藏窗口",
         ["tray.menu.status"] = "连接状态",
@@ -347,6 +356,17 @@ public static class I18n
         ["tray.menu.reconnect"] = "重新连接",
         ["tray.menu.settings"] = "设置",
         ["tray.menu.exit"] = "退出",
+        ["widget.title"] = "椎名立希",
+        ["widget.online"] = "立希在线",
+        ["widget.connecting"] = "连接中…",
+        ["widget.disconnected"] = "未连接",
+        ["widget.offline"] = "离线缓存",
+        ["widget.replying"] = "立希正在回复…",
+        ["widget.newReply"] = "有新回复",
+        ["widget.openChat"] = "打开对话",
+        ["widget.markRead"] = "已读",
+        ["widget.toggleMain"] = "显隐主窗口",
+        ["widget.openWidget"] = "悬浮挂件",
 
         /* ---- 自检（NFR-W-15） ---- */
         ["selftest.title"] = "TKS Desktop 自检",

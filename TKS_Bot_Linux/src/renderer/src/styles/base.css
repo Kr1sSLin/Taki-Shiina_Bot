@@ -32,6 +32,16 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* 独立无边框透明挂件窗口：根容器保持 100% 清透，不绘制主窗口壁纸或装饰底色 */
+html.is-widget-window,
+body.is-widget-window,
+html.is-widget-window #root {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  overflow: hidden;
+}
+
 h1,
 h2,
 h3,
@@ -100,26 +110,26 @@ ol {
 
 .glass {
   position: relative;
-  background: var(--glass-sheen), var(--surface);
-  border: 1px solid var(--surface-border);
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
   border-radius: var(--radius-md);
-  box-shadow: var(--surface-shadow);
-  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  box-shadow: var(--lg-inset), var(--lg-shadow);
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
 }
 
 .glass-strong {
-  background: var(--surface-strong);
+  background: var(--lg-surface-elevated);
 }
 
-/* 渐变边框高光（复刻液态玻璃的边缘折射） */
+/* 双层菲涅尔对角镜面折射描边 */
 .glass::before {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   padding: 1.2px;
-  background: var(--glass-rim);
+  background: var(--lg-fresnel-rim);
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
@@ -296,14 +306,17 @@ ol {
   width: 100%;
   min-height: 36px;
   padding: 6px var(--space-3);
-  border: 1px solid var(--divider);
+  border: 1px solid var(--lg-border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--glass-sheen), var(--surface);
+  background: var(--lg-surface-pill);
   color: var(--text);
-  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--lg-inset);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
   transition:
     border-color var(--dur-fast) var(--ease),
-    background var(--dur-fast) var(--ease);
+    background var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
 }
 
 .input:focus {
@@ -545,14 +558,33 @@ ol {
 }
 
 .modal {
+  position: relative;
   width: min(520px, 100%);
   max-height: calc(100vh - 96px);
   display: flex;
   flex-direction: column;
   animation: modal-in var(--dur-base) var(--ease);
   border-radius: 24px;
-  background: var(--surface-strong);
-  box-shadow: var(--surface-shadow);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-elevated);
+  box-shadow: var(--lg-inset), var(--lg-shadow-float);
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+}
+
+.modal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.2px;
+  background: var(--lg-fresnel-rim);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
 }
 
 .modal-head {
@@ -774,9 +806,10 @@ ol {
     scroll-behavior: auto !important;
   }
 
-  /* 减少动画时停用升级特效 */
+  /* 减少动画时停用升级特效与挂件脉冲 */
   .level-badge.is-legendary,
-  .progress-fill.is-legendary {
+  .progress-fill.is-legendary,
+  .widget-pod.is-pulsing {
     animation: none !important;
   }
 
@@ -786,8 +819,64 @@ ol {
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .glass, .glass-strong, .side-nav, .input { background: var(--surface-strong); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .glass,
+  .glass-strong,
+  .side-nav,
+  .input,
+  .modal,
+  .auth-card,
+  .section,
+  .settings-summary-card,
+  .profile-grid .balance-card,
+  .profile-makeup-card,
+  .profile-milestones,
+  .makeup-panel,
+  .makeup-month,
+  .level-guide-list,
+  .interaction-sheet,
+  .context-menu,
+  .message-delete-pill,
+  .message-bubble,
+  .floating-add,
+  .day-separator,
+  .widget-pod,
+  .widget-preview-card {
+    background: var(--lg-fallback-bg);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .message-row.is-user .message-bubble {
+    background: var(--accent);
+    color: #fff;
+  }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass, .glass-strong, .side-nav, .input { background: var(--surface-strong); }
+  .glass,
+  .glass-strong,
+  .side-nav,
+  .input,
+  .modal,
+  .auth-card,
+  .section,
+  .settings-summary-card,
+  .profile-grid .balance-card,
+  .profile-makeup-card,
+  .profile-milestones,
+  .makeup-panel,
+  .makeup-month,
+  .level-guide-list,
+  .interaction-sheet,
+  .context-menu,
+  .message-delete-pill,
+  .message-bubble,
+  .floating-add,
+  .day-separator,
+  .widget-pod,
+  .widget-preview-card {
+    background: var(--lg-fallback-bg);
+  }
+  .message-row.is-user .message-bubble {
+    background: var(--accent);
+    color: #fff;
+  }
 }

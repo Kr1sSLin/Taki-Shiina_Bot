@@ -6,6 +6,7 @@
  */
 
 import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react'
+import { useTranslation } from '../i18n'
 import { IconClose } from './Icons'
 
 /* ----------------------------------- Button ------------------------------- */
@@ -219,6 +220,7 @@ export interface ModalProps {
 }
 
 export function Modal({ open, title, onClose, children, footer, role = 'dialog', width }: ModalProps): JSX.Element | null {
+  const { t } = useTranslation()
   const ref = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
@@ -261,7 +263,7 @@ export function Modal({ open, title, onClose, children, footer, role = 'dialog',
       >
         <header className="modal-head">
           <h2>{title}</h2>
-          <IconButton label="关闭" onClick={onClose}>
+          <IconButton label={t('common.close')} onClick={onClose}>
             <IconClose size={18} />
           </IconButton>
         </header>

@@ -1,7 +1,9 @@
 package com.krisslin.androidaiassistant.core.network.di
 
 import com.krisslin.androidaiassistant.core.network.BuildConfig
+import com.krisslin.androidaiassistant.core.network.DynamicBaseUrlInterceptor
 import com.krisslin.androidaiassistant.core.network.InteractionTimeoutInterceptor
+import com.krisslin.androidaiassistant.core.network.ServerEndpointStore
 import com.krisslin.androidaiassistant.core.network.api.AuthApi
 import com.krisslin.androidaiassistant.core.network.api.ChatApi
 import com.krisslin.androidaiassistant.core.network.api.GamificationApi
@@ -39,10 +41,13 @@ object NetworkModule {
     @Provides
     @Singleton
     @AuthOkHttpClient
-    fun provideAuthOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    fun provideAuthOkHttpClient(
+        dynamicBaseUrlInterceptor: DynamicBaseUrlInterceptor
+    ): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor(dynamicBaseUrlInterceptor)
         .build()
 
     /**
@@ -51,12 +56,14 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(
+        dynamicBaseUrlInterceptor: DynamicBaseUrlInterceptor,
         authInterceptor: AuthInterceptor,
         tokenAuthenticator: TokenAuthenticator
     ): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor(dynamicBaseUrlInterceptor)
         .addInterceptor(authInterceptor)
         .addInterceptor(InteractionTimeoutInterceptor())
         .authenticator(tokenAuthenticator)
@@ -109,6 +116,7 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideBotWebSocketClient(
-        okHttpClient: OkHttpClient
-    ): BotWebSocketClient = OkHttpBotWebSocketClient(okHttpClient)
+        okHttpClient: OkHttpClient,
+        serverEndpointStore: ServerEndpointStore
+    ): BotWebSocketClient = OkHttpBotWebSocketClient(okHttpClient, serverEndpointStore)
 }

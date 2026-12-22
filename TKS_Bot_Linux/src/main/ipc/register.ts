@@ -24,6 +24,7 @@ import { toIpcFailure } from '@shared/errors'
 import { getSettings, updateSettings, validateApiBaseUrl, validateWsBaseUrl } from '../app/config-store'
 import { appVersion, paths } from '../app/paths'
 import { createLogger } from '../app/logger'
+import { bus } from '../app/bus'
 import type { Services } from '../app/services'
 import { applyAutostart } from '../app/services'
 import {
@@ -31,7 +32,8 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationsRead,
-  searchFacts
+  searchFacts,
+  unreadNotificationCount
 } from '../core/database/repositories/notification-repository'
 import { getCachedMakeupCandidates, getProgress } from '../core/database/repositories/progress-repository'
 import { listMessages } from '../core/database/repositories/message-repository'
@@ -162,11 +164,14 @@ export function registerIpcHandlers(services: Services): void {
   handle(IPC.historyListNotifications, (limit) =>
     listNotifications(typeof limit === 'number' ? limit : 200)
   )
+  handle<number>(IPC.historyUnreadCount, () => unreadNotificationCount())
   handle<void>(IPC.historyMarkRead, async (ids) => {
     markNotificationsRead(Array.isArray(ids) ? (ids as string[]) : [])
+    bus.send(IPC.evtNotificationsUpdated, { unread: unreadNotificationCount() })
   })
   handle<void>(IPC.historyMarkAllRead, async () => {
     markAllNotificationsRead()
+    bus.send(IPC.evtNotificationsUpdated, { unread: unreadNotificationCount() })
   })
   handle(IPC.historyListFacts, async (limit) => {
     await services.chat.pullFacts().catch(() => undefined)
@@ -394,6 +399,44 @@ export function registerIpcHandlers(services: Services): void {
 
   handle<void>(IPC.desktopShowWindow, async () => services.windows.show())
   handle<void>(IPC.desktopHideWindow, async () => services.windows.hide())
+  handle<boolean>(IPC.desktopIsMainFocused, () => services.windows.isFocused())
+  handle<boolean>(IPC.desktopToggleMainWindow, async (route) => {
+    const wm = services.windows as unknown as {
+      toggleMainWindow?: (to?: string) => boolean
+      isVisible: () => boolean
+      show: (opts?: { focusInput?: boolean; navigate?: { to: string } }) => void
+      hide: () => void
+    }
+    if (typeof wm.toggleMainWindow === 'function') {
+      return wm.toggleMainWindow(typeof route === 'string' ? route : undefined)
+    }
+    if (typeof route === 'string' && route.length > 0) {
+      wm.show({ focusInput: route === '/chat', navigate: { to: route } })
+      return true
+    }
+    if (wm.isVisible()) {
+      wm.hide()
+      return false
+    }
+    wm.show()
+    return true
+  })
+  handle<boolean>(IPC.desktopToggleWidget, async () => {
+    const wm = services.windows as unknown as { toggleWidget?: () => boolean }
+    return typeof wm.toggleWidget === 'function' ? wm.toggleWidget() : false
+  })
+  handle<void>(IPC.desktopSetWidgetSize, async (width, height) => {
+    const wm = services.windows as unknown as { setWidgetSize?: (w: number, h: number) => void }
+    if (typeof wm.setWidgetSize === 'function') {
+      wm.setWidgetSize(Number(width) || 260, Number(height) || 64)
+    }
+  })
+  handle<void>(IPC.desktopMoveWidgetBy, async (dx, dy) => {
+    const wm = services.windows as unknown as { moveWidgetBy?: (x: number, y: number) => void }
+    if (typeof wm.moveWidgetBy === 'function') {
+      wm.moveWidgetBy(Number(dx) || 0, Number(dy) || 0)
+    }
+  })
   handle<void>(IPC.desktopSetBadge, async (count) => {
     const n = typeof count === 'number' ? count : 0
     services.tray.setUnread(n)
