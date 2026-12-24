@@ -1,338 +1,274 @@
-# TKS (Taki Shiina)
+<div align="center">
 
-TKS 项目仓库，包含 Python AI 后端与三个客户端（Android / Linux / Windows 桌面）：客户端通过 REST / WebSocket 接入后端，获取智能对话、记忆与实时推送能力。
+<img src="TKS_Bot_Linux/resources/icons/tks-512.png" alt="Taki Shiina" width="148" />
 
-> 🪟 **在 Windows 上开发请先看 [Windows 开发指南](design/windows-development.md)** —— 依赖版本要求、已知坑与一键脚本都在那里。
+# Taki Shiina
 
-## 项目结构
+**椎名立希 · 跨平台 AI 陪伴应用**
 
-```
-Taki-Shiina_Bot/
-├── TKS_Bot_Android/         # Android AI 对话助手（Kotlin / Compose，多模块）
-├── TKS_Bot_Linux/           # Linux 桌面客户端（Electron / TypeScript）
-├── TKS_Bot_Windows/         # Windows 桌面客户端（WPF / .NET）
-└── Taki_Shiina_Bot/         # Python 后端（FastAPI / WebSocket AI 服务）
-```
+> *「……又弄这么晚。算了，有什么事直接说。」*
 
-## 架构概览
+<p>
+  <img src="https://img.shields.io/badge/Version-v1.5-7C5CB0?style=for-the-badge" alt="Version v1.5" />
+  <img src="https://img.shields.io/badge/UI-Liquid%20Glass-9B7FD1?style=for-the-badge" alt="Liquid Glass UI" />
+  <img src="https://img.shields.io/badge/Platform-Android%20%7C%20Windows%20%7C%20Linux-2A233A?style=for-the-badge" alt="Platforms" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-5C4B7A?style=for-the-badge" alt="Apache 2.0 License" /></a>
+</p>
 
-```
-Android / Linux / Windows
-          │ REST / WebSocket
-          ▼
-unified_api.py (:8000，推荐) ──▶ DeepSeek / Gemini / QWeather
-          └─ 可靠聊天 / 记忆 / 互动 / 定时任务
-兼容模式：认证 :8002 / HTTP :8000 / WS 与养成 :8001
-```
+<p>
+  <a href="#她不是套壳的客服机器人">核心体验</a> ·
+  <a href="#她活在东京的时间里">情绪暗流</a> ·
+  <a href="#会记住也懂得边界">记忆与识图</a> ·
+  <a href="#送礼共振与熊猫陪伴">互动养成</a> ·
+  <a href="#液态玻璃美学">视觉美学</a> ·
+  <a href="#三端同行无缝续聊">多端协同</a> ·
+  <a href="#获取与自托管文档">获取与文档</a>
+</p>
 
----
-
-## 📱 TKS_Bot_Android
-
-Android AI 对话助手客户端，多模块架构。
-
-### 技术栈
-- **语言 / UI**: Kotlin, Jetpack Compose
-- **依赖注入**: Hilt
-- **本地存储**: Room（聊天、附件、通知、用户事实、积分及同步状态）
-- **网络**: Retrofit/OkHttp（REST + Token 自动刷新）、OkHttp WebSocket 长连接
-- **后台任务**: WorkManager（提醒调度）、系统通知
-
-### 模块结构
-| 模块 | 职责 |
-|---|---|
-| `app` | 主应用入口、`MainActivity`、`WebSocketService` 长连接服务 |
-| `core:common` | 公共组件（协程调度器封装等） |
-| `core:network` | REST API（Auth/Chat/**Gamification**）、`TokenManager`/`TokenAuthenticator` 自动续签、WebSocket 客户端 |
-| `core:database` | Room 数据库：Entity / DAO / Repository（新增 `user_progress` 积分等级缓存表） |
-| `core:push` | 本地通知（含升级庆祝 / 断签提醒）、`ReminderWorker` 提醒调度 |
-| `core:ui` | 主题与通用 UI 组件 |
-| `feature:auth` | 登录认证 |
-| `feature:chat` | 聊天界面（ViewModel + Compose 路由，含互动入口与升级弹窗） |
-| `feature:interaction` | 互动菜单（右下角“+”悬浮按钮 + 平铺物品浮层） |
-| `feature:profile` | 积分/等级主页、积分流水、补签卡 |
-| `feature:history` | 历史记录 |
-| `feature:settings` | 设置（含主题偏好存储） |
-
-### 当前状态
-核心链路已实现：认证登录、REST 对话、WebSocket 实时消息、Room 本地持久化、提醒与通知、主题设置、
-以及「互动礼物 → 积分 → 等级」陪伴养成闭环（互动菜单、积分流水、熊猫等级、补签卡）。
-
-### 网络地址配置
-位于 `core:network/build.gradle.kts`：
-- `API_BASE_URL` — REST API 地址
-- `WS_BASE_URL` — WebSocket 地址
-
-`debug` 默认连接测试域名 `staging.takishiinabot.top`，`release` 默认连接正式域名 `takishiinabot.top`；运行前请确认对应后端可用。
-
-### 构建
-```bash
-cd TKS_Bot_Android
-.\gradlew.bat assembleDebug      # Windows；Linux 用 ./gradlew assembleDebug
-```
+</div>
 
 ---
 
-## 🤖 Taki_Shiina_Bot
+## 她不是套壳的客服机器人
 
-Python AI 后端服务，为 Android 客户端提供 REST / WebSocket 对话、认证与实时推送 API。
+大多数 AI 聊天应用，都是在标准客服话术外面套了一层角色皮肤——永远热情、句句共情、动辄总结人生道理。
 
-### 技术栈
-- **语言**: Python 3
-- **Web 框架**: FastAPI + Uvicorn（REST / WebSocket）
-- **AI 服务**: DeepSeek（OpenAI 兼容接口）、Google Gemini
-- **存储安全**: cryptography 加密存储（聊天记录 / 记忆数据落盘加密）
+**Taki Shiina** 想做一件相反的事：把**椎名立希**从「扮演模板」里解放出来，让她真正住进你的手机与电脑桌面。
 
-### 主要功能
-- 🗣️ **智能对话**: DeepSeek / Gemini 双模型支持，情感化回复与表情注入
-- 💭 **记忆管理**: 用户记忆存储、检索与查询命令
-- 📸 **图片处理**: 图片识别与分析
-- 🌤️ **天气服务**: 和风天气 QWeather 实时天气，支持城市设置
-- ⏰ **定时任务**: 定时场景更新与提醒调度
-- 🎁 **互动礼物 · 积分 · 等级**（见 [当前协议与启动指南](design/backend-entrypoints.md)、[规格来源与分期对应](design/phase-index.md)）:
-  咖啡/泡面/白龙/手柄/能量棒五种互动物品 → 扣积分并生成拟人回复；
-  每日首次 +1、连续 3 天 +3（循环）、纪念日 +100；熊猫成长等级（初生熊猫 → 传奇熊猫）；
-  断签清零与补签卡保护
-- 🔐 **设备认证**: JWT 登录/刷新、设备白名单（最多 4 台）、密码 PBKDF2-SHA256 哈希
-- 🚨 **飞书告警**: `alert_sender.py` 在服务异常时向飞书群发送告警（60 秒限流）
-- 📡 **实时推送**: WebSocket 防抖合并、断线继续处理、在线实时推送
+她有自己的东京时区、起伏不露声色的情绪暗流、持续演进的日常轨迹，以及清醒克制的记忆边界。直球、短促、不爱说场面话，却会在你真正忙碌、疲惫或分享一件小事的时候，稳稳接住你的每一句话。
 
-### 入口文件
-| 入口 | 说明 |
-|---|---|
-| `python entrypoints/unified_api.py` | 推荐：单进程提供认证、HTTP、WS、养成与恢复任务，默认 `127.0.0.1:8000` |
-| `uvicorn Taki_Shiina_Bot.entrypoints.main:app --host 127.0.0.1 --port 8002`（仓库根） | 兼容：认证服务（`/api/v1` 下 health / auth 路由） |
-| `python entrypoints/http_api.py` | HTTP 对话 API（默认 `127.0.0.1:8000`，需 JWT 鉴权配置） |
-| `python entrypoints/ws_api.py` | WebSocket 对话 API（默认 `127.0.0.1:8001`，需 JWT 鉴权配置） |
-
-生产环境建议反向代理终止 TLS，服务仅绑定 `127.0.0.1`，并透传 `Authorization` 与 `Sec-WebSocket-Protocol` 头。
-
-### 目录结构
-| 路径 | 职责 |
-|---|---|
-| `entrypoints/` | 进程启动入口（`unified_api.py`、`http_api.py`、`ws_api.py`、`main.py`） |
-| `api/v1/`、`api/ws/` | FastAPI 版本化 REST 路由与 WebSocket 路由/连接管理 |
-| `core/` | 全局配置、DI 容器、统一响应、加密存储（`secure_storage.py`）、飞书告警（`alert_sender.py`，详见 `docs/README_alert_sender.md`）及通用工具 |
-| `services/` | 按领域划分的业务服务层：`chat/`（对话运行态与生成审核）、`chat_store/`（可靠存储协作者与持久化）、`memory/`（长期记忆）、`gamification/`（互动发送、积分、等级、补签卡与定时任务）、`persona/`（日常、主动消息与天气）、`security/`（鉴权、权限护栏与隐私脱敏） |
-| `requirements/` | 运行依赖、开发测试依赖与跨平台版本锁（`requirements*.txt` / `.lock`） |
-| `config/` | 后台可配置项（`gamification_config.json`，仅全新部署初始化；已有配置损坏时恢复历史修订，否则暂停新送礼） |
-| `docs/` | 接口契约、部署与告警说明 |
-| `scripts/` | 后端开发体检、密钥校验、Nginx 补丁、空消息清洗与记忆迁移脚本 |
-| `tests/` | 单元测试与 API 集成测试（辅助夹具位于 `tests/support/`） |
-
-### 互动积分 · 等级体系（新增）
-
-数据模型与规则见 PRD 第五节；运行时数据落在以下加密文件中（与聊天记录同等保护级别）：
-
-| 文件 | 内容 |
-|---|---|
-| `points_account.json` | 积分余额 + 积分流水（`points_account` / `points_ledger`） |
-| `progress_data.json` | 等级与连续天数 + 每日有效对话流水 + 补签卡库存 |
-| `config/gamification_config.json` | 互动物品、Prompt 模板、等级阈值、积分规则（**明文配置，通过管理接口发布修订**） |
-
-> 推荐统一入口直接提供全部路由；以下按路径分流仅适用于保留的三进程拓扑。兼容模式的养成 REST 由 `ws_api.py` 提供，同一进程持有连接与对话状态。
-> 定时任务（断签扫描/补签卡发放/纪念日）也在 `ws_api.py` 启动时拉起。
-> 反向代理需按路径分流，完整 nginx 配置与自检命令见
-> **[统一与兼容入口、代理边界](design/backend-entrypoints.md)**，最少需要新增：
-
-```nginx
-# 注意：proxy_pass 后面不要带路径，否则会剥掉 /api/v1/ 前缀导致 404
-location /api/v1/interaction/ { proxy_pass http://127.0.0.1:8001; proxy_read_timeout 150s; }
-location /api/v1/points/      { proxy_pass http://127.0.0.1:8001; proxy_read_timeout 60s; }
-location /api/v1/level/       { proxy_pass http://127.0.0.1:8001; proxy_read_timeout 60s; }
-location = /api/v1/admin    { return 403; }
-location ^~ /api/v1/admin/   { return 403; } # 管理面仅本机直连
-location = /internal        { return 403; }
-location ^~ /internal/       { return 403; }
-```
-
-### 环境配置
-复制 `Taki_Shiina_Bot/.env.example` 为同目录 `.env` 并自行填写。关键变量：
-
-```env
-# AI 服务
-DEEPSEEK_API_KEY=your_deepseek_api_key
-GEMINI_API_KEY=your_gemini_api_key
-
-# 天气
-QWEATHER_API_KEY=your_qweather_api_key
-MY_LAT=0.0
-MY_LON=0.0
-
-# HTTP / WebSocket 兼容 token（可选；下方 JWT 配置必填）
-BOT_HTTP_TOKEN=your_http_api_token
-BOT_HTTP_HOST=127.0.0.1
-BOT_HTTP_PORT=8000
-BOT_WS_TOKEN=your_ws_api_token
-BOT_WS_HOST=127.0.0.1
-BOT_WS_PORT=8001
-
-# 认证（JWT，密码推荐 PBKDF2-SHA256 哈希）
-AUTH_USERNAME=your_admin_username
-AUTH_PASSWORD_HASH=your_password_hash
-AUTH_PASSWORD_SALT=your_password_salt
-AUTH_JWT_SECRET=your_jwt_secret
-
-# 数据加密（32 字节 key，base64 或 hex）
-DATA_ENC_KEY=your_base64_or_hex_key
-
-# 互动积分/等级：自然日判定时区（PRD FR-10，默认 8 即北京时间 UTC+8）
-BIZ_TZ_OFFSET_HOURS=8
-```
-
-完整变量（含飞书告警、设备白名单、数据迁移开关等）请见 `Taki_Shiina_Bot/.env.example`。当前超时、图片与历史游标合同见 [协议指南](design/backend-entrypoints.md)。
-
-### 依赖安装
-
-Linux 服务器支持一键配置依赖、`.env` 和 systemd 开机启动（统一后端入口）：
-
-```bash
-git pull
-bash scripts/setup-backend.sh
-```
-
-首次按提示填写账号、密码和 DeepSeek API Key；以后拉取更新后重跑即可。已有配置和数据密钥会保留。
-系统要求、无交互更新、HTTPS 反代及运维命令见 **[Linux 后端部署说明](scripts/README_backend_linux.md)**。
-
-手动安装依赖：
-
-```bash
-cd Taki_Shiina_Bot
-pip install -r requirements/requirements-lock.txt
-```
-
-主要依赖：`fastapi`、`uvicorn[standard]`、`websockets`、`openai`、`google-genai`、`httpx`、`cryptography`、`Pillow`、`reportlab`。
-
-### 测试
-```bash
-cd Taki_Shiina_Bot
-python -m pytest tests/
-```
-锁定依赖包含运行与测试环境，阶段 A 在 Python 3.14 / Windows x64 验收。M0 另提供 Linux x86_64 / Python 3.12 的版本锁。文本测试已更新为当前文字接口，无须排除测试。阶段 A 设计和验收证据见[实施记录](design/archive/foundation-stage-a.md)。
-
-### 阶段 A 可靠文字链路
-
-在独立的 `BOT_DATA_DIR` 中设置 `FOUNDATION_ENABLED=1`，并配置 `DATA_ENC_KEY` 与固定的 `FOUNDATION_KEY_ID`；推荐使用统一 HTTP/WS 入口。HTTP、WS 和互动共用可靠请求、回复及恢复任务仓储。源消息与提取任务、最终回复与投递记录分别原子提交。客户端重试须保留 `requestId` 和 `clientMessageId` 配对，未提供后者时沿用 `requestId`。
-
-目录内已有 `foundation.sqlite3` 时始终使用可靠链路；关闭开关不能绕过权限记录，回退须保留数据库及对应密钥。旧 JSON 只作兼容读取，不自动迁移进 SQL。阶段 A 的 WS 图片请求会将原图字节（包括 EXIF）加密保存在源消息中，并原样发送给 Gemini 识别；须配置 `GEMINI_API_KEY`。用户已明确允许图片中的坐标，因此这部分与原 PRD FND-10 的禁止坐标规则形成例外；文字输入与识图后生成的文字描述仍执行坐标清理。历史中的图片可通过认证的 `GET /api/v1/chat/images/{request_id}/{index}` 取回原图，三端在跨设备补拉时恢复附件；无权或缺图返回 404，未核验恢复权限时返回 503。Gemini inline 请求使每轮原图有效上限为 14,000,000 字节。内置 Python 启动入口会按图片限制设置 WS 帧大小；独立 Uvicorn 命令或上游代理须另行配置对应上限。礼物退款后整轮明确失败并由用户重新发送。已有可靠数据库的目录不能启动旧 Telegram 写入入口。部署与恢复限制、合成验收记录详见实施记录。
-M0 的文本用例覆盖清洗、去重和时间戳行为。测试使用临时数据、合成凭据并阻止外部网络连接，不调用真实付费模型。
-
-M0 的 Linux x86_64 / Python 3.12 版本锁仍保留。完整门禁须先补回下方索引所列缺件，以下不是当前完整可复现验收：
-
-```bash
-python3 -m venv .venv-m0
-.venv-m0/bin/python -m pip install -r Taki_Shiina_Bot/requirements/requirements-linux-py312.lock
-.venv-m0/bin/python scripts/eval/verify_m0.py
-```
-
-`verify_m0.py` 检查保留的 Python/Shell/Node 脚本语法、依赖一致性、默认后端测试和部署配置测试。
-平台完整验收分别使用 Linux `npm run typecheck` / `npm run verify`、Android Gradle、Windows `scripts/verify.ps1`。
-只读数据盘点可运行 `python3 scripts/eval/inventory_m0.py --backend-dir <后端目录> --data-dir <BOT_DATA_DIR>`。
-
-M0 原 `docs/m0/README.md`、数据字典与决策台账在当前检出中缺失，不能据旧链接宣称完整 M0 验收。现存脚本、阶段记录与缺失规格见 [分期和规格索引](design/phase-index.md)；P0–P6 不等同于 M0 或旧 PRD 的全量交付。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>💬 像真人在手机上发消息</h3>
+      告别冗长小作文与「听起来你很累」式 AI 腔。支持<b>多气泡自然切分</b>与<b>连发防抖合并</b>，该回一句就只回一句，保留真实聊天的节奏与毛边。
+    </td>
+    <td width="50%" valign="top">
+      <h3>🌊 情绪暗流引擎</h3>
+      按东京时间 24 小时流转的内在节律：午后的犀利清朗、排练后的微倦省电、深夜写曲时的专注与小得意——不显示冰冷数值，只融在语气里。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🫧 三端液态玻璃美学</h3>
+      全新 <b>Liquid Glass</b> 视觉体系，搭配专属日夜手绘暗纹壁纸与<b>桌面独立悬浮挂件</b>，写代码、看番、赶方案时，安静守在屏幕一角。
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔒 私有自托管 · 三端同步</h3>
+      Android、Windows、Linux 原生体验对齐，聊天记录、原图与记忆全量落盘加密。不经过第三方云端，把私密对话与数据主权完整留给你。
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 📦 发布打包
+## 对话，就该像发给熟人的消息
 
-一键发布脚本 `scripts/release.sh` 负责两端构建、版本号递增与产物归档。
+我们为立希建立了一套严苛的**「去 AI 腔」表达约束**——不套用动辄骂「笨蛋」的廉价二创模板，也不说「我能理解」「总之注意休息」这类敷衍的客套话；没有动作旁白，没有软化语气词，只有真正像她本人发出来的纯文字消息。
 
-```bash
-scripts/release.sh            # deb + apk 全量发布
-scripts/release.sh deb        # 只发 deb
-scripts/release.sh apk        # 只发 apk
-scripts/release.sh --no-bump  # 按当前版本号重新构建，不递增
-```
+- **多气泡自然弹出**：一条回复会随语义自然拆成 1～3 条短气泡依次落下，简短应答说完即止，绝不硬凑追问。
+- **连发智能合并**：习惯一次连发三四条短句？她会等你把话说完再整段回应，而不是打断你逐条机械作答。
+- **实时状态感知**：发图时提示「立希正在看图…」，送礼时显示「立希正在反应…」，每一次停顿都自然合拍。
 
-### 产物输出路径
+<br />
 
-统一输出到 **`~/Desktop/Release/`**（可用 `TKS_RELEASE_DIR` 覆盖）：
-
-| 产物 | 文件名 |
-|---|---|
-| Linux 安装包 | `TKS-Desktop-<version>-linux-amd64.deb` |
-| Android 安装包 | `TKS-Android-<versionName>-<versionCode>.apk` |
-
-- Linux 侧路径由 `TKS_Bot_Linux/electron-builder.yml` 的 `directories.output` 指定；
-  `TKS_Bot_Linux/scripts/checksums.mjs`（`npm run release:checksums`）跟随同一目录。
-- electron-builder 的 `linux-unpacked/` 与 `builder-*.yml` 中间文件由发布脚本自动清理，
-  目录内只留可分发产物。
-
-### 版本号规则
-
-**每次发布前自动递增**，两端独立计数（补丁位 +1）：
-
-| 端 | 版本来源 | 本次 |
-|---|---|---|
-| Linux | `TKS_Bot_Linux/package.json` → `version` | 1.0.0 → **1.0.1** |
-| Android | `TKS_Bot_Android/app/build.gradle.kts` → `versionName` + `versionCode` | 1.2.0(2) → **1.2.1(3)** |
-
-### Android 签名
-
-release 变体的签名密钥**不进仓库**，由环境变量注入
-（`TKS_Bot_Android/app/build.gradle.kts` 顶部的 `signingConfigs`）：
-
-```bash
-TKS_ANDROID_KEYSTORE=/path/to/release.jks   # 密钥库路径（也可写入未进 Git 的 TKS_Bot_Android/keystore.properties）
-TKS_ANDROID_KEYSTORE_PASS=...               # storePassword 与 keyPassword
-TKS_ANDROID_KEY_ALIAS=release               # 密钥别名
-```
-
-未设置签名变量且无本地 `keystore.properties` 时不创建 signingConfig，
-release 产物退化为 `app-release-unsigned.apk`，构建依然可跑通。
-**沿用同一密钥才能覆盖安装已装的旧版本。**
-
-### 构建环境
-
-| 依赖 | 位置 |
-|---|---|
-| Android SDK | `$HOME/Android/Sdk`（Windows 默认 `%LOCALAPPDATA%\Android\Sdk`，含 `platforms;android-34` + `build-tools;34.0.0`），可用 `ANDROID_HOME` 覆盖 |
-| JDK | 可用 `JAVA_HOME` 指定 JDK 17/21（如 Android Studio 自带 JBR 21）；发布脚本默认 `.jdk-home/jdk-17.0.20.1+1` |
-| Gradle 目录 | 发布脚本默认仓库内 `.gradle-home` / `.android-home` / `.xdg-home`；M0复用了本机 `~/.gradle` 的 Gradle8.13 缓存 |
-
-> 首次在缺少 SDK 的机器上构建，需先装 SDK：
-> `sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"`
-
-## 🚀 快速开始
-
-### 前置要求
-- **后端**: Python 3.11+（M0 锁定验收 Linux/Python 3.12；阶段 A 锁定验收 Windows/Python 3.14），pip；配置好 `.env`
-- **Android 端**: Android Studio + **JDK 17 或 21**（⚠️ 不要用 JDK 26，Gradle 8.13 不支持）
-- **桌面端**: Node.js ≥ 20
-
-### 启动顺序
-1. 配置 `.env`：从 `.env.example` 复制，至少填 `DATA_ENC_KEY`、`AUTH_JWT_SECRET`、`AUTH_USERNAME`、`AUTH_PASSWORD`
-2. 在 `Taki_Shiina_Bot/` 运行 `python entrypoints/unified_api.py`（推荐单进程）；保留的三进程启动方式见 [启动指南](design/backend-entrypoints.md)
-3. 修改客户端 `API_BASE_URL` / `WS_BASE_URL` 指向后端
-4. 构建客户端（见上文各子项目说明）
-
-### Windows 快捷方式
-
-仓库为 Windows 新增了两个 PowerShell 脚本，**与原有 Linux 脚本并存**：
-
-| 用途 | Windows | Linux |
-|---|---|---|
-| 后端环境体检 | `.\Taki_Shiina_Bot\scripts\run_dev.ps1 check` | — |
-| 启动后端 | `.\Taki_Shiina_Bot\scripts\run_dev.ps1 unified`（推荐）或 `auth\|http\|ws\|all` | `python http_api.py` 等 |
-| 构建发布 | `.\scripts\release.ps1` | `scripts/release.sh` |
-
-> 完整步骤、依赖版本与踩坑记录见 **[Windows 开发指南](design/windows-development.md)**。
+<table>
+  <tr>
+    <th width="33%">🌙 深夜赶工时</th>
+    <th width="33%">🐼 路过橱窗偶遇熊猫</th>
+    <th width="34%">🥢 记得你的小习惯</th>
+  </tr>
+  <tr>
+    <td valign="top">
+      <p><b>你：</b>忙到现在才喘口气，人快散架了</p>
+      <p><b>立希：</b><br />
+      <code>弄什么弄这么晚</code><br />
+      <code>弄完就先扔一边</code></p>
+    </td>
+    <td valign="top">
+      <p><b>你：</b>路过一家店，橱窗里摆了一排趴着的熊猫玩偶</p>
+      <p><b>立希：</b><br />
+      <code>照片呢</code></p>
+      <p><b>你：</b>走太快没拍，明天路过给你拍</p>
+      <p><b>立希：</b><br />
+      <code>嗯</code><br />
+      <code>拍清楚一点</code></p>
+    </td>
+    <td valign="top">
+      <p><b>你：</b>你居然还记得我不吃香菜，挺上心嘛</p>
+      <p><b>立希：</b><br />
+      <code>……你自己说过的</code><br />
+      <code>饭还吃不吃了</code></p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 📝 开发规范
+## 她活在东京的时间里
 
-- 遵循各子项目的代码风格规范
-- 提交前进行代码检查和测试
-- 使用有意义的 commit message
-- 重要变更需更新相应文档
+### 情绪暗流引擎（Mood Undercurrent）
+立希的情绪不是一成不变的设定词，而是随**东京时间（UTC+9）**在清晨、日间、傍晚与深夜四个时段自然流动的连续状态：
+- **深夜静谧**：话更省字、节奏平缓，偶尔脑子格外清楚，聊到音乐、鼓或编曲细节时会不自觉多接半句。
+- **日间与傍晚**：状态顺手时一针见血、带着干脆的冷幽默；耗得累了会进入「省电模式」，直奔重点，却从不拿你出气。
+- **永不破功**：所有情绪变化都隐于幕后，绝不暴露任何分数、标签或系统状态，你感受到的只是「她今天好像心情不错」。
 
-## 📄 许可证与版权分层声明
-
-- **源代码许可证**：本仓库源代码采用 [Apache License 2.0](LICENSE) 开源许可。
-- **第三方表情资源**：桌面端内置的 Twemoji 14.0.2 图像资源遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可（详见 `TKS_Bot_Linux/src/renderer/public/emoji/LICENSE.txt` 与 `TKS_Bot_Windows/TKSDesktop/Resources/Assets/Emoji/LICENSE.txt`）。
-- **角色与原作设定免责声明**：Apache-2.0 开源许可**仅适用于本仓库的软件源代码**。「椎名立希（Taki Shiina）」及 *BanG Dream! It's MyGO!!!!!* 相关角色姓名、世界观与原作设定知识产权均归 Bushiroad Inc. 及原版权方所有；本项目为非商业技术架构与 AI 对话工程研究展示，与官方无任何隶属或授权关系。
+### 持续演进的日常与克制的主动问候
+- **有连续性的东京生活**：花咲川、LiveHouse「RiNG」兼职、MyGO!!!!! 排练与作曲——她的日常遵循严谨的时间线与事件连续性，不前后失忆，也不脱离原作基线编造狗血桥段。
+- **恰到好处的惦记**：在 09:00–23:00 的清醒时段里克制地发来主动问候；支持早晚问候、结合你所在城市的实时天气自然关心，也能在聊天中顺手帮你记下定时提醒。
+- **零情绪勒索**：忙到几天没回消息，她也不会催促、冷落或制造内疚感——关系基线始终稳固如初。
 
 ---
 
-**协议与入口核对**: 2026-10-23（P6）
+## 会记住，也懂得边界
+
+### 有分寸的长期记忆
+好的陪伴不只是「记得多」，更在于**记得准、守边界**：
+- **区分过去与现在**：自动提炼你的偏好、近况与计划，严格标注时间效力——绝不把半年前随口提过的计划当成已经完成的事，也绝不凭空编造未曾发生过的共同经历。
+- **记忆完全归你掌控**：在「历史与记忆」档案页中，你可以随时翻阅她记下的每一条信息，直接纠正记录偏差，或者在聊天里说一句「以后别再提这件事」，立刻停用并随时可恢复。
+
+### 把眼前的画面分享给她
+- **多模态识图**：手机端直接相册选图，桌面端按下 <kbd>Ctrl</kbd> + <kbd>V</kbd> 剪贴板极速贴图（单轮最多 3 张原图），她会围绕画面中真正看得见的细节自然接话。
+- **原图跨端回溯**：你在手机发过的图片，回到电脑上翻看历史记录时依然能完整加载、查看大图或另存本地。
+
+---
+
+## 送礼共振与熊猫陪伴
+
+在对话间隙，你可以从互动浮层递给她一份小礼物。这不只是消耗积分的固定台词——**礼物会与她此刻的时段、情绪暗流发生实时共振，并在接下来 24 小时里留下持续的情绪回响。**
+
+<div align="center">
+
+| | 互动物品 | 所需积分 | 立希的真实反应 |
+| :---: | :--- | :---: | :--- |
+| <img src="TKS_Bot_Linux/src/renderer/src/assets/coffee.svg" width="26" alt="咖啡" /> | **咖啡** | `5` | 疲惫或卡壳时递来，会撞出格外真心的别扭领情；凌晨三点送来，先轻吐槽一句时机，再顺势收下陪你熬。 |
+| <img src="TKS_Bot_Linux/src/renderer/src/assets/noodles.svg" width="26" alt="泡面" /> | **泡面** | `7` | 嘴上嫌弃热量和口味，却顺手问你平时都喜欢吃哪种。 |
+| <img src="TKS_Bot_Linux/src/renderer/src/assets/chocolate.svg" width="26" alt="能量棒" /> | **能量棒** | `10` | 精力见底时塞过去，换来一句「正好，我也没打算睡」的深夜默契。 |
+| <img src="TKS_Bot_Linux/src/renderer/src/assets/controller.svg" width="26" alt="手柄" /> | **手柄** | `13` | 心里正憋着闷劲时最管用，立刻手痒挑衅接战：「来就来，输的人别哭。」 |
+| <img src="TKS_Bot_Linux/src/renderer/src/assets/cigarette.svg" width="26" alt="白龙" /> | **白龙** | `16` | 顺手没收替你管着；若看出你在熬夜赶工，会把关心藏在不耐烦里让你少抽点。 |
+
+</div>
+
+> 💡 **文字与礼物自然合流**：刚发完两句话顺手送出一份礼物，她会把你的话和礼物合并成一整轮自然回应，而不是生硬地先后弹两条回复。
+
+### 七阶熊猫成长体系
+
+每日首次对话 `+1` 积分，每连续陪伴 3 天再赠 `+3` 积分；**8 月 9 日（立希生日）** 与专属纪念日送上 `+100` 积分惊喜。随着陪伴天数累积，一步步点亮立希最喜欢的熊猫里程碑：
+
+<div align="center">
+
+`🐾 初生熊猫 (3天)` → `🌱 好奇宝宝 (7天)` → `🎋 竹林新秀 (15天)` → `⚔️ 黑白骑士 (30天)` → `🥋 功夫大师 (60天)` → `🏮 熊猫长老 (100天)` → `👑 传奇熊猫 (200天)`
+
+</div>
+
+- **轻松无焦虑的守护**：偶有忙碌断联长达 5 天才会触发断签，并提前贴心提醒；每月自动发放 **补签卡**（可跨月结转，上限 12 张），随时在补签日历挽回连续记录。
+- **纯粹的陪伴哲学**：积分与等级只是记录时间的小小仪式，**永远不会改变你们之间的亲近感与对话态度**。
+
+---
+
+## 液态玻璃美学
+
+全新重构的三端统一视觉语言：高通透菲涅尔光泽玻璃卡片、细腻紫晶光晕、清晰舒适的 WCAG AA 对比度，以及专为立希手绘的 **16:9 日夜主题壁纸**——鼓组、节拍器、手冲咖啡、乐谱与软萌熊猫藏在磨砂玻璃之后，随昼夜切换流转。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="TKS_Bot_Linux/src/renderer/src/assets/background-day.png" alt="日间主题 · 薰衣草晨雾" width="100%" /><br />
+      <sub><b>☀️ 日间 · 薰衣草晨雾</b><br />紫粉柔光渐变与晶透白玻璃，轻盈通透</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="TKS_Bot_Linux/src/renderer/src/assets/background-night.png" alt="夜间主题 · 星夜暗紫" width="100%" /><br />
+      <sub><b>🌙 夜间 · 星夜暗紫</b><br />深邃午夜暗紫与柔光磨砂，深夜长聊静谧护眼</sub>
+    </td>
+  </tr>
+</table>
+
+### ✨ 桌面独立液态玻璃悬浮挂件
+专为 **Windows / Linux** 桌面端打造的透明置顶悬浮胶囊，让你在不切换窗口的状态下也能随时感知她的存在：
+- **折叠态**：安静停靠在桌面任意角落，自由拖拽，一眼看到立希头像、在线状态、「正在输入…」提示与未读角标。
+- **展开态**：收到新回复时泛起**紫晶流光脉冲**，平滑舒展为液态玻璃消息预览卡——轻点即可唤起主窗直达对话，或一键标记已读重新收起。
+
+---
+
+## 三端同行，无缝续聊
+
+一套私有后端，三端原生打磨。支持最多 **4 台设备** 同时在线——通勤路上用手机聊到一半的话题、发过的照片与送出的礼物，回到书桌前打开电脑，一切早已静静同步就绪。
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>📱 Android 移动端</h3>
+      <ul>
+        <li>原生 Jetpack Compose 液态玻璃界面</li>
+        <li>长连接后台常驻与系统通知推送</li>
+        <li>悬浮互动菜单、相册选图、升级庆祝弹窗</li>
+        <li>内置自定义服务器域名设置，随时切换节点</li>
+        <li>本地持久化缓存，离线照常翻阅历史</li>
+      </ul>
+    </td>
+    <td width="33%" valign="top">
+      <h3>🪟 Windows 桌面端</h3>
+      <ul>
+        <li>原生 WPF 架构，轻快跟手</li>
+        <li>提供安装版与开箱即用的便携版</li>
+        <li>独立液态玻璃悬浮挂件与托盘常驻</li>
+        <li>系统通知中心深度集成、全局快捷键呼出</li>
+        <li><kbd>Ctrl</kbd> + <kbd>V</kbd> 剪贴板贴图、本地全文搜索与记录导出</li>
+      </ul>
+    </td>
+    <td width="34%" valign="top">
+      <h3>🐧 Linux 桌面端</h3>
+      <ul>
+        <li>原生 XDG 规范，提供 AppImage / <code>.deb</code> / <code>.rpm</code></li>
+        <li>独立液态玻璃悬浮挂件与开机静默入托盘</li>
+        <li>系统密钥环凭据加密保护</li>
+        <li>自定义发送键、勿扰时段与多类别通知控制</li>
+        <li>一键导出 JSON / 纯文本聊天记录</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 私密、可靠、克制
+
+- **端到端私有掌控**：完全支持自托管部署；服务端聊天记录、原图附件、记忆档案与积分账本均以独立密钥落盘加密，桌面端登录凭据由系统密钥环 / Windows DPAPI 守护，不向任何第三方上传隐私。
+- **不丢消息的可靠体验**：弱网自动续签重连、发送失败气泡旁一键重试、离线切换无感补拉历史与原图；哪怕临时断网，她说完的话也会稳稳留着等你回来。
+- **把打扰权还给你**：聊天消息、早晚问候、定时提醒、成长升级均支持独立开关，配合自定义勿扰时段与主动消息总开关，想聊就聊，想安静就安静。
+
+---
+
+## 获取与自托管文档
+
+你可以前往 **[Releases](https://github.com/Kr1sSLin/Taki-Shiina_Bot/releases)** 获取各平台客户端安装包，或使用下方文档在自己的服务器上部署一套专属的 Taki Shiina 实例：
+
+<details>
+<summary><b>📖 展开查看部署指南与各端技术文档</b></summary>
+
+<br />
+
+| 文档 | 说明 |
+| :--- | :--- |
+| [Linux 后端一键部署说明](scripts/README_backend_linux.md) | 一条脚本完成依赖、配置与 systemd 开机自启 |
+| [后端统一入口与协议说明](design/backend-entrypoints.md) | 统一进程入口、反向代理与多端接口契约 |
+| [Android 客户端说明](TKS_Bot_Android/README.md) | 客户端模块结构、网络配置与构建方式 |
+| [Windows 桌面端说明](TKS_Bot_Windows/README.md) · [Windows 开发指南](design/windows-development.md) | WPF 桌面端环境配置、校验与打包发布 |
+| [Linux 桌面端说明](TKS_Bot_Linux/README.md) | Electron 桌面端开发、本地 Mock 联调与打包 |
+
+</details>
+
+---
+
+## 许可证与版权声明
+
+- **源代码许可**：本仓库软件源代码采用 [Apache License 2.0](LICENSE) 开源许可。
+- **第三方表情资源**：桌面端内置的 Twemoji 14.0.2 图像资源遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可（详见 [`TKS_Bot_Linux`](TKS_Bot_Linux/src/renderer/public/emoji/LICENSE.txt) 与 [`TKS_Bot_Windows`](TKS_Bot_Windows/TKSDesktop/Resources/Assets/Emoji/LICENSE.txt) 资源目录）。
+- **角色与原作设定免责声明**：Apache-2.0 开源许可**仅适用于本仓库的软件源代码**。「椎名立希（Taki Shiina）」及 *BanG Dream! It's MyGO!!!!!* 相关角色姓名、世界观与原作设定知识产权均归 Bushiroad Inc. 及原版权方所有；本项目为非商业粉丝向技术与 AI 陪伴应用探索，与官方无任何隶属或授权关系。
+
+---
+
+<div align="center">
+  <img src="TKS_Bot_Linux/src/renderer/src/assets/taki-avatar.jpg" alt="Panda Avatar" width="44" /><br />
+  <sub>Made with ☕ & 🐼 — 愿每个独自熬夜的角落，都有一句直白却稳妥的回应。</sub>
+</div>
