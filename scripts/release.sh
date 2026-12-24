@@ -97,10 +97,10 @@ build_deb() {
   log "构建 Linux deb"
   ( cd "$LINUX_DIR" && npm run build:deb )
   local dist_dir="$LINUX_DIR/dist"
-  local src="$dist_dir/TKS Desktop-$LINUX_VERSION-amd64.deb"
-  # electron-builder 的产物名用 `${arch}`，x64 会落成 amd64
+  local src="$dist_dir/TKS-Desktop-$LINUX_VERSION-amd64.deb"
+  # electron-builder 的产物名用 `${arch}`，x64 会落成 amd64（兼容旧版带空格命名）
   if [ ! -f "$src" ]; then
-    src="$(ls -t "$dist_dir"/TKS\ Desktop-"$LINUX_VERSION"-*.deb 2>/dev/null | head -1 || true)"
+    src="$(ls -t "$dist_dir"/TKS*Desktop-"$LINUX_VERSION"-*.deb 2>/dev/null | head -1 || true)"
   fi
   [ -f "$src" ] || { echo "未找到 deb 产物" >&2; exit 1; }
   # 统一命名，便于区分版本

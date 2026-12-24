@@ -36,15 +36,16 @@ function readProc(path) {
   }
 }
 
-/** chrome-sandbox 是否满足 root 属主 + setuid 位（否则 Chromium 会 FATAL） */
+/** chrome-sandbox 是否满足 root 属主 + setuid 位，且路径不含空白字符（否则 Chromium PrependWrapper 会按空格切分导致 FATAL） */
 function suidSandboxUsable() {
-  if (typeof process.getuid === 'function' && process.getuid() === 0) return true
+  if (typeof process.getuid === 'function' && process.getuid() === 0) return false
+  if (/\s/.test(ELECTRON_DIST)) return false
   try {
     const st = statSync(join(ELECTRON_DIST, 'chrome-sandbox'))
     return st.uid === 0 && (st.mode & 0o4000) !== 0
   } catch {
-    // 文件不存在时 Chromium 不会 FATAL，会自行另寻沙箱方式
-    return true
+    // 文件不存在时 Chromium 不会因 setuid 校验 FATAL，交给后续 userns 探测
+    return false
   }
 }
 

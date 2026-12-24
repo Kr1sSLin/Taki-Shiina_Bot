@@ -269,7 +269,11 @@ export class WindowManager {
     })
 
     this.loadRenderer(win)
-    this.ensureWidgetWindow(true)
+    try {
+      this.ensureWidgetWindow(true)
+    } catch (err) {
+      log.warn('创建独立悬浮挂件失败，已降级为仅主窗口运行', { error: String(err) })
+    }
     return win
   }
 
@@ -523,6 +527,15 @@ ${info.url ? `<p class="muted">目标地址：<code>${esc(info.url)}</code></p>`
 
     widget.once('ready-to-show', revealWidget)
     widget.webContents.once('did-finish-load', revealWidget)
+    widget.webContents.on('render-process-gone', (_event, details) => {
+      log.warn('悬浮挂件渲染进程异常退出，已销毁挂件（不影响主窗口）', {
+        reason: details.reason,
+        exitCode: details.exitCode
+      })
+      if (this.widgetWindow === widget) {
+        this.destroyWidgetWindow()
+      }
+    })
 
     widget.on('close', (event) => {
       if (!this.isQuitting) {

@@ -56,7 +56,7 @@ if [ -d /etc/apparmor.d ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivi
 abi <abi/4.0>,
 include <tunables/global>
 
-profile tks-desktop /{opt/TKS?Desktop,opt/tks-desktop,usr/lib/tks-desktop}/tks-desktop{,.bin} flags=(unconfined) {
+profile tks-desktop "/{opt/TKS-Desktop,opt/TKS Desktop,opt/tks-desktop,usr/lib/tks-desktop}/tks-desktop{,.bin}" flags=(unconfined) {
   userns,
 
   include if exists <local/tks-desktop>

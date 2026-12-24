@@ -53,6 +53,12 @@ function buildExec(hidden: boolean): string {
     // .AppImage 自身的真实路径放在 $APPIMAGE，用它才稳定。
     const appImage = process.env.APPIMAGE
     if (appImage) return `"${appImage}"${suffix}`
+    // Linux deb/rpm/dir 打包版由 afterPack 将原二进制改名为 `tks-desktop.bin`，
+    // 同目录的 `tks-desktop` 才是负责探测沙箱与 Wayland 平台的启动包装器。
+    if (process.platform === 'linux' && process.execPath.endsWith('.bin')) {
+      const wrapperPath = process.execPath.slice(0, -4)
+      if (existsSync(wrapperPath)) return `"${wrapperPath}"${suffix}`
+    }
     return `"${process.execPath}"${suffix}`
   }
   // 开发期：让 electron 直接跑工程目录

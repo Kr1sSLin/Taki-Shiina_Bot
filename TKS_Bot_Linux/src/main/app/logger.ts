@@ -4,7 +4,7 @@
  * NFR-6：禁止输出 Token / 密码 / 图片 base64。
  */
 
-import { createWriteStream, existsSync, readdirSync, statSync, unlinkSync, type WriteStream } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, type WriteStream } from 'node:fs'
 import { join } from 'node:path'
 import { paths, redactForLog } from './paths'
 
@@ -46,7 +46,13 @@ function ensureStream(): WriteStream | null {
   if (stream && currentDay === day) return stream
   try {
     if (stream) stream.end()
-    stream = createWriteStream(logFilePath(day), { flags: 'a', mode: 0o600 })
+    const dir = paths().logsDir
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const next = createWriteStream(logFilePath(day), { flags: 'a', mode: 0o600 })
+    next.on('error', () => {
+      if (stream === next) stream = null
+    })
+    stream = next
     currentDay = day
     pruneOldLogs()
     return stream

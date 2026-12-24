@@ -228,12 +228,20 @@ export class WsClient extends EventEmitter {
       socket.removeAllListeners('close')
       socket.removeAllListeners('error')
       socket.removeAllListeners('unexpected-response')
+      // 吞掉关闭过程中（尤其是 CONNECTING 阶段被主动中断时）ws 异步抛出的 error 事件，防止触发未捕获异常
+      socket.on('error', () => {
+        /* ignore closing socket errors */
+      })
       if (!silent) {
         socket.on('close', () => {
           if (this.socket === null) this.status = 'closed'
         })
       }
-      socket.close(1000, 'client closing')
+      if (socket.readyState === WebSocket.CONNECTING) {
+        socket.terminate()
+      } else {
+        socket.close(1000, 'client closing')
+      }
       // 兜底强制销毁，避免挂起
       setTimeout(() => {
         try {
